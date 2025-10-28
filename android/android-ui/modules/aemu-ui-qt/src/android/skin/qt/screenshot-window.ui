@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>ScreenShotWindow</class>
+ <widget class="QFrame" name="ScreenShotWindow">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>308</width>
+    <height>233</height>
+   </rect>
+  </property>
+  <property name="maximumSize">
+   <size>
+    <width>16777215</width>
+    <height>16777215</height>
+   </size>
+  </property>
+  <property name="windowTitle">
+   <string>ScreenShotWindow</string>
+  </property>
+  <property name="styleSheet">
+   <string notr="true">QFrame[ColorGroup=&quot;ScreenshotWindow&quot;] QMenu {
+	border: none;
+	padding: 4px;
+	background-color: #292a2c;
+	border-radius:12px;
+}
+
+QFrame[ColorGroup=&quot;ScreenshotWindow&quot;] QMenu::item {
+	border-radius:8px;
+	padding: 8px 12px;
+    font-size: 12px;
+	color: rgba(255, 255, 255, 0.95);
+	background-color: transparent;
+}
+
+QFrame[ColorGroup=&quot;ScreenshotWindow&quot;] QMenu::item:selected {
+    background: #564dff;
+    color: rgb(255, 255, 255);
+}
+
+QFrame[ColorGroup=&quot;ScreenshotWindow&quot;] QMenu::separator {
+	margin: 4px 12px;
+	height: 1px;
+}
+</string>
+  </property>
+  <property name="ColorGroup" stdset="0">
+   <string>ScreenshotWindow</string>
+  </property>
+  <layout class="QVBoxLayout" name="verticalLayout">
+   <property name="spacing">
+    <number>0</number>
+   </property>
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <widget class="QLabel" name="labelShowImage">
+     <property name="maximumSize">
+      <size>
+       <width>800</width>
+       <height>800</height>
+      </size>
+     </property>
+     <property name="styleSheet">
+      <string notr="true"/>
+     </property>
+     <property name="frameShape">
+      <enum>QFrame::NoFrame</enum>
+     </property>
+     <property name="text">
+      <string/>
+     </property>
+     <property name="scaledContents">
+      <bool>false</bool>
+     </property>
+     <property name="alignment">
+      <set>Qt::AlignCenter</set>
+     </property>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

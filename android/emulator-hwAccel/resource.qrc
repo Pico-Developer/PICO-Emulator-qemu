@@ -1,0 +1,13 @@
+<RCC>
+    <qresource prefix="/">
+        <file>icon/action_fail.svg</file>
+        <file>icon/action_loading.svg</file>
+        <file>icon/action_success.svg</file>
+        <file>icon/window_close.svg</file>
+        <file>icon/action_loading.png</file>
+    </qresource>
+    <qresource prefix="/translations">
+        <file>translations/zh_CN.qm</file>
+        <file>translations/zh_CN.ts</file>
+    </qresource>
+</RCC>

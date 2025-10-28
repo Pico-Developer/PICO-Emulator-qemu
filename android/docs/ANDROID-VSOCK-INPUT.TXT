@@ -1,0 +1,360 @@
+INPUT COMMUNICATION OVER VSOCK 
+
+I. Overview
+
+There are two major service implemented in the emulator to support input over vsock: handshank and keymouse. hanshank is for pico hand shank events, keymouse is for keyboad and mouse events.
+
+
+1. setEnable
+
+setEnabled used to enable those two service, and it is implemented like:
+
+void HandshankPipe::setEnabled(bool enabled) {
+    sEnabled = enabled;
+}
+void KeymousePipe::setEnabled(bool enabled) {
+    sEnabled = enabled;
+}
+
+QT can use getConsoleAgents()->agentname->setEnabled to enable/disable those service,like
+
+getConsoleAgents()->handshank->setEnabled(true);
+getConsoleAgents()->keymouse->setEnabled(true);
+
+
+2. send data to guest
+sendGuestNameContents is used to send data to guest, which is supply as: 
+
+void sendGuestHandshankContents(const uint8_t* buf, size_t len);
+void sendGuestKeymouseContents(const uint8_t* buf, size_t len);
+
+3. recv data from guest
+
+registerGuestHandshankCallback can be used to register callback function to handle the data from guest
+
+The format of callback function is
+void (*cb)(void*,   const uint8_t*,  size_t)
+
+An simple example as:
+void default_handshank_callback(void* context,   const uint8_t* buf,  size_t size) {
+    int total = 0;
+    printf("recv guest handshank:(size:%d)  ",size);
+    for(int i=0; i<size; i++ ){
+        printf("%02x",buf[i]);
+    }
+    printf("\n");
+}
+
+4 the interface in android guest
+
+1) open
+use qemu_pipe_open_ns to connect emu handshank/keymouse service:
+
+int pipefd = qemu_pipe_open_ns(NULL,name, O_RDWR); 
+
+example:
+
+#define HANDSHANK_SERVICE "handshank"
+#define KEYMOUSE_SERVICE "keymouse"
+
+int vsock_connect(const char* name){
+  return qemu_pipe_open_ns(NULL,name, O_RDWR);
+}
+int handshank_pipe = vsock_connect(HANDSHANK_SERVICE);
+int keymouse_pipe = vsock_connect(KEYMOUSE_SERVICE);
+
+2) read
+use qemu_pipe_read_fully to recv data from host emu.
+
+int qemu_pipe_read_fully(QEMU_PIPE_HANDLE pipe, void* buffer, int size)
+
+data format:
+
+    ------------------------
+   |header | payload        |
+    ------------------------
+
+header is 4 byte, which contain the length of payload
+so need read first byte to get the length, then read the payload  
+
+example:
+int vsock_channel_recv(int pipe, void* msg, int maxsize) {
+    char header[5];
+    int  size=0;
+
+    if (qemu_pipe_read_fully(pipe, header, 4)) {
+        return -1;
+    }
+    
+    for(int i=0;i<4;i++){
+        size += header[i] <<(i*8);
+        printf("head %d:%d. ",i, header[i]);
+    }
+    printf("vsock_channel_recv: header size:%d.\n ",size);
+   
+   
+    if (size > maxsize) {
+        return -1;
+    }
+
+    if (qemu_pipe_read_fully(pipe, msg, size)) {
+        return -1;
+    }
+    return size;
+}
+
+3) write
+use qemu_pipe_write_fully to send data to host emu.
+
+int qemu_pipe_write_fully(QEMU_PIPE_HANDLE pipe, const void* buffer, int size)
+
+example:
+
+int vsock_channel_send(int pipe, const void* msg, int size) {
+   
+    if (size < 0)
+        size = strlen((const char*)msg);
+
+    if (size == 0)
+        return 0;
+
+    if (qemu_pipe_write_fully(pipe, msg, size)) {
+        return -1;
+    }
+
+    return 0;
+}
+
+II. sample exmple
+
+1. for Host emu
+
+index ddf2117a53..df64727d46 100644
+--- a/android/android-ui/modules/aemu-ui-common/src/android/skin/keyboard.c
++++ b/android/android-ui/modules/aemu-ui-common/src/android/skin/keyboard.c
+@@ -261,6 +261,16 @@ static void process_modifier_key(SkinKeyboard* kb, SkinEvent* ev, int down) {
+ }
+
+ void skin_keyboard_process_event(SkinKeyboard* kb, SkinEvent* ev, int down) {
++    static enable =0;
++    if(!enable){
++        getConsoleAgents()->handshank->setEnabled(true);
++        getConsoleAgents()->keymouse->setEnabled(true);
++        enable=1;
++    }
++
++    getConsoleAgents()->handshank->sendGuestHandshankContents(ev,sizeof(ev));
++    getConsoleAgents()->keymouse->sendGuestKeymouseContents(ev,sizeof(ev));
++
+
+diff --git a/android/emu/hardware/src/android/emulation/HandshankPipe.cpp b/android/emu/hardware/src/
+android/emulation/HandshankPipe.cpp
+index c624d9acc6..d77f3d8e5b 100644
+--- a/android/emu/hardware/src/android/emulation/HandshankPipe.cpp
++++ b/android/emu/hardware/src/android/emulation/HandshankPipe.cpp
+@@ -160,6 +160,8 @@ void default_handshank_callback(const uint8_t* buf,  size_t size) {
+
+ void HandshankPipe::setEnabled(bool enabled) {
+     sEnabled = enabled;
++    if(sEnabled)
++       registerGuestHandshankCallback(&default_handshank_callback);
+ }
+
+2. for android guest
+      
+diff --git a/input-vsock-test/Android.bp b/input-vsock-test/Android.bp
+new file mode 100644
+index 00000000..6a547a22
+--- /dev/null
++++ b/input-vsock-test/Android.bp
+@@ -0,0 +1,46 @@
++// Copyright (C) 2021 The Android Open Source Project
++//
++// Licensed under the Apache License, Version 2.0 (the "License");
++// you may not use this file except in compliance with the License.
++// You may obtain a copy of the License at
++//
++//      http://www.apache.org/licenses/LICENSE-2.0
++//
++// Unless required by applicable law or agreed to in writing, software
++// distributed under the License is distributed on an "AS IS" BASIS,
++// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++// See the License for the specific language governing permissions and
++// limitations under the License.
++
++// this file is used to build emulator-specific program tools
++// that should only run in the emulator.
++//
++
++package {
++    // See: http://go/android-license-faq
++    // A large-scale-change added 'default_applicable_licenses' to import
++    // all of the 'license_kinds' from "device_generic_goldfish_license"
++    // to get the below license kinds:
++    //   SPDX-license-identifier-Apache-2.0
++    default_applicable_licenses: ["device_generic_goldfish_license"],
++}
++
++cc_binary {
++    name: "input-vsock-test",
++    vendor: true,
++    srcs: [
++        "input-vsock-test.cpp",
++    ],
++    shared_libs: [
++        "liblog",
++    ],
++    static_libs: [
++        "libqemupipe.ranchu",
++    ],
++    whole_static_libs: ["libqemupipe.ranchu"],
++    export_static_lib_headers: ["libqemupipe.ranchu"],
++    cflags: [
++        "-DLOG_TAG=\"input-vsock-test\"",
++    ],
++
++}
+diff --git a/input-vsock-test/input-vsock-test.cpp b/input-vsock-test/input-vsock-test.cpp
+new file mode 100644
+index 00000000..23f6dd4e
+--- /dev/null
++++ b/input-vsock-test/input-vsock-test.cpp
+@@ -0,0 +1,124 @@
++/*
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++#include <errno.h>
++#include <fcntl.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/stat.h>
++#include <qemu_pipe_bp.h>
++#include <unistd.h>
++
++#define HANDSHANK_SERVICE "handshank"
++#define KEYMOUSE_SERVICE "keymouse"
++
++int vsock_connect(const char* name){
++  return qemu_pipe_open_ns(NULL,name, O_RDWR);
++}
++
++int vsock_channel_send(int pipe, const void* msg, int size) {
++    char header[5];
++	if (size < 0)
++        size = strlen((const char*)msg);
++
++    if (size == 0)
++        return 0;
++
++   // sleep(1);
++    //snprintf(header, sizeof(header), "%04x", size);
++   // printf("header: ");
++   // for(int i=0;i<4;i++){
++     //   printf("%02x",header[i]);
++   // }
++    //printf("/n");
++  //  if (qemu_pipe_write_fully(pipe, header, 4)) {
++    //    return -1;
++   // }
++
++
++    if (qemu_pipe_write_fully(pipe, msg, size)) {
++        return -1;
++    }
++
++    return 0;
++}
++
++int vsock_channel_recv(int pipe, void* msg, int maxsize) {
++    char header[5];
++    int  size=0;
++
++    if (qemu_pipe_read_fully(pipe, header, 4)) {
++        return -1;
++    }
++    header[4] = 0;
++    
++    for(int i=0;i<4;i++){
++        size += header[i] <<(i*8);
++        printf("head %d:%d. ",i, header[i]);
++    }
++    printf("vsock_channel_recv: header size:%d.\n ",size);
++   
++   
++    if (size > maxsize) {
++        return -1;
++    }
++
++    if (qemu_pipe_read_fully(pipe, msg, size)) {
++        return -1;
++    }
++
++    return size;
++}
++
++int main(){
++    int handshank_pipe = vsock_connect(HANDSHANK_SERVICE);
++    int keymouse_pipe = vsock_connect(KEYMOUSE_SERVICE);
++
++    if (handshank_pipe <= 0 || keymouse_pipe <=0 ){
++	    printf("vsock pipe init failed, handshank_pipe:%d, keymouse_pipe:%d.\n", handshank_pipe, keymouse_pipe);
++        return -1;
++    }
++    int repeat;
++    int max_size=1024,size=0;
++    uint8_t msg[max_size];
++    uint8_t send_msg[5];
++   
++    for(int i=0; i<4; i++){
++             send_msg[i]=i;
++             printf("%02x",send_msg[i]);
++     }
++   // msg[20]="\n";
++    while(true){
++	    size = vsock_channel_recv(handshank_pipe, msg, max_size);
++	    printf("handshank resv msg: (size:%d) \n",size);
++        for(int i=0; i<size; i++){
++            printf("%02x",msg[i]);
++        }
++        printf("\n");
++        size = vsock_channel_recv(keymouse_pipe, msg, max_size);
++	  //  printf("keymouse resv msg:(size:%d) \n",size);
++       // for(int i=0; i<size; i++){
++         //   printf("%02x",msg[i]);
++        // }
++        //printf("\n");
++        if(repeat ==10){
++            printf("vsock_channel_send");
++            vsock_channel_send(handshank_pipe, send_msg, 4);
++            
++            for(int i=0; i<4; i++){
++                printf("%02x",send_msg[i]);
++            }
++            printf("\n");
++            repeat=0;
++        }
++        repeat++;
++        printf("repeat:%d.\n",repeat);
++    }
++}
+diff --git a/vendor.mk b/vendor.mk
+index fa4a3e0e..41c2ccaf 100644
+--- a/vendor.mk
++++ b/vendor.mk
+@@ -42,6 +42,7 @@ PRODUCT_PACKAGES += \
+     libcuttlefish-ril-2 \
+     libgoldfish-rild \
+     qemu-adb-keys \
++    input-vsock-test \
+     qemu-props \
+     stagefright \
+     fingerprint.ranchu \
+
+    

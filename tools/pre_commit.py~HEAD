@@ -1,0 +1,272 @@
+#!/usr/bin/env python3
+
+"""Copyright 2024 ByteDance Ltd.
+
+SPDX-License-Identifier: Apache-2.0
+"""
+
+import argparse
+import enum
+import os
+import pathlib
+import platform
+import sys
+
+_new_line_ = os.linesep
+def _find_parent_dir_has_subdirs(curr_dir, subdirs):
+    found = True
+    for subdir in subdirs:
+        dir_to_test = os.path.join(curr_dir, subdir)
+        if not os.path.isdir(dir_to_test):
+            found = False
+            break
+    if found:
+        return curr_dir
+    parent_dir = os.path.dirname(curr_dir)
+    if parent_dir == curr_dir:
+        return None
+    return _find_parent_dir_has_subdirs(parent_dir, subdirs)
+
+def _find_source_root_impl(curr_dir):
+    return _find_parent_dir_has_subdirs(curr_dir, ['.repo', 'prebuilts'])
+
+def _find_source_root():
+    # the script directory should be where pre-commit is located
+    script_directory = os.path.dirname(os.path.abspath(__file__))
+    abs_path = os.path.abspath(script_directory)
+    src_root = _find_source_root_impl(abs_path)
+    return src_root
+
+def _form_directories(rel_file_path):
+    assert len(rel_file_path) != 0, 'file name is empty'
+    assert os.path.isabs(rel_file_path) is False, \
+        f'"{rel_file_path}" must be a relative path'
+    rel_file_path_copy = str(rel_file_path)
+    tokens = []
+    while True:
+        if len(rel_file_path_copy) == 0:
+            break
+        tokens = [os.path.basename(rel_file_path_copy)] + tokens
+        parent_dir = os.path.dirname(rel_file_path_copy)
+        rel_file_path_copy = parent_dir
+    return tokens
+
+"""
+LLVM should be built and installed at the following directory:
+  prebuilts/clang/host/<system>-<arch>/
+where <system> is "darwin", "linux", or "windows" and
+<arch> is "aarch64" or "x86_64"
+"""
+def _get_system_and_arch():
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+    system_map = {
+        'linux': 'linux',
+        'windows': 'windows',
+        'darwin': 'darwin',
+    }
+    machine_map = {
+        'x86_64': 'x86_64',
+        'amd64': 'x86_64',
+        'arm64': 'aarch64',
+        'aarch64': 'aarch64',
+    }
+    if system not in system_map:
+        print(system + ' is an unknown system',
+              file=sys.stderr)
+        return None
+    if machine not in machine_map:
+        print(machine + ' is not an unknown arch',
+              file=sys.stderr)
+        return None
+    return system_map[system], machine_map[machine]
+
+class CodingStyleFormatType(enum.Enum):
+    UNCHANGED = 0
+    QEMU = 1
+    ANDROID = 2
+    GOOGLE = 3
+
+def _is_android_third_party(dir_list_to_file):
+    if len(dir_list_to_file) < 2:
+        return False
+    if dir_list_to_file[0] != 'android':
+        return False
+    return dir_list_to_file[1] == 'third_party'
+
+def _is_android(dir_list_to_file):
+    if len(dir_list_to_file) == 0:
+        return False
+    if dir_list_to_file[0] == 'android-qemu2-glue':
+        return True
+    return dir_list_to_file[0] == 'android'
+
+def _get_external_qemu_coding_style(rel_file_path):
+    dir_sequence_to_file = _form_directories(rel_file_path)
+    if _is_android_third_party(dir_sequence_to_file):
+        return CodingStyleFormatType.UNCHANGED
+    if _is_android(dir_sequence_to_file):
+        return CodingStyleFormatType.ANDROID
+    return CodingStyleFormatType.QEMU
+
+def _get_coding_style(rel_file_path):
+    extension = pathlib.Path(rel_file_path).suffix
+    may_convert_list = ['.cc', '.c', '.cpp', '.h', '.hpp', '.hh']
+    if extension not in may_convert_list:
+        return CodingStyleFormatType.UNCHANGED
+    return _get_external_qemu_coding_style(rel_file_path)
+
+def _get_staged_file_list():
+    staged_cmd = 'git diff --name-only --cached'
+    result = subprocess.run(staged_cmd, shell=True, capture_output=True,
+                            text=True, check=False)
+    if result.returncode != 0:
+        print(f'Error in getting staged file list: {_new_line_}{result.stderr}')
+        return None
+    staged_file_list = result.stdout.strip().splitlines()
+    unstaged_cmd = 'git diff --name-only'
+    result = subprocess.run(unstaged_cmd, shell=True, capture_output=True,
+                            text=True, check=False)
+    if result.returncode != 0:
+        print('Error in getting unstaged file list: '
+              f'{_new_line_}{result.stderr}')
+        return None
+    unstaged_file_list = result.stdout.strip().splitlines()
+    # List( set(L1) U set(L2) )
+    return list(set(staged_file_list).union(set(unstaged_file_list)))
+
+def _clang_format_diff_py_bin():
+    src_root = _find_source_root()
+    system, arch = _get_system_and_arch()
+    if arch == 'x86_64':
+        arch = 'x86'
+    platform = f'{system}-{arch}'
+    path_to_git_clang = [src_root, 'prebuilts', 'clang', 'host', platform]
+    # TODO: windows may differ
+    path_to_git_clang += ['clang-stable', 'share', 'clang']
+    path_to_git_clang += ['clang-format-diff.py']
+    exec_bin = os.path.join(*path_to_git_clang)
+    return exec_bin
+
+"""
+$ git diff --no-color -U0 $file_path | clang-format-diff.py -p1 -style=file
+
+This will return 0 in any case. However, if stdout is not empty,
+there should be codes to be fixed
+"""
+def _run_git_clang_format_on_file(file_path, from_git_hook, on_commit):
+    git_diff = ['git', 'diff', '-U0', '--no-color']
+    if on_commit:
+        git_diff += ['-r', 'HEAD^..HEAD']
+    else:
+        git_diff += ['-r', 'HEAD']
+    git_diff += [file_path]
+
+    # TODO: windows may differ
+    clang_format_py = _clang_format_diff_py_bin()
+    clang_cmd = [clang_format_py]
+    clang_cmd += ['-p1']
+    clang_cmd += ['-style', 'file']
+    if not from_git_hook:
+        clang_cmd += ['-i']
+    print('Running the following commands...', file=sys.stderr)
+    print('  ', ' '.join(git_diff), ' | \\', file=sys.stderr)
+    print('    ', ' '.join(clang_cmd), file=sys.stderr)
+
+    try:
+        with subprocess.Popen(git_diff, stdout=subprocess.PIPE) as \
+             git_diff_proc, \
+             subprocess.Popen(clang_cmd, stdin = git_diff_proc.stdout, \
+                              stdout=subprocess.PIPE) as clang_proc:
+            git_diff_proc.stdout.close()
+            out, err = clang_proc.communicate()
+            return clang_proc.returncode, out, err
+    except subprocess.CalledProcessError as e:
+        print(f'Error executing command: {e}', file=sys.stderr)
+        sys.exit(2)
+    return None, None, None
+
+def _get_locale():
+    lang = os.getenv('LANG')
+    if lang is None:
+        lang = 'utf-8'
+    try:
+        b' '.decode(lang)
+    except LookupError as _:
+        lang = 'utf-8'
+    return lang
+
+def _find_project_root(script_directory):
+    return _find_parent_dir_has_subdirs(script_directory, ['.git'])
+
+def _process_forwarded_bytes(message_in_bytes):
+    return message_in_bytes.decode(_get_locale()).strip(_new_line_)
+
+_guide_modified_message=\
+"""
+Some unstaged and/or staged file are modified. Consider running git status.
+"""
+
+_githook_guide_message=\
+"""
+WARNING:
+  The staged and/or unstaged codes do not comply with coding style guide.
+  Please, consider runnning ./tools/pre_commit.py at the top of your git
+  repository top directory (e.g. external/qemu)
+"""
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description='Do not use')
+    parser.add_argument('--git-hook', '-g', action='store_true',
+                        default=False,
+                        help='From git hook, do not enable')
+    parser.add_argument('--on-commit', '-c', action='store_true',
+                        default=False,
+                        help='Apply to working dir or HEAD')
+    args = parser.parse_args()
+    script_directory = os.path.dirname(os.path.abspath(__file__))
+    src_root = _find_source_root()
+    if src_root is None:
+        print('Failed to find the root of the source tree',
+              file=sys.stderr)
+        sys.exit(3)
+    project_dir = _find_project_root(script_directory)
+    assert project_dir, 'Failed to find the project directory'
+    os.chdir(project_dir)
+    system, arch = _get_system_and_arch()
+    if system == 'windows':
+        print('the hook is not supported on Windows yet',
+              file=sys.stderr)
+        sys.exit(0)
+    staged_files = _get_staged_file_list()
+    changed_files = []
+    for staged_file in staged_files:
+        coding = _get_coding_style(staged_file)
+        if coding == CodingStyleFormatType.ANDROID:
+            ret, out, err = _run_git_clang_format_on_file(staged_file,
+                                                          args.git_hook,
+                                                          args.on_commit)
+            # when there is diff,
+            # some versions return non-zero and prints in stdout
+            # some versions return 0 but prints in stdout
+            if ret != 0:
+                changed_files.append(staged_file)
+                if err is not None:
+                    print(_process_forwarded_bytes(err), _new_line_,
+                          file=sys.stderr)
+                if out is not None:
+                    print(_process_forwarded_bytes(out), _new_line_,
+                          file=sys.stderr)
+                continue
+            if len(out) != 0:
+                changed_files.append(staged_file)
+                print(_process_forwarded_bytes(out), _new_line_,
+                      file=sys.stderr)
+    if len(changed_files) > 0:
+        if not args.git_hook:
+            print(_guide_modified_message, file=sys.stderr)
+        else:
+            print(_githook_guide_message, file=sys.stderr)
+        print('Non-compliant files are:', _new_line_, changed_files,
+              file=sys.stderr)
+        sys.exit(10)

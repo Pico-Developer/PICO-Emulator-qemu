@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+
+"""Copyright 2024 ByteDance Ltd.
+
+SPDX-License-Identifier: Apache-2.0
+"""
+
+import os
+import platform
+import queue
+import subprocess
+import sys
+import threading
+
+_new_line_ = os.linesep
+def _find_parent_dir_has_subdirs(curr_dir, subdirs):
+    found = True
+    for subdir in subdirs:
+        dir_to_test = os.path.join(curr_dir, subdir)
+        if not os.path.isdir(dir_to_test):
+            found = False
+            break
+    if found:
+        return curr_dir
+    parent_dir = os.path.dirname(curr_dir)
+    if parent_dir == curr_dir:
+        return None
+    return _find_parent_dir_has_subdirs(parent_dir, subdirs)
+
+def _find_source_root_impl(curr_dir):
+    return _find_parent_dir_has_subdirs(curr_dir, ['.repo', 'prebuilts'])
+
+def _find_source_root():
+    # the script directory should be where pre-commit is located
+    script_directory = os.path.dirname(os.path.abspath(__file__))
+    abs_path = os.path.abspath(script_directory)
+    src_root = _find_source_root_impl(abs_path)
+    return src_root
+
+def _get_locale():
+    lang = os.getenv('LANG')
+    if lang is None:
+        lang = 'utf-8'
+    try:
+        b' '.decode(lang)
+    except LookupError as _:
+        lang = 'utf-8'
+    return lang
+
+class LineMessage:
+    def __init__(self, is_stdout, line):
+        self._line = line
+        self._is_stdout = is_stdout
+    def is_stdout(self):
+        return self._is_stdout
+    def line(self):
+        return self._line
+
+def _enqueue(stream, shared_queue, is_stdout):
+    for line in iter(stream.readline, b''):
+        line_text = line.decode(_get_locale())
+        if len(line_text) > 0:
+            line_text = line_text.rstrip('\n\r')
+        line_msg = LineMessage(is_stdout, line_text)
+        shared_queue.put(line_msg)
+    stream.close()
+
+def _consume(shared_queue):
+    while True:
+        try:
+            line_msg = shared_queue.get_nowait()
+        except queue.Empty:
+            break
+        else:
+            line = line_msg.line()
+            if line_msg.is_stdout():
+                print(line)
+            else:
+                print(line, file=sys.stderr)
+
+def execute_command(hook_impl_path):
+    # Each repository may implement .githooks/pre-commit as a python script.
+    # That will be the git pre-commit hook for the repository. Beside, the
+    # script must implement the "--git-hook" flag. If it is given, the global
+    # pre-commit hook is invoking the implementation script.
+    command = hook_impl_path + ' --git-hook'
+    if platform.system().lower() == 'windows':
+        src_root = _find_source_root()
+        python_bin = os.path.join(src_root, 'prebuilts', 'python',
+                                  'windows-x86', 'python.exe')
+        command = python_bin + ' ' + command
+    print(f'Running... {command}', file=sys.stderr)
+    stdout_reader = None
+    stderr_reader = None
+    shared_queue = None
+    ret_code = 2
+    try:
+        with subprocess.Popen(command, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, shell=True) as worker:
+            shared_queue = queue.Queue()
+            try:
+                stdout_reader = threading.Thread(
+                    target=_enqueue, args=(worker.stdout, shared_queue, True))
+                stderr_reader = threading.Thread(
+                    target=_enqueue, args=(worker.stderr, shared_queue, False))
+                stdout_reader.start()
+                stderr_reader.start()
+                ret_code = worker.wait()
+            finally:
+                if stdout_reader is not None and stdout_reader.is_alive():
+                    stdout_reader.join()
+                if stderr_reader is not None and stderr_reader.is_alive():
+                    stderr_reader.join()
+    except subprocess.CalledProcessError as e:
+        print(f'Error executing command: {e}', file=sys.stderr)
+        sys.exit(2)
+    if shared_queue:
+        _consume(shared_queue)
+    return ret_code
+
+if __name__ == '__main__':
+    # Set NO_PRE_COMMIT environment variable to skip
+    no_pre_commit_env = os.getenv('NO_PRE_COMMIT')
+    if no_pre_commit_env:
+        sys.exit(0)
+    '''
+    TODO(kyoungwon.kim): Detect the repositry using git remote get-url origin
+    and, either returns 0 or executes proper worker script
+    '''
+    # git always set the current_dir is the top of each project
+    cwd = os.getcwd()
+    hook_impl_path = os.path.join(cwd, '.githooks', 'pre_commit.py')
+    if not os.path.isfile(hook_impl_path):
+        sys.exit(0)
+    sys.exit(execute_command(hook_impl_path))

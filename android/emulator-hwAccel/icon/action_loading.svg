@@ -1,0 +1,15 @@
+<svg width="32" height="32" viewBox="0 0 32 32" fill="none" xmlns="http://www.w3.org/2000/svg">
+<mask id="mask0_5215_9779" style="mask-type:alpha" maskUnits="userSpaceOnUse" x="2" y="2" width="28" height="28">
+<circle cx="16" cy="16" r="13.3333" fill="url(#paint0_angular_5215_9779)"/>
+</mask>
+<g mask="url(#mask0_5215_9779)">
+<path fill-rule="evenodd" clip-rule="evenodd" d="M16 5.33332C10.109 5.33332 5.33335 10.109 5.33335 16C5.33335 21.891 10.109 26.6667 16 26.6667C21.8911 26.6667 26.6667 21.891 26.6667 16C26.6667 11.5823 23.9809 7.78892 20.1478 6.16941C19.4694 5.88282 19.1519 5.1006 19.4385 4.42228C19.7251 3.74396 20.5073 3.4264 21.1856 3.71299C25.971 5.73486 29.3334 10.4732 29.3334 16C29.3334 23.3638 23.3638 29.3333 16 29.3333C8.63622 29.3333 2.66669 23.3638 2.66669 16C2.66669 8.63619 8.63622 2.66666 16 2.66666C16.7364 2.66666 17.3334 3.26361 17.3334 3.99999C17.3334 4.73637 16.7364 5.33332 16 5.33332Z" fill="white" fill-opacity="0.45"/>
+</g>
+<defs>
+<radialGradient id="paint0_angular_5215_9779" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(16 16) rotate(-90) scale(13.3333 13.3333)">
+<stop offset="0.954099" stop-color="#5CC9FF" stop-opacity="0"/>
+<stop offset="0.980734" stop-color="#5CC9FF" stop-opacity="0.993634"/>
+<stop offset="1" stop-color="#5CC9FF"/>
+</radialGradient>
+</defs>
+</svg>

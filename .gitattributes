@@ -1,0 +1,2 @@
+*.txt text eol=lf
+android/third_party/rust/crates/** text eol=lf

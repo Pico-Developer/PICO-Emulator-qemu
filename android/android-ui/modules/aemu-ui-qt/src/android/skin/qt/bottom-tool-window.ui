@@ -1,0 +1,682 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>BottomToolWindow</class>
+ <widget class="QFrame" name="BottomToolWindow">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>266</width>
+    <height>44</height>
+   </rect>
+  </property>
+  <property name="sizePolicy">
+   <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+    <horstretch>0</horstretch>
+    <verstretch>0</verstretch>
+   </sizepolicy>
+  </property>
+  <property name="minimumSize">
+   <size>
+    <width>266</width>
+    <height>44</height>
+   </size>
+  </property>
+  <property name="maximumSize">
+   <size>
+    <width>266</width>
+    <height>44</height>
+   </size>
+  </property>
+  <property name="windowTitle">
+   <string>Form</string>
+  </property>
+  <property name="accessibleName">
+   <string>camera_reset_button</string>
+  </property>
+  <property name="styleSheet">
+   <string notr="true">QWidget[ColorGroup=&quot;ToolWidget&quot;] {
+    background-color: #323536;
+    border-radius: 14px 14px;
+}
+
+QPushButton[ToolWindowButton=true]  {
+    border-radius: 8px;
+    background-color: #323536;
+}
+
+QPushButton[ToolWindowButton=true]:hover{
+    background-color: #4F585F;
+}
+
+QPushButton[ToolWindowButton=true]:pressed{
+    background-color: #576066;
+}
+
+QPushButton[ToolWindowButton=true]:checked {
+    background-color: #4D4AF2;
+}
+
+QPushButton[ToolWindowButton=true]:checked:hover {
+    background-color: #5B58F3;
+}
+
+QPushButton[DropDownButton=true] {
+    padding-left: 1px;
+    background-color: transparent;
+}
+
+QPushButton[DropDownButton=true]:hover,
+QPushButton[DropDownButton=true]:checked {
+    padding: 6px 2px;
+    border-radius: 4px;
+    background-color: rgba(255, 255, 255, 0.08);
+}
+
+QLabel[ColorGroup=&quot;DividerLine&quot;] {
+    background-color: rgba(255, 255, 255, 0.12);
+}
+
+QWidget[ColorGroup=&quot;OperationArea&quot;] QMenu {
+    padding: 4px;
+    border-radius: 6px;
+    background-color: #373737;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+QWidget[ColorGroup=&quot;OperationArea&quot;] QMenu::item {
+    width: 120px;
+    border-radius: 4px;
+    padding: 6px 4px;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.95);
+    background-color: transparent;
+}
+
+QWidget[ColorGroup=&quot;OperationArea&quot;] QMenu::item:selected {
+    background-color: #564dff;
+}
+</string>
+  </property>
+  <property name="lineWidth">
+   <number>0</number>
+  </property>
+  <property name="ColorGroup" stdset="0">
+   <string>OperationArea</string>
+  </property>
+  <layout class="QHBoxLayout" name="horizontalLayout_4">
+   <property name="spacing">
+    <number>0</number>
+   </property>
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <widget class="QWidget" name="mainWidget" native="true">
+     <layout class="QHBoxLayout" name="mainLayout">
+      <property name="spacing">
+       <number>0</number>
+      </property>
+      <property name="leftMargin">
+       <number>0</number>
+      </property>
+      <property name="topMargin">
+       <number>0</number>
+      </property>
+      <property name="rightMargin">
+       <number>0</number>
+      </property>
+      <property name="bottomMargin">
+       <number>0</number>
+      </property>
+      <item>
+       <widget class="QWidget" name="controlsWidget" native="true">
+        <property name="minimumSize">
+         <size>
+          <width>0</width>
+          <height>44</height>
+         </size>
+        </property>
+        <property name="maximumSize">
+         <size>
+          <width>16777215</width>
+          <height>44</height>
+         </size>
+        </property>
+        <property name="ColorGroup" stdset="0">
+         <string>ToolWidget</string>
+        </property>
+        <layout class="QGridLayout" name="controlsLayout">
+         <property name="leftMargin">
+          <number>6</number>
+         </property>
+         <property name="topMargin">
+          <number>6</number>
+         </property>
+         <property name="rightMargin">
+          <number>6</number>
+         </property>
+         <property name="bottomMargin">
+          <number>6</number>
+         </property>
+         <property name="verticalSpacing">
+          <number>0</number>
+         </property>
+         <item row="1" column="2">
+          <widget class="QPushButton" name="horizontal_pan_button">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="minimumSize">
+            <size>
+             <width>32</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>32</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="toolTip">
+            <string>Dolly Mode</string>
+           </property>
+           <property name="accessibleName">
+            <string>horizontal_pan_button</string>
+           </property>
+           <property name="text">
+            <string notr="true"/>
+           </property>
+           <property name="icon">
+            <iconset resource="resources.qrc">
+             <normaloff>:/pico-dark/opa_horizontal_pan</normaloff>:/pico-dark/opa_horizontal_pan</iconset>
+           </property>
+           <property name="iconSize">
+            <size>
+             <width>24</width>
+             <height>24</height>
+            </size>
+           </property>
+           <property name="checkable">
+            <bool>true</bool>
+           </property>
+           <property name="flat">
+            <bool>true</bool>
+           </property>
+           <property name="report_metrics" stdset="0">
+            <bool>false</bool>
+           </property>
+           <property name="themeIconName" stdset="0">
+            <string notr="true">opa_horizontal_pan</string>
+           </property>
+           <property name="uiCommand" stdset="0">
+            <string>OPA_HORIZONTAL_PAN</string>
+           </property>
+           <property name="ToolWindowButton" stdset="0">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="1">
+          <widget class="QPushButton" name="vertical_pan_button">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="minimumSize">
+            <size>
+             <width>32</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>32</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="toolTip">
+            <string>Pan Mode</string>
+           </property>
+           <property name="accessibleName">
+            <string>vertical_pan_button</string>
+           </property>
+           <property name="text">
+            <string notr="true"/>
+           </property>
+           <property name="icon">
+            <iconset resource="resources.qrc">
+             <normaloff>:/pico-dark/opa_vertical_pan</normaloff>:/pico-dark/opa_vertical_pan</iconset>
+           </property>
+           <property name="iconSize">
+            <size>
+             <width>24</width>
+             <height>24</height>
+            </size>
+           </property>
+           <property name="checkable">
+            <bool>true</bool>
+           </property>
+           <property name="flat">
+            <bool>true</bool>
+           </property>
+           <property name="report_metrics" stdset="0">
+            <bool>false</bool>
+           </property>
+           <property name="themeIconName" stdset="0">
+            <string notr="true">opa_vertical_pan</string>
+           </property>
+           <property name="uiCommand" stdset="0">
+            <string>OPA_VERTICAL_PAN</string>
+           </property>
+           <property name="ToolWindowButton" stdset="0">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item row="0" column="0" rowspan="4">
+          <layout class="QHBoxLayout" name="horizontalLayout">
+           <property name="spacing">
+            <number>0</number>
+           </property>
+           <item>
+            <widget class="QPushButton" name="interaction_button">
+             <property name="sizePolicy">
+              <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+               <horstretch>0</horstretch>
+               <verstretch>0</verstretch>
+              </sizepolicy>
+             </property>
+             <property name="minimumSize">
+              <size>
+               <width>32</width>
+               <height>32</height>
+              </size>
+             </property>
+             <property name="maximumSize">
+              <size>
+               <width>32</width>
+               <height>32</height>
+              </size>
+             </property>
+             <property name="toolTip">
+              <string>Change Mode</string>
+             </property>
+             <property name="accessibleName">
+              <string>interaction_button</string>
+             </property>
+             <property name="text">
+              <string notr="true"/>
+             </property>
+             <property name="icon">
+              <iconset resource="resources.qrc">
+               <normaloff>:/pico-dark/opa_right_controller</normaloff>:/pico-dark/opa_right_controller</iconset>
+             </property>
+             <property name="iconSize">
+              <size>
+               <width>24</width>
+               <height>24</height>
+              </size>
+             </property>
+             <property name="checkable">
+              <bool>true</bool>
+             </property>
+             <property name="flat">
+              <bool>true</bool>
+             </property>
+             <property name="report_metrics" stdset="0">
+              <bool>false</bool>
+             </property>
+             <property name="themeIconName" stdset="0">
+              <string notr="true">opa_right_controller</string>
+             </property>
+             <property name="uiCommand" stdset="0">
+              <string>OPA_INTERACTION</string>
+             </property>
+             <property name="ToolWindowButton" stdset="0">
+              <bool>true</bool>
+             </property>
+            </widget>
+           </item>
+           <item>
+            <widget class="QPushButton" name="ctrl_dropdown_button">
+             <property name="sizePolicy">
+              <sizepolicy hsizetype="Preferred" vsizetype="Preferred">
+               <horstretch>0</horstretch>
+               <verstretch>0</verstretch>
+              </sizepolicy>
+             </property>
+             <property name="minimumSize">
+              <size>
+               <width>0</width>
+               <height>0</height>
+              </size>
+             </property>
+             <property name="maximumSize">
+              <size>
+               <width>12</width>
+               <height>20</height>
+              </size>
+             </property>
+             <property name="toolTip">
+              <string/>
+             </property>
+             <property name="accessibleName">
+              <string>ctrl_dropdown_button</string>
+             </property>
+             <property name="text">
+              <string notr="true"/>
+             </property>
+             <property name="icon">
+              <iconset resource="resources.qrc">
+               <normaloff>:/pico-dark/arrow_drop_down</normaloff>:/pico-dark/arrow_drop_down</iconset>
+             </property>
+             <property name="iconSize">
+              <size>
+               <width>8</width>
+               <height>8</height>
+              </size>
+             </property>
+             <property name="checkable">
+              <bool>true</bool>
+             </property>
+             <property name="flat">
+              <bool>true</bool>
+             </property>
+             <property name="report_metrics" stdset="0">
+              <bool>false</bool>
+             </property>
+             <property name="themeIconName" stdset="0">
+              <string notr="true">opa_dropdown_button</string>
+             </property>
+             <property name="DropDownButton" stdset="0">
+              <bool>true</bool>
+             </property>
+            </widget>
+           </item>
+          </layout>
+         </item>
+         <item row="1" column="4">
+          <widget class="QPushButton" name="camera_pitch_button">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="minimumSize">
+            <size>
+             <width>32</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>32</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="toolTip">
+            <string>Look Around Mode</string>
+           </property>
+           <property name="accessibleName">
+            <string>camera_pitch_button</string>
+           </property>
+           <property name="text">
+            <string notr="true"/>
+           </property>
+           <property name="icon">
+            <iconset resource="resources.qrc">
+             <normaloff>:/pico-dark/opa_camera_pitch</normaloff>:/pico-dark/opa_camera_pitch</iconset>
+           </property>
+           <property name="iconSize">
+            <size>
+             <width>24</width>
+             <height>24</height>
+            </size>
+           </property>
+           <property name="checkable">
+            <bool>true</bool>
+           </property>
+           <property name="flat">
+            <bool>true</bool>
+           </property>
+           <property name="report_metrics" stdset="0">
+            <bool>false</bool>
+           </property>
+           <property name="themeIconName" stdset="0">
+            <string notr="true">opa_camera_pitch</string>
+           </property>
+           <property name="uiCommand" stdset="0">
+            <string>OPA_CAMERA_PITCH</string>
+           </property>
+           <property name="ToolWindowButton" stdset="0">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="7">
+          <widget class="QWidget" name="separator_widget" native="true">
+           <property name="minimumSize">
+            <size>
+             <width>12</width>
+             <height>0</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>12</width>
+             <height>16777215</height>
+            </size>
+           </property>
+           <layout class="QHBoxLayout" name="horizontalLayout_5">
+            <property name="spacing">
+             <number>0</number>
+            </property>
+            <property name="leftMargin">
+             <number>0</number>
+            </property>
+            <property name="topMargin">
+             <number>0</number>
+            </property>
+            <property name="rightMargin">
+             <number>0</number>
+            </property>
+            <property name="bottomMargin">
+             <number>0</number>
+            </property>
+            <item>
+             <widget class="QLabel" name="separtor_label">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+                <horstretch>0</horstretch>
+                <verstretch>0</verstretch>
+               </sizepolicy>
+              </property>
+              <property name="minimumSize">
+               <size>
+                <width>1</width>
+                <height>14</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>1</width>
+                <height>14</height>
+               </size>
+              </property>
+              <property name="autoFillBackground">
+               <bool>false</bool>
+              </property>
+              <property name="frameShape">
+               <enum>QFrame::Shape::NoFrame</enum>
+              </property>
+              <property name="frameShadow">
+               <enum>QFrame::Shadow::Plain</enum>
+              </property>
+              <property name="lineWidth">
+               <number>1</number>
+              </property>
+              <property name="midLineWidth">
+               <number>0</number>
+              </property>
+              <property name="text">
+               <string/>
+              </property>
+              <property name="alignment">
+               <set>Qt::AlignmentFlag::AlignCenter</set>
+              </property>
+              <property name="ColorGroup" stdset="0">
+               <string>DividerLine</string>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </widget>
+         </item>
+         <item row="1" column="6">
+          <widget class="QPushButton" name="camera_rotation_button">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="minimumSize">
+            <size>
+             <width>32</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>32</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="toolTip">
+            <string>Orbit Mode</string>
+           </property>
+           <property name="accessibleName">
+            <string>camera_rotation_button</string>
+           </property>
+           <property name="text">
+            <string notr="true"/>
+           </property>
+           <property name="icon">
+            <iconset resource="resources.qrc">
+             <normaloff>:/pico-dark/opa_camera_rotation</normaloff>:/pico-dark/opa_camera_rotation</iconset>
+           </property>
+           <property name="iconSize">
+            <size>
+             <width>24</width>
+             <height>24</height>
+            </size>
+           </property>
+           <property name="checkable">
+            <bool>true</bool>
+           </property>
+           <property name="flat">
+            <bool>true</bool>
+           </property>
+           <property name="report_metrics" stdset="0">
+            <bool>false</bool>
+           </property>
+           <property name="themeIconName" stdset="0">
+            <string notr="true">opa_camera_rotation</string>
+           </property>
+           <property name="uiCommand" stdset="0">
+            <string>OPA_CAMERA_ROTATION</string>
+           </property>
+           <property name="ToolWindowButton" stdset="0">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+         <item row="1" column="8">
+          <widget class="QPushButton" name="camera_reset_button">
+           <property name="enabled">
+            <bool>true</bool>
+           </property>
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="minimumSize">
+            <size>
+             <width>32</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>32</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="toolTip">
+            <string>Reset Camera</string>
+           </property>
+           <property name="accessibleName">
+            <string>camera_reset_button</string>
+           </property>
+           <property name="text">
+            <string notr="true"/>
+           </property>
+           <property name="icon">
+            <iconset resource="resources.qrc">
+             <normaloff>:/pico-dark/opa_camera_reset</normaloff>:/pico-dark/opa_camera_reset</iconset>
+           </property>
+           <property name="iconSize">
+            <size>
+             <width>24</width>
+             <height>24</height>
+            </size>
+           </property>
+           <property name="flat">
+            <bool>true</bool>
+           </property>
+           <property name="report_metrics" stdset="0">
+            <bool>false</bool>
+           </property>
+           <property name="themeIconName" stdset="0">
+            <string notr="true">opa_camera_reset</string>
+           </property>
+           <property name="uiCommand" stdset="0">
+            <string>OPA_CAMERA_RESET</string>
+           </property>
+           <property name="ToolWindowButton" stdset="0">
+            <bool>true</bool>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources>
+  <include location="resources.qrc"/>
+ </resources>
+ <connections/>
+</ui>
