@@ -22,7 +22,6 @@
 
 #include "android/skin/qt/pico-emulator-overlay.h"
 
-#include <QApplication>
 #include "android/console.h"
 #include "android/skin/qt/emulator-container.h"
 #include "android/skin/qt/emulator-qt-window.h"
@@ -30,69 +29,195 @@
 #include "host-common/hw-config-helper.h"
 #include "host-common/hw-config.h"
 
+#include <QBrush>
+#include <QColor>
+#include <QCursor>
+#include <QLineF>
+#include <QMouseEvent>
+#include <QPaintEvent>
+#include <QPainter>
+#include <QPen>
+#include <QRadialGradient>
 #include <QWindow>
 
-// The RGB values for the "resize" rectangle
-// 绿色
-// #define RESIZE_RGB 0x01, 0xBE, 0xA4
-// 紫色
-#define RESIZE_RGB 0x93, 0x70, 0xDB
+namespace {
+// Geometry
+constexpr int kInitialTwoHandedMouseOffsetX = 100;
+constexpr int kInitialTwoHandedMouseOffsetY = 0;
+constexpr int kTwoHandedCenterInnerRadiusPx = 7;
+constexpr int kTwoHandedTouchRadiusPx = 17;
+constexpr int kTwoHandedTouchLineGapPx = 4;
+constexpr int kTouchOutlineWidthPx = 2;
+constexpr int kTouchOuterStrokeExtraWidthPx = 1;
 
-PicoEmulatorOverlay::TwoHandedResources::TwoHandedResources(
-        const QString& centerImgPath,
-        const QString& touchImgPath,
-        float dpr) {
-    centerImage.load(centerImgPath);
-    touchImage.load(touchImgPath);
+// Line
+constexpr int kCenterDashWidthPx = 2;
 
-    if (dpr > 1.5f) {
-        centerImage.setDevicePixelRatio(dpr);
-        touchImage.setDevicePixelRatio(dpr);
+// Color
+const QColor kResizeColor(0x01, 0xBE, 0xA4);
+const QColor kAccentColor(0x00, 0xBE, 0xA4);
+const QColor kAccentBorderColor(0x00, 0x68, 0x5F);
+const QColor kTouchFillCenterColor(178, 186, 184, 110);
+const QColor kTouchFillMidColor(158, 178, 172, 100);
+const QColor kTouchFillEdgeColor(92, 156, 146, 90);
+const QColor kTouchOuterStrokeColor(255, 255, 255, 125);
+const QColor kTouchInnerStrokeColor(0x00, 0x3B, 0x36, 255);
+const QColor kCenterDashColor(228, 228, 228, 175);
+const QColor kResizeFillColor(kResizeColor.red(),
+                              kResizeColor.green(),
+                              kResizeColor.blue(),
+                              64);
+const QColor kResizeOutlineColor(kResizeColor.red(),
+                                 kResizeColor.green(),
+                                 kResizeColor.blue(),
+                                 255);
+
+class PainterState {
+public:
+    explicit PainterState(QPainter* painter) : painter_(painter) {
+        if (painter_) {
+            painter_->save();
+        }
+    }
+    PainterState(const PainterState&) = delete;
+    PainterState& operator=(const PainterState&) = delete;
+    PainterState(PainterState&&) = delete;
+    PainterState& operator=(PainterState&&) = delete;
+    ~PainterState() {
+        if (painter_) {
+            painter_->restore();
+        }
     }
 
-    centerImageRadius = centerImage.width() / dpr;
-    touchImageRadius = touchImage.width() / dpr;
+private:
+    QPainter* painter_ = nullptr;
+};
+
+QRectF circleRect(const QPoint& center, int radius) {
+    return QRectF(center.x() - radius, center.y() - radius, 2.0 * radius,
+                  2.0 * radius);
 }
 
-PicoEmulatorOverlay::PicoEmulatorOverlay(EmulatorQtWindow* window,
+void drawTouchMarker(QPainter* painter, const QPoint& center, int radius) {
+    if (!painter || radius <= 0) {
+        return;
+    }
+
+    const QRectF rect = circleRect(center, radius);
+    PainterState state(painter);
+    painter->setPen(Qt::NoPen);
+
+    QRadialGradient fill(rect.center(), radius);
+    fill.setFocalPoint(rect.center());
+    fill.setColorAt(0.00, kTouchFillCenterColor);
+    fill.setColorAt(0.65, kTouchFillMidColor);
+    fill.setColorAt(1.00, kTouchFillEdgeColor);
+    painter->setBrush(fill);
+    painter->drawEllipse(rect);
+
+    QPen outerStroke(kTouchOuterStrokeColor);
+    const int outerStrokeWidth =
+            kTouchOutlineWidthPx + kTouchOuterStrokeExtraWidthPx;
+    outerStroke.setWidth(outerStrokeWidth);
+    painter->setBrush(Qt::NoBrush);
+    painter->setPen(outerStroke);
+    const qreal outerInset = outerStrokeWidth / 2.0;
+    const QRectF outerRect =
+            rect.adjusted(-outerInset, -outerInset, outerInset, outerInset);
+    painter->drawEllipse(outerRect);
+
+    QPen innerStroke(kTouchInnerStrokeColor);
+    innerStroke.setWidth(kTouchOutlineWidthPx);
+    painter->setPen(innerStroke);
+    painter->drawEllipse(rect);
+}
+
+void drawCenterDashRing(QPainter* painter,
+                        const QPoint& center,
+                        int outer_radius) {
+    if (!painter || outer_radius <= 0) {
+        return;
+    }
+
+    PainterState state(painter);
+    const QRectF outerRect(center.x() - outer_radius, center.y() - outer_radius,
+                           2.0 * outer_radius, 2.0 * outer_radius);
+
+    QPen dashPen(kCenterDashColor);
+    dashPen.setWidth(kCenterDashWidthPx);
+    dashPen.setCapStyle(Qt::RoundCap);
+    dashPen.setDashPattern({1.0, 2.0});
+    painter->setPen(dashPen);
+    painter->setBrush(Qt::NoBrush);
+    painter->drawEllipse(outerRect);
+}
+
+QRect emulatorWindowOverlayGeometry(EmulatorQtWindow* emulatorWindow) {
+    if (!emulatorWindow) {
+        return {};
+    }
+    return QRect(emulatorWindow->mapToGlobal(QPoint()), emulatorWindow->size());
+}
+
+void forwardMouseEventToEmulator(EmulatorQtWindow* emulatorWindow,
+                                 QMouseEvent* event) {
+    if (!emulatorWindow || !event) {
+        return;
+    }
+
+    const QPoint pos = emulatorWindow->mapFromGlobal(event->globalPos());
+    if (!emulatorWindow->rect().contains(pos)) {
+        return;
+    }
+
+#if __APPLE__
+    QMouseEvent forwardedEvent(event->type(), pos, event->globalPos(),
+                               Qt::LeftButton, Qt::LeftButton,
+                               event->modifiers());
+#else
+    QMouseEvent forwardedEvent(event->type(), pos, event->globalPos(),
+                               event->button(), event->buttons(),
+                               event->modifiers());
+#endif
+
+    switch (event->type()) {
+        case QEvent::MouseMove:
+            emulatorWindow->mouseMoveEvent(&forwardedEvent);
+            break;
+        case QEvent::MouseButtonPress:
+            emulatorWindow->mousePressEvent(&forwardedEvent);
+            break;
+        case QEvent::MouseButtonRelease:
+            emulatorWindow->mouseReleaseEvent(&forwardedEvent);
+            break;
+        default:
+            break;
+    }
+}
+
+}  // namespace
+
+PicoEmulatorOverlay::PicoEmulatorOverlay(EmulatorQtWindow* emulatorWindow,
                                          EmulatorContainer* container)
     : QFrame(container),
-      mEmulatorWindow(window),
+      mEmulatorWindow(emulatorWindow),
       mContainer(container),
-      mTwoHandedResources([this] {
-          float dpr = devicePixelRatioF();
-          if (dpr >= 1.5f) {
-              return std::make_tuple(":/multitouch/center_point_2x",
-                                     ":/multitouch/touch_point_2x", dpr);
-          } else {
-              return std::make_tuple(":/multitouch/center_point",
-                                     ":/multitouch/touch_point", dpr);
-          }
-      }),
       mTwoHandedCenter(-1, -1),
       mPrimaryTouchPoint(-1, -1),
       mSecondaryTouchPoint(-1, -1),
       mReleaseOnClose(false),
-      mLerpValue(1),
+      mResizeCorner(0),
       mMode(OverlayMode::Hidden) {
     setWindowFlags(Qt::FramelessWindowHint | Qt::Tool);
     setAttribute(Qt::WA_TranslucentBackground);
+    setGeometry(emulatorWindowOverlayGeometry(emulatorWindow));
 
-// Without the hint below, X11 window systems will prevent this window from
-// being moved into a position where it is not fully visible. It is required
-// so that when the emulator container is moved partially offscreen, this
-// overlay is "permitted" to follow it offscreen.
 #ifdef __linux__
     setWindowFlags(windowFlags() | Qt::X11BypassWindowManagerHint);
 #endif
-    mTouchPointAnimation.setStartValue(0);
-    mTouchPointAnimation.setEndValue(250);
-    mTouchPointAnimation.setEasingCurve(QEasingCurve::OutQuint);
-    QObject::connect(&mTouchPointAnimation, SIGNAL(valueChanged(QVariant)),
-                     this, SLOT(slot_animationValueChanged(QVariant)));
 }
 
-PicoEmulatorOverlay::~PicoEmulatorOverlay() {}
+PicoEmulatorOverlay::~PicoEmulatorOverlay() = default;
 
 void PicoEmulatorOverlay::focusOutEvent(QFocusEvent* event) {
     if (mMode == OverlayMode::TwoHanded) {
@@ -102,20 +227,27 @@ void PicoEmulatorOverlay::focusOutEvent(QFocusEvent* event) {
 }
 
 void PicoEmulatorOverlay::hideEvent(QHideEvent* event) {
-    // No rubber band to hide anymore
+    Q_UNUSED(event);
+    QFrame::hideEvent(event);
 }
 
 void PicoEmulatorOverlay::keyPressEvent(QKeyEvent* event) {
+    if (!mEmulatorWindow) {
+        return;
+    }
     mEmulatorWindow->keyPressEvent(event);
 }
 
 void PicoEmulatorOverlay::keyReleaseEvent(QKeyEvent* event) {
+    if (!mEmulatorWindow) {
+        return;
+    }
 #if __APPLE__
-    auto hideKey = Qt::Key_Meta;
+    const auto hide_key = Qt::Key_Meta;
 #else
-    auto hideKey = Qt::Key_Control;
+    const auto hide_key = Qt::Key_Control;
 #endif
-    if (event->key() == hideKey || event->key() == Qt::Key_Shift) {
+    if (event->key() == hide_key || event->key() == Qt::Key_Shift) {
         hideAndFocusContainer();
     } else {
         mEmulatorWindow->keyReleaseEvent(event);
@@ -123,25 +255,14 @@ void PicoEmulatorOverlay::keyReleaseEvent(QKeyEvent* event) {
 }
 
 void PicoEmulatorOverlay::mouseMoveEvent(QMouseEvent* event) {
-    if (mMode == OverlayMode::TwoHanded || mMode == OverlayMode::Resize) {
+    if (mMode == OverlayMode::TwoHanded) {
         mLastMousePos = event->pos();
-        updateTouchPoints(event);
+        updateTwoHandedTouchPoints();
+        update();
+    } else if (mMode == OverlayMode::Resize) {
         update();
     }
-
-    auto pos = mEmulatorWindow->mapFromGlobal(event->globalPos());
-    if (mEmulatorWindow->rect().contains(pos)) {
-#if __APPLE__
-        QMouseEvent* newEvent = new QMouseEvent(
-                event->type(), pos, event->globalPos(), Qt::LeftButton,
-                Qt::LeftButton, event->modifiers());
-#else
-        QMouseEvent* newEvent = new QMouseEvent(
-                event->type(), pos, event->globalPos(), event->button(),
-                event->buttons(), event->modifiers());
-#endif
-        mEmulatorWindow->mouseMoveEvent(newEvent);
-    }
+    forwardMouseEventToEmulator(mEmulatorWindow, event);
 }
 
 void PicoEmulatorOverlay::mousePressEvent(QMouseEvent* event) {
@@ -155,47 +276,24 @@ void PicoEmulatorOverlay::mousePressEvent(QMouseEvent* event) {
             mReleaseOnClose = true;
         }
     }
-
-    auto pos = mEmulatorWindow->mapFromGlobal(event->globalPos());
-    if (mEmulatorWindow->rect().contains(pos)) {
-#if __APPLE__
-        QMouseEvent* newEvent = new QMouseEvent(
-                event->type(), pos, event->globalPos(), Qt::LeftButton,
-                Qt::LeftButton, event->modifiers());
-#else
-        QMouseEvent* newEvent = new QMouseEvent(
-                event->type(), pos, event->globalPos(), event->button(),
-                event->buttons(), event->modifiers());
-#endif
-        mEmulatorWindow->mousePressEvent(newEvent);
-    }
+    forwardMouseEventToEmulator(mEmulatorWindow, event);
 }
 
 void PicoEmulatorOverlay::mouseReleaseEvent(QMouseEvent* event) {
-    auto pos = mEmulatorWindow->mapFromGlobal(event->globalPos());
-    if (mEmulatorWindow->rect().contains(pos)) {
-#if __APPLE__
-        QMouseEvent* newEvent = new QMouseEvent(
-                event->type(), pos, event->globalPos(), Qt::LeftButton,
-                Qt::LeftButton, event->modifiers());
-#else
-        QMouseEvent* newEvent = new QMouseEvent(
-                event->type(), pos, event->globalPos(), event->button(),
-                event->buttons(), event->modifiers());
-#endif
-        mEmulatorWindow->mouseReleaseEvent(newEvent);
-    }
+    forwardMouseEventToEmulator(mEmulatorWindow, event);
 }
 
 void PicoEmulatorOverlay::moveEvent(QMoveEvent* event) {
     if (mMode == OverlayMode::TwoHanded || mMode == OverlayMode::Resize) {
         hideAndFocusContainer();
     }
+    QFrame::moveEvent(event);
 }
 
-void PicoEmulatorOverlay::paintEvent(QPaintEvent* e) {
-    mPaintFrameCount++;
-    int alpha = 0;
+void PicoEmulatorOverlay::paintEvent(QPaintEvent* event) {
+    Q_UNUSED(event);
+    constexpr int kBaseOverlayAlpha = 0;
+    int alpha = kBaseOverlayAlpha;
 // On OSX, this threshold is 12, so make alpha 13.
 // On Windows, this threshold is 0, so make alpha 1.
 // On Linux, this threshold is 0.
@@ -211,7 +309,6 @@ void PicoEmulatorOverlay::paintEvent(QPaintEvent* e) {
     painter.setRenderHint(QPainter::Antialiasing);
 
     if (mMode == OverlayMode::Resize) {
-        // Draw the dashed-line box to show how big the resized window will be
         drawResizeBox(&painter, alpha);
         return;
     }
@@ -220,66 +317,43 @@ void PicoEmulatorOverlay::paintEvent(QPaintEvent* e) {
     painter.fillRect(bg, QColor(255, 255, 255, alpha));
 
     if (mMode == OverlayMode::TwoHanded) {
-#if __APPLE__
-        // macOS 前两帧只重置 alpha 通道，不绘制图像
-        if (mPaintFrameCount <= 2) {
-            return;
-        }
-#endif
-        const auto& mtRes = mTwoHandedResources.get();
-
-        double lerpValue = mLerpValue;
-        QPoint primaryPoint = lerpValue * primaryPinchPoint();
-        QPoint secondaryPoint = lerpValue * secondaryPinchPoint();
-
-        painter.translate(-mtRes.touchImageRadius / 2,
-                          -mtRes.touchImageRadius / 2);
-        painter.drawImage(primaryPoint, mtRes.touchImage);
-        painter.drawImage(secondaryPoint, mtRes.touchImage);
-        painter.resetTransform();
-
-        painter.setOpacity(lerpValue);
-        painter.translate(-mtRes.centerImageRadius / 2,
-                          -mtRes.centerImageRadius / 2);
-        painter.drawImage(mTwoHandedCenter, mtRes.centerImage);
-        painter.resetTransform();
-
-        painter.setOpacity(.67 * lerpValue);
-        painter.setPen(QPen(QColor("#9370DB")));
-
-        QLineF lineToOne = QLineF(QPoint(), primaryPoint - mTwoHandedCenter);
-        if (lineToOne.length() > mtRes.touchImageRadius) {
-            QPointF delta = (lineToOne.unitVector().p2() *
-                             (mtRes.touchImageRadius / 2));
-            painter.drawLine(
-                    QLineF(mTwoHandedCenter + delta, primaryPoint - delta));
-        }
-
-        QLineF lineToTwo = QLineF(QPoint(), secondaryPoint - mTwoHandedCenter);
-        if (lineToTwo.length() > mtRes.touchImageRadius) {
-            QPointF delta = (lineToTwo.unitVector().p2() *
-                             (mtRes.touchImageRadius / 2));
-            painter.drawLine(
-                    QLineF(mTwoHandedCenter + delta, secondaryPoint - delta));
-        }
+        drawTwoHandedGesture(&painter);
     }
 }
 
 void PicoEmulatorOverlay::showEvent(QShowEvent* event) {
     setFocus();
     activateWindow();
+    QFrame::showEvent(event);
 }
 
 void PicoEmulatorOverlay::showForTwoHanded(bool centerTouches,
                                            QPoint centerPosition) {
+    if (!mEmulatorWindow) {
+        return;
+    }
     if (mMode != OverlayMode::Hidden) {
         dwarning("%s: %d, mMode: %d != OverlayMode::Hidden", __func__, __LINE__,
                  mMode);
         return;
     }
 
-    if (!geometry().contains(QCursor::pos()))
+    setGeometry(emulatorWindowOverlayGeometry(mEmulatorWindow));
+
+    if (!geometry().contains(QCursor::pos())) {
         return;
+    }
+
+    QPoint mousePosition = mapFromGlobal(QCursor::pos());
+    mTwoHandedCenter = centerTouches ? centerPosition : mousePosition;
+    const bool mousePositionMode = !centerTouches;
+    mTwoHandedCenterIsMousePosition = mousePositionMode;
+    if (mousePositionMode) {
+        const QPoint initialOffset(kInitialTwoHandedMouseOffsetX,
+                                   kInitialTwoHandedMouseOffsetY);
+        mousePosition = mTwoHandedCenter + initialOffset;
+        QCursor::setPos(mapToGlobal(mousePosition));
+    }
 
     // Show and render the frame once before the mode is changed.
     // This ensures that the first frame of the overlay that is rendered *does
@@ -290,27 +364,27 @@ void PicoEmulatorOverlay::showForTwoHanded(bool centerTouches,
     update();
 
     mMode = OverlayMode::TwoHanded;
-    setCursor(Qt::BlankCursor);
+    setCursor(Qt::ArrowCursor);
     setMouseTracking(true);
+    grabMouse();
 
-    QPoint mousePosition = mapFromGlobal(QCursor::pos());
-    mPrimaryTouchPoint = mousePosition;
-    mTwoHandedCenter = centerTouches ? centerPosition : mousePosition;
-    mSecondaryTouchPoint = secondaryPinchPoint();
     mLastMousePos = mousePosition;
-    mPaintFrameCount = 0;
+    updateTwoHandedTouchPoints();
+    update();
 }
 
 void PicoEmulatorOverlay::showForResize(int whichCorner) {
-    QRect screenGeo;
-    auto newScreen = window()->windowHandle()
-                             ? window()->windowHandle()->screen()
-                             : nullptr;
-    if (!newScreen) {
-        // No active screen!
+    if (!mEmulatorWindow) {
         return;
     }
-    screenGeo = newScreen->geometry();
+    QRect screenGeo;
+    const auto* screen = window() && window()->windowHandle()
+                                 ? window()->windowHandle()->screen()
+                                 : nullptr;
+    if (!screen) {
+        return;
+    }
+    screenGeo = screen->geometry();
 
     // Set this widget to the full screen
     setGeometry(screenGeo);
@@ -329,7 +403,62 @@ void PicoEmulatorOverlay::showForResize(int whichCorner) {
 
     mResizeCorner = whichCorner;
     mLastMousePos = mousePosition;
-    mPaintFrameCount = 0;
+}
+
+void PicoEmulatorOverlay::paintForResize(int mouseX, int mouseY) {
+    Q_UNUSED(mouseX);
+    Q_UNUSED(mouseY);
+    mMode = OverlayMode::Resize;
+    repaint();
+}
+
+bool PicoEmulatorOverlay::isVisible() const {
+    return mMode != OverlayMode::Hidden;
+}
+
+void PicoEmulatorOverlay::hide() {
+    if (!mEmulatorWindow || !mContainer) {
+        QFrame::hide();
+        setMouseTracking(false);
+        releaseMouse();
+        mMode = OverlayMode::Hidden;
+        mTwoHandedCenterIsMousePosition = false;
+        mReleaseOnClose = false;
+        return;
+    }
+    if (mMode == OverlayMode::TwoHanded && mTwoHandedCenterIsMousePosition) {
+        QCursor::setPos(mapToGlobal(mTwoHandedCenter));
+    }
+    QFrame::hide();
+    setMouseTracking(false);
+    releaseMouse();
+
+    if (mMode == OverlayMode::Resize) {
+        setGeometry(emulatorWindowOverlayGeometry(mEmulatorWindow));
+        mContainer->activateWindow();
+    }
+
+    mMode = OverlayMode::Hidden;
+    mTwoHandedCenterIsMousePosition = false;
+
+    if (mReleaseOnClose) {
+        mEmulatorWindow->handleMouseEvent(kEventMouseButtonUp, kMouseButtonLeft,
+                                          mPrimaryTouchPoint, QPoint(0, 0));
+        mEmulatorWindow->handleMouseEvent(kEventMouseButtonUp,
+                                          kMouseButtonSecondaryTouch,
+                                          mSecondaryTouchPoint, QPoint(0, 0));
+        mReleaseOnClose = false;
+    }
+}
+
+void PicoEmulatorOverlay::hideAndFocusContainer() {
+    if (!mContainer) {
+        hide();
+        return;
+    }
+    hide();
+    mContainer->setFocus();
+    mContainer->activateWindow();
 }
 
 // Draw a dashed-line box to indicate how big the resized
@@ -367,12 +496,14 @@ void PicoEmulatorOverlay::drawResizeBox(QPainter* painter, int alpha) {
         boxH = 256;
 
     // Get the container size
-    int containerW = deviceGeo.width() -
-                     mEmulatorWindow->getLeftTransparency() -
-                     mEmulatorWindow->getRightTransparency();
-    int containerH = deviceGeo.height() -
-                     mEmulatorWindow->getTopTransparency() -
-                     mEmulatorWindow->getBottomTransparency();
+    const int left_transparency = mEmulatorWindow->getLeftTransparency();
+    const int right_transparency = mEmulatorWindow->getRightTransparency();
+    const int top_transparency = mEmulatorWindow->getTopTransparency();
+    const int bottom_transparency = mEmulatorWindow->getBottomTransparency();
+    const int containerW =
+            deviceGeo.width() - left_transparency - right_transparency;
+    const int containerH =
+            deviceGeo.height() - top_transparency - bottom_transparency;
 
     // Adjust the box size to match the container's aspect ratio
     QSize boxSize(containerW, containerH);
@@ -382,16 +513,14 @@ void PicoEmulatorOverlay::drawResizeBox(QPainter* painter, int alpha) {
 
     // Compute the box location using this adjusted size
     if (mResizeCorner == 0 || mResizeCorner == 3) {  // Dragging the left
-        boxX = deviceGeo.x() + deviceGeo.width() -
-               mEmulatorWindow->getRightTransparency() - boxW;
+        boxX = deviceGeo.x() + deviceGeo.width() - right_transparency - boxW;
     } else {  // Dragging the right
-        boxX = deviceGeo.x() + mEmulatorWindow->getLeftTransparency();
+        boxX = deviceGeo.x() + left_transparency;
     }
     if (mResizeCorner == 0 || mResizeCorner == 1) {  // Dragging the top
-        boxY = deviceGeo.y() + deviceGeo.height() -
-               mEmulatorWindow->getBottomTransparency() - boxH;
+        boxY = deviceGeo.y() + deviceGeo.height() - bottom_transparency - boxH;
     } else {  // Dragging the bottom
-        boxY = deviceGeo.y() + mEmulatorWindow->getTopTransparency();
+        boxY = deviceGeo.y() + top_transparency;
     }
 
     // Need to subtract off the screen origin
@@ -399,71 +528,66 @@ void PicoEmulatorOverlay::drawResizeBox(QPainter* painter, int alpha) {
     boxY -= y();
 
     // Fill the entire rectangle with a see-through color
-    painter->fillRect(boxX, boxY, boxW, boxH, QBrush(QColor(RESIZE_RGB, 64)));
+    painter->fillRect(boxX, boxY, boxW, boxH, QBrush(kResizeFillColor));
 
     // Outline the rectangle with the same color, but opaque
     QPen pen = painter->pen();
     pen.setWidth(2);
-    pen.setColor(QColor(RESIZE_RGB, 255));
+    pen.setColor(kResizeOutlineColor);
     pen.setStyle(Qt::SolidLine);
     painter->setPen(pen);
     painter->drawRect(boxX, boxY, boxW, boxH);
 }
 
-void PicoEmulatorOverlay::paintForResize(int mouseX, int mouseY) {
-    mMode = OverlayMode::Resize;
-    // Trigger a paint event
-    repaint();
-}
-
-void PicoEmulatorOverlay::hide() {
-    QFrame::hide();
-    setMouseTracking(false);
-
-    if (mMode == OverlayMode::Resize) {
-        // Resize mode enlarged the overlay. Put it back to
-        // the container size.
-        setGeometry(mContainer->geometry());
-        mContainer->activateWindow();
+void PicoEmulatorOverlay::drawTwoHandedGesture(QPainter* painter) {
+    if (!painter) {
+        return;
     }
 
-    mMode = OverlayMode::Hidden;
+    const double lerpValue = 1.0;
+    const QPoint primaryPoint = primaryTouchPoint();
+    const QPoint secondaryPoint = secondaryTouchPoint();
 
-    if (mReleaseOnClose) {
-        mEmulatorWindow->handleMouseEvent(kEventMouseButtonUp, kMouseButtonLeft,
-                                          mPrimaryTouchPoint, QPoint(0, 0));
+    painter->save();
+    painter->setOpacity(lerpValue);
+    drawTouchMarker(painter, primaryPoint, kTwoHandedTouchRadiusPx);
+    drawTouchMarker(painter, secondaryPoint, kTwoHandedTouchRadiusPx);
+    drawCenterDashRing(painter, mTwoHandedCenter, kTwoHandedTouchRadiusPx);
+    drawTouchMarker(painter, mTwoHandedCenter, kTwoHandedCenterInnerRadiusPx);
+    painter->restore();
 
-        mEmulatorWindow->handleMouseEvent(kEventMouseButtonUp,
-                                          kMouseButtonSecondaryTouch,
-                                          mSecondaryTouchPoint, QPoint(0, 0));
-        mReleaseOnClose = false;
+    painter->save();
+    painter->setOpacity(.67 * lerpValue);
+    painter->setPen(QPen(kAccentColor));
+
+    const qreal lineInset = kTwoHandedTouchRadiusPx + kTwoHandedTouchLineGapPx;
+
+    QLineF lineToOne(QPointF(), primaryPoint - mTwoHandedCenter);
+    if (lineToOne.length() > 2.0 * lineInset) {
+        QPointF delta = (lineToOne.unitVector().p2() * lineInset);
+        painter->drawLine(
+                QLineF(mTwoHandedCenter + delta, primaryPoint - delta));
     }
+
+    QLineF lineToTwo(QPointF(), secondaryPoint - mTwoHandedCenter);
+    if (lineToTwo.length() > 2.0 * lineInset) {
+        QPointF delta = (lineToTwo.unitVector().p2() * lineInset);
+        painter->drawLine(
+                QLineF(mTwoHandedCenter + delta, secondaryPoint - delta));
+    }
+
+    painter->restore();
 }
 
-void PicoEmulatorOverlay::slot_animationValueChanged(const QVariant& value) {
-    mLerpValue = value.toDouble() / mTouchPointAnimation.endValue().toDouble();
-    repaint();
+void PicoEmulatorOverlay::updateTwoHandedTouchPoints() {
+    mPrimaryTouchPoint = primaryTouchPoint();
+    mSecondaryTouchPoint = secondaryTouchPoint();
 }
 
-void PicoEmulatorOverlay::hideAndFocusContainer() {
-    hide();
-    mContainer->setFocus();
-    mContainer->activateWindow();
-}
-
-void PicoEmulatorOverlay::updateTouchPoints(QMouseEvent* event) {
-    mPrimaryTouchPoint = primaryPinchPoint();
-    mSecondaryTouchPoint = secondaryPinchPoint();
-}
-
-QPoint PicoEmulatorOverlay::primaryPinchPoint() const {
+QPoint PicoEmulatorOverlay::primaryTouchPoint() const {
     return mLastMousePos;
 }
 
-QPoint PicoEmulatorOverlay::secondaryPinchPoint() const {
+QPoint PicoEmulatorOverlay::secondaryTouchPoint() const {
     return mLastMousePos + 2 * (mTwoHandedCenter - mLastMousePos);
-}
-
-bool PicoEmulatorOverlay::isVisible() const {
-    return mMode != OverlayMode::Hidden;
 }

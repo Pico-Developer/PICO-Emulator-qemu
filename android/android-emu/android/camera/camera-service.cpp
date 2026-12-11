@@ -1768,7 +1768,7 @@ _camera_client_query_frame_v1(CameraClient* cc, QemudClient* qc, const char* par
     }
     if (repeat == 1 && !cc->frames_cached) {
         /* Waited too long for the first frame. */
-        E("%s: Unable to obtain first video frame from the camera '%s' in %d milliseconds: %s.",
+        W("%s: Unable to obtain first video frame from the camera '%s' in %d milliseconds: %s.",
           __FUNCTION__, cc->device_name,
           (uint32_t)(_get_timestamp() - tick) / 1000, strerror(errno));
         _qemu_client_reply_ko(qc, "Unable to obtain video frame from the camera");

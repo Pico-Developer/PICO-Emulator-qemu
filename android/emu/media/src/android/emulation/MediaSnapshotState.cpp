@@ -11,10 +11,12 @@
 // WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 // See the License for the specific language governing permissions and
 // limitations under the License.
+
 #include "host-common/MediaSnapshotState.h"
 
-#include <stdio.h>
-#include <cassert>
+#include <algorithm>
+#include <cstdio>
+#include <utility>
 
 #define MEDIA_SNAPSTATE_DEBUG 0
 
@@ -26,80 +28,146 @@
 #define SNAPSTATE_DPRINT(fmt, ...)
 #endif
 
-#include <string.h>
-
 namespace android {
 namespace emulation {
 
-bool MediaSnapshotState::savePacket(std::vector<uint8_t> data, uint64_t pts) {
-    if (pts > 0 && savedPackets.size() > 0 && pts == savedPackets.back().pts) {
+namespace {
+
+constexpr size_t kMaxSerializedVectorBytes = 64 * 1024 * 1024;
+constexpr uint32_t kMaxSavedPacketCount = 2048;
+constexpr uint32_t kMaxSavedFrameCount = 256;
+
+bool ShouldSkipDuplicatePts(
+        const std::vector<MediaSnapshotState::PacketInfo>& savedPackets,
+        uint64_t pts,
+        bool dedupePts) {
+    return dedupePts && pts > 0 && !savedPackets.empty() &&
+           pts == savedPackets.back().pts;
+}
+
+bool SavePacketInternal(
+        std::vector<MediaSnapshotState::PacketInfo>* savedPackets,
+        std::vector<uint8_t> data,
+        uint64_t pts,
+        bool dedupePts) {
+    if (savedPackets == nullptr ||
+        ShouldSkipDuplicatePts(*savedPackets, pts, dedupePts)) {
         return false;
     }
-    PacketInfo pkt{data, pts};
-    savedPackets.push_back(std::move(pkt));
+    savedPackets->push_back(
+            MediaSnapshotState::PacketInfo{std::move(data), pts});
     return true;
 }
+
+}  // namespace
+
+bool MediaSnapshotState::savePacket(std::vector<uint8_t> data, uint64_t pts) {
+    return SavePacketInternal(&savedPackets, std::move(data), pts,
+                              /*dedupePts=*/true);
+}
+
+bool MediaSnapshotState::savePacketAllowDuplicatePts(std::vector<uint8_t> data,
+                                                     uint64_t pts) {
+    return SavePacketInternal(&savedPackets, std::move(data), pts,
+                              /*dedupePts=*/false);
+}
+
 bool MediaSnapshotState::savePacket(const uint8_t* frame,
                                     size_t size,
                                     uint64_t pts) {
-    if (pts > 0 && savedPackets.size() > 0 && pts == savedPackets.back().pts) {
+    if (frame == nullptr && size != 0) {
         return false;
     }
-    std::vector<uint8_t> vec;
-    vec.assign(frame, frame + size);
-    PacketInfo pkt{vec, pts};
-    savedPackets.push_back(std::move(pkt));
-    return true;
+    std::vector<uint8_t> data;
+    if (size > 0) {
+        data.assign(frame, frame + size);
+    }
+    return SavePacketInternal(&savedPackets, std::move(data), pts,
+                              /*dedupePts=*/true);
+}
+
+bool MediaSnapshotState::savePacketAllowDuplicatePts(const uint8_t* frame,
+                                                     size_t size,
+                                                     uint64_t pts) {
+    if (frame == nullptr && size != 0) {
+        return false;
+    }
+    std::vector<uint8_t> data;
+    if (size > 0) {
+        data.assign(frame, frame + size);
+    }
+    return SavePacketInternal(&savedPackets, std::move(data), pts,
+                              /*dedupePts=*/false);
 }
 
 void MediaSnapshotState::saveDecodedFrame(std::vector<uint8_t> data,
                                           int width,
                                           int height,
                                           uint64_t pts,
-                                          ColorAspects xcolor) {
+                                          ColorAspects xcolor,
+                                          int view_id) {
     SNAPSTATE_DPRINT("save decoded byte data");
-    FrameInfo frame{
-            std::move(data), std::vector<uint32_t>{}, width, height, pts,
-            xcolor};
+    FrameInfo frame{std::move(data),
+                    std::vector<uint64_t>{},
+                    width,
+                    height,
+                    pts,
+                    xcolor,
+                    view_id};
     savedFrames.push_back(std::move(frame));
 }
 
-void MediaSnapshotState::saveDecodedFrame(std::vector<uint32_t> texture,
+void MediaSnapshotState::saveDecodedFrame(std::vector<uint64_t> texture,
                                           int width,
                                           int height,
                                           uint64_t pts,
-                                          ColorAspects xcolor) {
+                                          ColorAspects xcolor,
+                                          int view_id) {
     SNAPSTATE_DPRINT("save decoded texture");
     FrameInfo frame{std::vector<uint8_t>{},
                     std::move(texture),
                     width,
                     height,
                     pts,
-                    xcolor};
+                    xcolor,
+                    view_id};
     savedFrames.push_back(std::move(frame));
 }
 
 namespace {
 template <class T>
 void saveVec(base::Stream* stream, const std::vector<T>& vec) {
-    stream->putBe32(vec.size());
+    stream->putBe32(static_cast<uint32_t>(vec.size()));
     if (!vec.empty()) {
-        stream->write(vec.data(), vec.size() * sizeof(vec[0]));
+        stream->write(vec.data(), vec.size() * sizeof(T));
     }
 }
 
 template <class T>
-void loadVec(base::Stream* stream, std::vector<T>& vec) {
-    int size = stream->getBe32();
-    vec.resize(size);
-    if (size > 0) {
-        stream->read(vec.data(), size * sizeof(vec[0]));
+bool loadVec(base::Stream* stream, std::vector<T>& vec) {
+    if (stream == nullptr) {
+        return false;
     }
+    const uint32_t count = stream->getBe32();
+    if (count > kMaxSerializedVectorBytes / sizeof(T)) {
+        return false;
+    }
+    std::vector<T> loaded(count);
+    if (count > 0) {
+        const size_t byteCount = static_cast<size_t>(count) * sizeof(T);
+        const auto bytesRead = stream->read(loaded.data(), byteCount);
+        if (bytesRead != static_cast<decltype(bytesRead)>(byteCount)) {
+            return false;
+        }
+    }
+    vec = std::move(loaded);
+    return true;
 }
 }  // namespace
 
 void MediaSnapshotState::saveFrameInfo(base::Stream* stream,
-                                       const FrameInfo& frame) const {
+                                       const FrameInfo& frame,
+                                       bool saveViewId) const {
     SNAPSTATE_DPRINT("save bytedata");
     saveVec(stream, frame.data);
     SNAPSTATE_DPRINT("save texture");
@@ -108,19 +176,35 @@ void MediaSnapshotState::saveFrameInfo(base::Stream* stream,
     stream->putBe32(frame.height);
     saveColor(stream, frame.color);
     stream->putBe64(frame.pts);
+    if (saveViewId) {
+        stream->putBe32(frame.view_id);
+    }
 }
 
-void MediaSnapshotState::loadFrameInfo(base::Stream* stream, FrameInfo& frame) {
+bool MediaSnapshotState::loadFrameInfo(base::Stream* stream,
+                                       FrameInfo& frame,
+                                       bool loadViewId) {
     SNAPSTATE_DPRINT("load bytedata");
-    loadVec(stream, frame.data);
+    FrameInfo loaded;
+    if (!loadVec(stream, loaded.data)) {
+        return false;
+    }
     SNAPSTATE_DPRINT("load texture");
-    loadVec(stream, frame.texture);
-    // set all to zero, as we dont really save texture
-    std::fill(frame.texture.begin(), frame.texture.end(), 0);
-    frame.width = stream->getBe32();
-    frame.height = stream->getBe32();
-    loadColor(stream, frame.color);
-    frame.pts = stream->getBe64();
+    if (!loadVec(stream, loaded.texture)) {
+        return false;
+    }
+    // GL texture names are process-local. Snapshot restore rebuilds them
+    // lazily, so the serialized handles must not be reused as-is.
+    std::fill(loaded.texture.begin(), loaded.texture.end(), 0);
+    loaded.width = stream->getBe32();
+    loaded.height = stream->getBe32();
+    if (!loadColor(stream, loaded.color)) {
+        return false;
+    }
+    loaded.pts = stream->getBe64();
+    loaded.view_id = loadViewId ? stream->getBe32() : -1;
+    frame = std::move(loaded);
+    return true;
 }
 
 void MediaSnapshotState::savePacketInfo(base::Stream* stream,
@@ -129,9 +213,14 @@ void MediaSnapshotState::savePacketInfo(base::Stream* stream,
     stream->putBe64(pkt.pts);
 }
 
-void MediaSnapshotState::loadPacketInfo(base::Stream* stream, PacketInfo& pkt) {
-    loadVec(stream, pkt.data);
-    pkt.pts = stream->getBe64();
+bool MediaSnapshotState::loadPacketInfo(base::Stream* stream, PacketInfo& pkt) {
+    PacketInfo loaded;
+    if (!loadVec(stream, loaded.data)) {
+        return false;
+    }
+    loaded.pts = stream->getBe64();
+    pkt = std::move(loaded);
+    return true;
 }
 
 void MediaSnapshotState::saveColor(base::Stream* stream,
@@ -142,44 +231,85 @@ void MediaSnapshotState::saveColor(base::Stream* stream,
     stream->putBe32(color.space);
 }
 
-void MediaSnapshotState::loadColor(base::Stream* stream,
+bool MediaSnapshotState::loadColor(base::Stream* stream,
                                    ColorAspects& color) const {
+    if (stream == nullptr) {
+        return false;
+    }
     color.primaries = stream->getBe32();
     color.range = stream->getBe32();
     color.transfer = stream->getBe32();
     color.space = stream->getBe32();
+    return true;
 }
 
-void MediaSnapshotState::save(base::Stream* stream) const {
+void MediaSnapshotState::save(base::Stream* stream, bool saveViewId) const {
     saveVec(stream, sps);
     saveVec(stream, pps);
-    stream->putBe32(savedPackets.size());
-    for (size_t i = 0; i < savedPackets.size(); ++i) {
-        savePacketInfo(stream, savedPackets[i]);
+    stream->putBe32(static_cast<uint32_t>(savedPackets.size()));
+    for (const auto& packet : savedPackets) {
+        savePacketInfo(stream, packet);
     }
-    stream->putBe32(savedFrames.size());
-    SNAPSTATE_DPRINT("save now ");
-    for (auto iter = savedFrames.begin(); iter != savedFrames.end(); ++iter) {
-        SNAPSTATE_DPRINT("save now ");
-        saveFrameInfo(stream, *iter);
+    stream->putBe32(static_cast<uint32_t>(savedFrames.size()));
+    for (const auto& frame : savedFrames) {
+        saveFrameInfo(stream, frame, saveViewId);
     }
-    // saveFrameInfo(stream, savedDecodedFrame);
 }
 
-void MediaSnapshotState::load(base::Stream* stream) {
-    loadVec(stream, sps);
-    loadVec(stream, pps);
-    int count = stream->getBe32();
-    savedPackets.resize(count);
-    for (int i = 0; i < count; ++i) {
-        loadPacketInfo(stream, savedPackets[i]);
+void MediaSnapshotState::load(base::Stream* stream, bool loadViewId) {
+    const auto resetLoadedState = [this]() {
+        sps.clear();
+        pps.clear();
+        savedPackets.clear();
+        savedFrames.clear();
+        savedDecodedFrame = {};
+    };
+
+    mLoadFailed = false;
+    if (stream == nullptr || !loadVec(stream, sps) || !loadVec(stream, pps)) {
+        resetLoadedState();
+        mLoadFailed = true;
+        return;
     }
-    int fcount = stream->getBe32();
-    SNAPSTATE_DPRINT("load now ");
-    for (int i = 0; i < fcount; ++i) {
-        SNAPSTATE_DPRINT("load now ");
-        loadFrameInfo(stream, savedDecodedFrame);
-        savedFrames.push_back(std::move(savedDecodedFrame));
+    const uint32_t packetCount = stream->getBe32();
+    if (packetCount > kMaxSavedPacketCount) {
+        resetLoadedState();
+        mLoadFailed = true;
+        return;
+    }
+    std::vector<PacketInfo> loadedPackets(packetCount);
+    for (uint32_t i = 0; i < packetCount; ++i) {
+        if (!loadPacketInfo(stream, loadedPackets[i])) {
+            resetLoadedState();
+            mLoadFailed = true;
+            return;
+        }
+    }
+    savedPackets = std::move(loadedPackets);
+
+    // Snapshot restore replaces the visible frame queue rather than appending
+    // to any pre-existing frames left in memory.
+    savedFrames.clear();
+    savedDecodedFrame = {};
+    const uint32_t frameCount = stream->getBe32();
+    if (frameCount > kMaxSavedFrameCount) {
+        resetLoadedState();
+        mLoadFailed = true;
+        return;
+    }
+    for (uint32_t i = 0; i < frameCount; ++i) {
+        FrameInfo frame;
+        if (!loadFrameInfo(stream, frame, loadViewId)) {
+            resetLoadedState();
+            mLoadFailed = true;
+            return;
+        }
+        savedFrames.push_back(std::move(frame));
+    }
+    if (!savedFrames.empty()) {
+        // Keep the legacy single-frame slot populated for older decoder paths
+        // that still restore one frame directly from |savedDecodedFrame|.
+        savedDecodedFrame = savedFrames.front();
     }
 }
 

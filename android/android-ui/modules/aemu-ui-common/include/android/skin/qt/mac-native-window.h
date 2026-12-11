@@ -19,8 +19,15 @@ void* getNSWindow(void* ns_view);
 void nsWindowHideWindowButtons(void* ns_window);
 int numHeldMouseButtons();
 void nsWindowAdopt(void *parent, void *child);
+void nsWindowSetContentRoundedCorners(void* ns_window,
+                                      float radius,
+                                      bool top_left,
+                                      bool top_right,
+                                      bool bottom_left,
+                                      bool bottom_right);
 bool isOptionKeyHeld();
 const char* keyboard_host_layout_name_macImpl();
 int openWithDialog(const char* filePath);
+int calculateObscureState(void* ns_view);
 
 ANDROID_END_HEADER

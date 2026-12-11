@@ -26,6 +26,7 @@
 #include "android/skin/rect.h"           // for SkinRotation
 #include "android/skin/trackball.h"      // for skin_trackball_create, skin_...
 #include "android/skin/window.h"         // for skin_window_process_event
+#include "android/skin/winsys.h"         // for skin_winsys_set_window_title
 #include "android/utils/bufprint.h"      // for bufprint
 #include "android/utils/debug.h"         // for dprint, VERBOSE_CHECK, VERBO...
 #include "android/utils/system.h"        // for AFREE, ANEW0
@@ -97,6 +98,7 @@ SkinUI* skin_ui_create(SkinFile* layout_file,
             skin_generic_event_create(ui_funcs->generic_event_flush);
     ui->window = NULL;
 
+    skin_winsys_set_window_title(ui->ui_params.window_name);
     ui->window = skin_window_create(
             ui->layout, ui->ui_params.window_x, ui->ui_params.window_y,
             ui->ui_params.enable_scale,

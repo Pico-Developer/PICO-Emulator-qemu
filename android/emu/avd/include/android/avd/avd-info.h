@@ -15,6 +15,8 @@
 
 #pragma once
 
+#include <stdint.h>
+
 #include "android/avd/avd-export.h"
 #include "android/avd/info.h"
 #include "android/avd/keys.h"
@@ -49,7 +51,7 @@ struct AvdInfo {
 
     /* for both */
     int apiLevel;
-    int incrementalVersion;
+    uint64_t incrementalVersion;
     char* romVersion;
 
     /* For preview releases where we don't know the exact API level this flag

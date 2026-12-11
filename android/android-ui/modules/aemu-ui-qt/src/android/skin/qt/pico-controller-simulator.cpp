@@ -44,18 +44,21 @@
 #define D(...) ((void)0)
 #endif
 
+#include <QGuiApplication>
 #include <QSet>
 #include <QTimer>
 
 #include <chrono>
 #include <memory>
 
-/** Define left controller key mapping */
-static constexpr char kLController[] = "Left_Controller";
-static constexpr char kLcLeft[] = "LC_Left";
-static constexpr char kLcRight[] = "LC_Right";
-static constexpr char kLcUp[] = "LC_Up";
-static constexpr char kLcDown[] = "LC_Down";
+/** Define left controller key mapping 定义左手柄按键映射*/
+
+static constexpr char kLController[] = "Left_Controller";  // 左手柄,配置文件左手柄group
+static constexpr char kLcLeft[] = "LC_Left";        //左手柄摇杆向左
+static constexpr char kLcRight[] = "LC_Right";      //左手柄摇杆向右
+static constexpr char kLcUp[] = "LC_Up";            //左手柄摇杆向上
+static constexpr char kLcDown[] = "LC_Down";        //左手柄摇杆向下
+
 static constexpr char kLcMenu[] = "LC_Menu";
 static constexpr char kLcHome[] = "LC_Home";
 static constexpr char kLcX[] = "LC_X";
@@ -64,12 +67,12 @@ static constexpr char kLcTrigger[] = "LC_Trigger";
 static constexpr char kLcGrip[] = "LC_Grip";
 static constexpr char kLcJoystick[] = "LC_Joystick";
 
-/** Define right controller key mapping */
+/** Define right controller key mapping 定义右手柄按键映射*/
 static constexpr char kRController[] = "Right_Controller";
-static constexpr char kRcLeft[] = "RC_Left";
-static constexpr char kRcRight[] = "RC_Right";
-static constexpr char kRcUp[] = "RC_Up";
-static constexpr char kRcDown[] = "RC_Down";
+static constexpr char kRcLeft[] = "RC_Left";        //右手柄摇杆向左
+static constexpr char kRcRight[] = "RC_Right";      //右手柄摇杆向右
+static constexpr char kRcUp[] = "RC_Up";            //右手柄摇杆向上
+static constexpr char kRcDown[] = "RC_Down";        //右手柄摇杆向下
 static constexpr char kRcCamera[] = "RC_Camera";
 static constexpr char kRcHome[] = "RC_Home";
 static constexpr char kRcA[] = "RC_A";
@@ -78,7 +81,7 @@ static constexpr char kRcTrigger[] = "RC_Trigger";
 static constexpr char kRcGrip[] = "RC_Grip";
 static constexpr char kRcJoystick[] = "RC_Joystick";
 
-/** Define two controller ray offset mapping */
+/** Define two controller ray offset mapping 定义左右手柄射线偏移映射*/
 static constexpr char kSparrowLrRayOffset[] = "Sparrow_RayOffset";
 static constexpr char kSpaceLrRayOffset[] = "Space_RayOffset";
 static constexpr char kLcHorRayOffset[] = "LC_HorRayOffset";
@@ -90,6 +93,9 @@ static constexpr int kLeftHandle = 0;
 static constexpr int kRightHandle = 1;
 static constexpr int kBothHandle = 2;
 static constexpr std::int64_t MIN_FRAME_INTERVAL_MS = 10;  // 10ms = 100FPS
+
+static constexpr int kJoystickKeyRelease = 0;
+static constexpr int kJoystickKeyPress = 1;
 
 PicoControllerSimulator::PicoControllerSimulator(
         EmulatorQtWindow* emulatorWindow,
@@ -119,11 +125,22 @@ void PicoControllerSimulator::handleQtKeyEvent(QKeyEvent* event) {
         mPressedKeys.remove(event->key());
     }
 
-    mCommandHandle->isControllerKeyOpen() ? processKeyUserMapping(event)
-                                          : processKeyDefault(event);
+    // 当前模式是不是手柄按键映射模式，如果是就处理手柄按键映射，否则就处理默认按键映射
+    if (mCommandHandle->isControllerKeyOpen()) {
+        // 手柄按键映射模式
+        processKeyUserMapping(event);
+    } else {
+        // 默认按键映射模式
+        processKeyDefault(event);
+    }
 }
 
 void PicoControllerSimulator::handleQtLeaveEvent(QEvent* event) {
+    Q_UNUSED(event);
+    if ((QGuiApplication::mouseButtons() & Qt::LeftButton) != Qt::LeftButton) {
+        mLeftRightDrag.clear();
+    }
+
     auto copiedPressedKeys = mPressedKeys;
     if (copiedPressedKeys.isEmpty())
         return;
@@ -137,18 +154,31 @@ void PicoControllerSimulator::handleQtLeaveEvent(QEvent* event) {
 }
 
 void PicoControllerSimulator::handleQtMouseEvent(QMouseEvent* event) {
+    if (event->source() == Qt::MouseEventSynthesizedByApplication) {
+        return;
+    }
     mLastMousePos = event->pos();
 
     auto operationMode = mCommandHandle->hmdSimulator()->currentOperationMode();
+    const auto dragUpdate = mLeftRightDrag.updateState(
+            event->pos(), event->type(), event->button(), event->buttons(),
+            mEmulatorWindow->width(), mEmulatorWindow->height());
     if (operationMode != OperationMode::RIGHT_CONTROLLER &&
-        operationMode != OperationMode::LEFT_CONTROLLER) {
+        operationMode != OperationMode::LEFT_CONTROLLER &&
+        !dragUpdate.shouldHandleOutsideControllerMode) {
         return;
     }
 
-    if (event->button() == Qt::LeftButton ||
-        (event->type() == QEvent::MouseMove &&
-         event->buttons() == Qt::LeftButton)) {
+    if (dragUpdate.transition == LeftRightDragTransition::EnterPinned &&
+        !dragUpdate.isLeftMouseEvent) {
+        rotateControllerRay(mLeftRightDrag.resolvePos(event->pos()));
+    }
+
+    if (dragUpdate.isLeftMouseEvent) {
         handleLeftMouseEvent(event);
+        if (dragUpdate.isLeftRelease) {
+            mLeftRightDrag.clear();
+        }
     }
     if (event->button() == Qt::NoButton && event->buttons() == Qt::NoButton) {
         handleNoButtonMouseEvent(event);
@@ -160,23 +190,6 @@ void PicoControllerSimulator::forwardControllerKey(int32_t handle,
                                                    int32_t value) {
     D("%s: handle %d key %d value %d\n", __func__, handle, keycode, value);
     sendControllerKeyToGuest(handle, keycode, value);
-}
-
-void PicoControllerSimulator::connectController(int32_t handle) {
-    D("%s: handle %d\n", __func__, handle);
-
-    HostCommand hostCmd;
-    if (handle == kLeftHandle) {
-        hostCmd.type = HostCommandType::CONNECT_LEFT_CONTROLLER;
-    } else if (handle == kRightHandle) {
-        hostCmd.type = HostCommandType::CONNECT_RIGHT_CONTROLLER;
-    } else if (handle == kBothHandle) {
-        hostCmd.type = HostCommandType::CONNECT_BOTH_CONTROLLER;
-    }
-    // send host command to guest
-    getConsoleAgents()->picopipe->sendGuestPicoemuContents(
-            "emuqtcommand", reinterpret_cast<const uint8_t*>(&hostCmd),
-            sizeof(hostCmd));
 }
 
 void PicoControllerSimulator::resetLocalTransform() {
@@ -193,8 +206,10 @@ void PicoControllerSimulator::resetLocalTransform() {
 }
 
 void PicoControllerSimulator::resetControllerPose() {
-    mControllerPosition = mCommandHandle->hmdSimulator()->cameraPosition();
-    rotateControllerRay(mLastMousePos);
+    if (!mCommandHandle->isControllerKeyOpen()) {
+        mControllerPosition = mCommandHandle->hmdSimulator()->cameraPosition();
+    }
+    //rotateControllerRay(mLastMousePos);
 }
 
 void PicoControllerSimulator::handleLeftMouseEvent(QMouseEvent* event) {
@@ -206,8 +221,13 @@ void PicoControllerSimulator::handleLeftMouseEvent(QMouseEvent* event) {
     // press and release events is too short. As a result, the XR runtime cannot
     // read t is state change.
     static qint64 mousePressTime = 0;
-    if (event->type() == QEvent::MouseButtonPress) {
+    if (event->type() == QEvent::MouseButtonPress ||
+        event->type() == QEvent::MouseButtonDblClick) {
         mousePressTime = QDateTime::currentMSecsSinceEpoch();
+        ++mLeftReleaseGeneration;
+        if (mLeftRightDrag.isPinned()) {
+            rotateControllerRay(mLeftRightDrag.resolvePos(event->pos()));
+        }
         sendControllerKeyToGuest(static_cast<int32_t>(hand), 17, 1);
     } else if (event->type() == QEvent::MouseButtonRelease) {
         qint64 duration = QDateTime::currentMSecsSinceEpoch() - mousePressTime;
@@ -216,12 +236,17 @@ void PicoControllerSimulator::handleLeftMouseEvent(QMouseEvent* event) {
             sendControllerKeyToGuest(static_cast<int32_t>(hand), 17, 0);
         } else {
             // this event comes from the system's automatic synthesis
-            QTimer::singleShot(50, this, [this, hand]() {
+            const int releaseGeneration = mLeftReleaseGeneration;
+            QTimer::singleShot(50, this, [this, hand, releaseGeneration]() {
+                if (releaseGeneration != mLeftReleaseGeneration) {
+                    return;
+                }
                 sendControllerKeyToGuest(static_cast<int32_t>(hand), 17, 0);
             });
         }
     } else if (event->type() == QEvent::MouseMove) {
-        rotateControllerRay(event->pos());
+        const QPoint pos = mLeftRightDrag.resolvePos(event->pos());
+        rotateControllerRay(pos);
     }
 }
 
@@ -324,19 +349,21 @@ void PicoControllerSimulator::sendControllerKeyToGuest(int32_t handle,
     // joystick key need send HOOKKEY_ROCKER_X and HOOKKEY_ROCKER_Y
     if (keycode == (int)HookkeyType::HOOKKEY_ROCKER_TILT) {
         mControllerKey.keycode = (int)HookkeyType::HOOKKEY_ROCKER_X;
-        mControllerKey.value = value == 1
-                                       ? (handle == 0 ? controllerJoystickX[0]
-                                                      : controllerJoystickX[1])
-                                       : 128;
+        mControllerKey.value =
+                value == kJoystickKeyPress
+                        ? (handle == kLeftHandle ? controllerJoystickX[0]
+                                                 : controllerJoystickX[1])
+                        : 128;
         getConsoleAgents()->picopipe->sendGuestPicoemuContents(
                 "emucontroller",
                 reinterpret_cast<const uint8_t*>(&mControllerKey),
                 sizeof(mControllerKey));
         mControllerKey.keycode = (int)HookkeyType::HOOKKEY_ROCKER_Y;
-        mControllerKey.value = value == 1
-                                       ? (handle == 0 ? controllerJoystickY[0]
-                                                      : controllerJoystickY[1])
-                                       : 128;
+        mControllerKey.value =
+                value == kJoystickKeyPress
+                        ? (handle == kLeftHandle ? controllerJoystickY[0]
+                                                 : controllerJoystickY[1])
+                        : 128;
         getConsoleAgents()->picopipe->sendGuestPicoemuContents(
                 "emucontroller",
                 reinterpret_cast<const uint8_t*>(&mControllerKey),
@@ -345,7 +372,7 @@ void PicoControllerSimulator::sendControllerKeyToGuest(int32_t handle,
     // trigger key need set HOOKKEY_TRIGGER_VALUE
     if (keycode == (int)HookkeyType::HOOKKEY_TRIGGER) {
         mControllerKey.keycode = (int)HookkeyType::HOOKKEY_TRIGGER_VALUE;
-        mControllerKey.value = value == 1 ? 255 : 0;
+        mControllerKey.value = value == kJoystickKeyPress ? 255 : 0;
         getConsoleAgents()->picopipe->sendGuestPicoemuContents(
                 "emucontroller",
                 reinterpret_cast<const uint8_t*>(&mControllerKey),
@@ -409,12 +436,59 @@ void PicoControllerSimulator::updateImuState() {
     mControllerState.w_az = angularAcceleration.z();
 }
 
+void PicoControllerSimulator::updateJoystickState(int32_t handle) {
+    bool leftPressed = false;
+    bool rightPressed = false;
+    bool downPressed = false;
+    bool upPressed = false;
+
+    for (int pressedKey : mPressedKeys) {
+        const auto mapping = mHashKeyMap.constFind(pressedKey);
+        if (mapping == mHashKeyMap.cend() || mapping.value().first != handle) {
+            continue;
+        }
+
+        switch (mapping.value().second) {
+            case static_cast<int>(HookkeyType::HOOKKEY_LC_LEFT):
+            case static_cast<int>(HookkeyType::HOOKKEY_RC_LEFT):
+                leftPressed = true;
+                break;
+            case static_cast<int>(HookkeyType::HOOKKEY_LC_RIGHT):
+            case static_cast<int>(HookkeyType::HOOKKEY_RC_RIGHT):
+                rightPressed = true;
+                break;
+            case static_cast<int>(HookkeyType::HOOKKEY_LC_DOWN):
+            case static_cast<int>(HookkeyType::HOOKKEY_RC_DOWN):
+                downPressed = true;
+                break;
+            case static_cast<int>(HookkeyType::HOOKKEY_LC_UP):
+            case static_cast<int>(HookkeyType::HOOKKEY_RC_UP):
+                upPressed = true;
+                break;
+            default:
+                break;
+        }
+    }
+
+    controllerJoystickY[handle] =
+            leftPressed == rightPressed ? 128 : (leftPressed ? 0 : 255);
+    controllerJoystickX[handle] =
+            downPressed == upPressed ? 128 : (downPressed ? 0 : 255);
+
+    const bool joystickTilted = controllerJoystickX[handle] != 128 ||
+                                controllerJoystickY[handle] != 128;
+    sendControllerKeyToGuest(
+            handle, static_cast<int>(HookkeyType::HOOKKEY_ROCKER_TILT),
+            joystickTilted ? kJoystickKeyPress : kJoystickKeyRelease);
+}
+
 void PicoControllerSimulator::processKeyUserMapping(QKeyEvent* event) {
     // Shift+WASDQE: move controller
     if ((event->key() == Qt::Key_W || event->key() == Qt::Key_S ||
          event->key() == Qt::Key_A || event->key() == Qt::Key_D ||
          event->key() == Qt::Key_Q || event->key() == Qt::Key_E) &&
         event->modifiers() == Qt::ShiftModifier) {
+        //移动手柄位置  按下Shift+WASDQE 手柄会移动
         moveControllerFreely(event);
         return;
     }
@@ -428,65 +502,19 @@ void PicoControllerSimulator::processKeyUserMapping(QKeyEvent* event) {
         QPair<int, int> result = mHashKeyMap.value(event->key());
         if (result.second >= (int)HookkeyType::HOOKKEY_LC_LEFT &&
             result.second <= (int)HookkeyType::HOOKKEY_RC_UP) {
-            // Joystick controller key
-            if (event->type() == QEvent::KeyRelease) {
-                // when the key is truly released will the release event be
-                // sent
-                if (!event->isAutoRepeat()) {
-                    sendControllerKeyToGuest(
-                            result.first, (int)HookkeyType::HOOKKEY_ROCKER_TILT,
-                            0);
-                }
+            // Ignore auto-repeat events
+            if (event->isAutoRepeat()) {
                 return;
             }
-            // KeyPress: update JoystickValue
-            // reset the joystick when a button is pressed actively
-            if (!event->isAutoRepeat()) {
-                controllerJoystickX[0] = 128;
-                controllerJoystickY[0] = 128;
-                controllerJoystickX[1] = 128;
-                controllerJoystickY[1] = 128;
-            }
-            switch (result.second) {
-                // left controller
-                case 20:
-                    controllerJoystickY[0] = 64;
-                    break;
-                case 21:
-                    controllerJoystickY[0] = 192;
-                    break;
-                case 22:
-                    controllerJoystickX[0] = 64;
-                    break;
-                case 23:
-                    controllerJoystickX[0] = 192;
-                    break;
-                // right controller
-                case 25:
-                    controllerJoystickY[1] = 64;
-                    break;
-                case 26:
-                    controllerJoystickY[1] = 192;
-                    break;
-                case 27:
-                    controllerJoystickX[1] = 64;
-                    break;
-                case 28:
-                    controllerJoystickX[1] = 192;
-                    break;
-                default:
-                    break;
-            }
-            sendControllerKeyToGuest(result.first,
-                                     (int)HookkeyType::HOOKKEY_ROCKER_TILT, 1);
+            updateJoystickState(result.first);
         } else {
             // Physical controller keys
             if (!event->isAutoRepeat()) {
                 event->type() == QEvent::KeyPress
                         ? sendControllerKeyToGuest(result.first, result.second,
-                                                   1)
+                                                   kJoystickKeyPress)
                         : sendControllerKeyToGuest(result.first, result.second,
-                                                   0);
+                                                   kJoystickKeyRelease);
             }
         }
     }

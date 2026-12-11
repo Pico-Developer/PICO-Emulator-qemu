@@ -99,6 +99,9 @@ again:
         win = MIN(tp->snd_wnd, tp->snd_cwnd);
 
 	flags = tcp_outflags[tp->t_state];
+	if ((so->so_state & SS_FHOSTRESET) && so->so_snd.sb_cc) {
+		flags &= ~TH_FIN;
+	}
 
 	DEBUG_MISC((dfd, " --- tcp_output flags = 0x%x\n",flags));
 

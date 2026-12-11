@@ -173,12 +173,10 @@ bool ui_init(const AConfig* skinConfig,
         //       appears with the executable in a file browser. To change the
         //       icon that appears both in the application title bar and the
         //       taskbar, the window icon still must be set.
-#if defined(_WIN32)
-        static const char kIconFile[] = "emulator_icon_256.png";
-#elif defined(__APPLE__)
+#if defined(__APPLE__)
         static const char kIconFile[] = "mac_emulator_icon_256.png";
 #else
-        static const char kIconFile[] = "emulator_icon_128.png";
+        static const char kIconFile[] = "emulator_icon_256.png";
 #endif
         size_t icon_size;
         const unsigned char* icon_data =

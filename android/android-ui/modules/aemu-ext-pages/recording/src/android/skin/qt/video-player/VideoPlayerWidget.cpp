@@ -33,29 +33,48 @@ void VideoPlayerWidget::getRenderTargetSize(
         int video_height,
         int* resultRenderTargetWidth,
         int* resultRenderTargetHeight) {
+    const qreal dpr = devicePixelRatioF();
 
-    int h = height();
-    int w = ((int)(h * sampleAspectRatio)) & -3;
-    if (w > width()) {
-        w = width();
-        h = ((int)(w / sampleAspectRatio)) & -3;
+    int maxHeight = static_cast<int>(height() * dpr);
+    int maxWidth = static_cast<int>(width() * dpr);
+    if (maxHeight <= 0)
+        maxHeight = 1;
+    if (maxWidth <= 0)
+        maxWidth = 1;
+
+    int targetHeight = maxHeight;
+    int targetWidth = ((int)(targetHeight * sampleAspectRatio)) & -3;
+    if (targetWidth > maxWidth) {
+        targetWidth = maxWidth;
+        targetHeight = ((int)(targetWidth / sampleAspectRatio)) & -3;
     }
 
-    *resultRenderTargetWidth = w;
-    *resultRenderTargetHeight = h;
+    *resultRenderTargetWidth = targetWidth;
+    *resultRenderTargetHeight = targetHeight;
 }
 
 void VideoPlayerWidget::paintEvent(QPaintEvent* e) {
     QPainter painter(this);
 
-    if (mBuffer != nullptr && mBufferLen > 0) {
-        QImage image = QImage::fromData(mBuffer, mBufferLen, "PPM");
-        QRect rect = image.rect();
-        QRect destinationRect(0, 0, painter.device()->width(),
-                      painter.device()->height());
-        rect.moveCenter(destinationRect.center());
-        painter.drawImage(rect.topLeft(), image);
+    if (mBuffer == nullptr || mBufferLen <= 0) {
+        return;
     }
+
+    QImage frameImage = QImage::fromData(mBuffer, mBufferLen, "PPM");
+    if (frameImage.isNull()) {
+        return;
+    }
+
+    // HiDPI: tag the frame with widget DPR to avoid extra scaling blur.
+    frameImage.setDevicePixelRatio(devicePixelRatioF());
+
+    const QRectF widgetRect(rect());
+    QRectF frameRectInWidget(
+            QPointF(0.0, 0.0),
+            frameImage.size() / frameImage.devicePixelRatioF());
+    frameRectInWidget.moveCenter(widgetRect.center());
+
+    painter.drawImage(frameRectInWidget.topLeft(), frameImage);
 }
 
 }  // namespace videoplayer

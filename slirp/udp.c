@@ -93,6 +93,10 @@ udp_input(register struct mbuf *m, int iphlen)
 	 * Get IP and UDP header together in first mbuf.
 	 */
 	ip = mtod(m, struct ip *);
+	if (ip->ip_len < sizeof(struct udphdr) ||
+	    m->m_len < iphlen + sizeof(struct udphdr)) {
+		goto bad;
+	}
 	uh = (struct udphdr *)((caddr_t)ip + iphlen);
 
 	/*
@@ -100,6 +104,9 @@ udp_input(register struct mbuf *m, int iphlen)
 	 * If not enough data to reflect UDP length, drop.
 	 */
 	len = ntohs((uint16_t)uh->uh_ulen);
+	if (len < sizeof(struct udphdr)) {
+		goto bad;
+	}
 
 	if (ip->ip_len != len) {
 		if (len > ip->ip_len) {

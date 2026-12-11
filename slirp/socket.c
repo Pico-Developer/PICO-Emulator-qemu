@@ -92,7 +92,7 @@ sofree(struct socket *so)
   soqfree(so, &slirp->if_fastq);
   soqfree(so, &slirp->if_batchq);
 
-  if (so->so_state) {
+  if (so->so_state & SS_PROXIFIED) {
 	slirp_proxy->remove(so);
   }
 
@@ -188,6 +188,7 @@ soread(struct socket *so)
     int n = 0, nn;
 	struct sbuf *sb = &so->so_snd;
     struct iovec iov[2] = {};
+    int recv_errno;
 
 	DEBUG_CALL("soread");
 	DEBUG_ARG("so = %p", so);
@@ -196,7 +197,7 @@ soread(struct socket *so)
 	 * No need to check if there's enough room to read.
 	 * soread wouldn't have been called if there weren't
 	 */
-	sopreprbuf(so, iov, &n);
+	(void)sopreprbuf(so, iov, &n);
 
 #ifdef HAVE_READV
 	nn = readv(so->s, (struct iovec *)iov, n);
@@ -204,6 +205,7 @@ soread(struct socket *so)
 #else
 	nn = qemu_recv(so->s, iov[0].iov_base, iov[0].iov_len,0);
 #endif
+	recv_errno = errno;
 	if (nn <= 0) {
 		if (nn < 0 && (errno == EINTR || errno == EAGAIN))
 			return 0;
@@ -214,21 +216,32 @@ soread(struct socket *so)
 			struct sockaddr *paddr = (struct sockaddr *) &addr;
 			socklen_t alen = sizeof addr;
 
-			err = errno;
+			err = recv_errno;
 			if (nn == 0) {
 				if (getpeername(so->s, paddr, &alen) < 0) {
 					err = errno;
+				} else if (getsockopt(so->s, SOL_SOCKET, SO_ERROR,
+						   &err, &elen) < 0) {
+					err = errno;
 				} else {
-					getsockopt(so->s, SOL_SOCKET, SO_ERROR,
-							   &err, &elen);
+#ifdef _WIN32
+					err = qemu_socket_error_from_wsa(err);
+#endif
 				}
 			}
-
-			DEBUG_MISC((dfd, " --- soread() disconnected, nn = %d, errno = %d-%s\n", nn, errno,strerror(errno)));
+			const int should_drop =
+				err == ECONNABORTED || err == ECONNRESET ||
+				err == ECONNREFUSED || err == ENOTCONN ||
+				err == EPIPE;
 			sofcantrcvmore(so);
 
-			if (err == ECONNRESET || err == ECONNREFUSED
-			    || err == ENOTCONN || err == EPIPE) {
+			if (should_drop && so->so_snd.sb_cc > 0) {
+				struct tcpcb *tp = sototcpcb(so);
+
+				so->so_state |= SS_FHOSTRESET;
+				tp->t_timer[TCPT_2MSL] = 2 * TCPTV_MSL;
+				tcp_sockclosed(tp);
+			} else if (should_drop) {
 				tcp_drop(sototcpcb(so), err);
 			} else {
 				tcp_sockclosed(sototcpcb(so));
@@ -414,7 +427,7 @@ sosendoob(struct socket *so)
 int
 sowrite(struct socket *so)
 {
-	int  n,nn;
+	int  n, nn = -1;
 	struct sbuf *sb = &so->so_rcv;
 	int len = sb->sb_cc;
 	struct iovec iov[2];
@@ -876,14 +889,14 @@ void
 soisfconnecting(struct socket *so)
 {
 	so->so_state &= ~(SS_NOFDREF|SS_ISFCONNECTED|SS_FCANTRCVMORE|
-			  SS_FCANTSENDMORE|SS_FWDRAIN);
+			  SS_FCANTSENDMORE|SS_FHOSTRESET|SS_FWDRAIN);
 	so->so_state |= SS_ISFCONNECTING; /* Clobber other states */
 }
 
 void
 soisfconnected(struct socket *so)
 {
-	so->so_state &= ~(SS_ISFCONNECTING|SS_FWDRAIN|SS_NOFDREF);
+	so->so_state &= ~(SS_ISFCONNECTING|SS_FHOSTRESET|SS_FWDRAIN|SS_NOFDREF);
 	so->so_state |= SS_ISFCONNECTED; /* Clobber other states */
 }
 
@@ -895,7 +908,7 @@ sofcantrcvmore(struct socket *so)
 	}
 	so->so_state &= ~(SS_ISFCONNECTING);
 	if (so->so_state & SS_FCANTSENDMORE) {
-	   so->so_state &= SS_PERSISTENT_MASK;
+	   so->so_state &= SS_PERSISTENT_MASK|SS_FHOSTRESET;
 	   so->so_state |= SS_NOFDREF; /* Don't select it */
 	} else {
 	   so->so_state |= SS_FCANTRCVMORE;
@@ -910,7 +923,7 @@ sofcantsendmore(struct socket *so)
 	}
 	so->so_state &= ~(SS_ISFCONNECTING);
 	if (so->so_state & SS_FCANTRCVMORE) {
-	   so->so_state &= SS_PERSISTENT_MASK;
+	   so->so_state &= SS_PERSISTENT_MASK|SS_FHOSTRESET;
 	   so->so_state |= SS_NOFDREF; /* as above */
 	} else {
 	   so->so_state |= SS_FCANTSENDMORE;

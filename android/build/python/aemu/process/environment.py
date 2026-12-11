@@ -21,27 +21,37 @@ from pathlib import Path
 
 
 class BaseEnvironment(UserDict):
-    def __init__(self, aosp: Path):
-        super().__init__(
-            {
-                "PATH": str(
-                    aosp
-                    / "external"
-                    / "qemu"
-                    / "android"
-                    / "third_party"
-                    / "chromium"
-                    / "depot_tools"
-                )
-                + os.pathsep
-                + os.environ.get("PATH", "")
-            }
+    def __init__(self, aosp: Path, release_patch: str = None):
+        print(f"BaseEnvironment release_patch={release_patch}")
+        custom_path = str(
+            aosp
+            / "external"
+            / "qemu"
+            / "android"
+            / "third_party"
+            / "chromium"
+            / "depot_tools"
         )
+        if platform.system() == "Darwin" and str(release_patch) == "1":
+            new_path = os.environ.get("PATH", "") + os.pathsep + custom_path
+            print(f"BaseEnvironment use Darwin release PATH branch: PATH + custom_path:{new_path}")
+        else:
+            new_path = custom_path + os.pathsep + os.environ.get("PATH", "")
+            print(f"BaseEnvironment use default PATH branch: custom_path + PATH:{new_path}")
+
+
+
+        env = {"PATH": new_path}
+        if release_patch is not None:
+            env["ENV_VERSION_IS_RELEASE"] = str(release_patch)
+            print(f"BaseEnvironment set ENV_VERSION_IS_RELEASE={env['ENV_VERSION_IS_RELEASE']}")
+
+        super().__init__(env)
 
 
 class PosixEnvironment(BaseEnvironment):
-    def __init__(self, aosp: Path):
-        super().__init__(aosp)
+    def __init__(self, aosp: Path, release_patch: str = None):
+        super().__init__(aosp, release_patch)
 
 
 class VisualStudioNotFoundException(Exception):
@@ -57,9 +67,11 @@ class VisualStudioNativeWorkloadNotFoundException(Exception):
 
 
 class WindowsEnvironment(BaseEnvironment):
-    def __init__(self, aosp: Path, visual_studio_version: str):
+    def __init__(
+        self, aosp: Path, visual_studio_version: str, release_patch: str = None
+    ):
         assert platform.system() == "Windows"
-        super().__init__(aosp)
+        super().__init__(aosp, release_patch)
         self.visual_studio_version = visual_studio_version
         for key in os.environ:
             self[key.upper()] = os.environ[key]
@@ -131,13 +143,17 @@ class WindowsEnvironment(BaseEnvironment):
 ENVIRONMENT = None
 
 
-def get_default_environment(aosp: Path, visual_studio_version: str):
+def get_default_environment(
+    aosp: Path, visual_studio_version: str, release_patch: str = None
+):
     global ENVIRONMENT
 
     if ENVIRONMENT is None:
         if platform.system() == "Windows":
-            ENVIRONMENT = WindowsEnvironment(aosp, visual_studio_version)
+            ENVIRONMENT = WindowsEnvironment(
+                aosp, visual_studio_version, release_patch
+            )
         else:
-            ENVIRONMENT = PosixEnvironment(aosp)
+            ENVIRONMENT = PosixEnvironment(aosp, release_patch)
 
     return ENVIRONMENT

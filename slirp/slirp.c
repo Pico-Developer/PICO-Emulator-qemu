@@ -28,6 +28,7 @@
 #include "chardev/char-fe.h"
 #include "migration/register.h"
 #include "slirp.h"
+#include "proxy.h"
 #include "hw/hw.h"
 #include "qemu/cutils.h"
 #include "dhcpv6.h"
@@ -604,7 +605,7 @@ Slirp *slirp_init(int restricted, bool in_enabled, struct in_addr vnetwork,
 
     slirp->opaque = opaque;
 
-    register_savevm_live(NULL, "slirp", 0, 4, &savevm_slirp_state, slirp);
+    register_savevm_live(NULL, "slirp", 0, 5, &savevm_slirp_state, slirp);
 
     QTAILQ_INSERT_TAIL(&slirp_instances, slirp, entry);
 
@@ -741,8 +742,12 @@ void slirp_pollfds_fill(GArray *pollfds, uint32_t *timeout)
              * Set for reading (and urgent data) if we are connected, can
              * receive more, and we have room for it XXX /2 ?
              */
-            if (CONN_CANFRCV(so) &&
-                (so->so_snd.sb_cc < (so->so_snd.sb_datalen/2))) {
+            const int can_receive = CONN_CANFRCV(so);
+            const int host_read_blocked =
+                    can_receive &&
+                    (so->so_snd.sb_cc >= (so->so_snd.sb_datalen / 2));
+
+            if (can_receive && !host_read_blocked) {
                 events |= G_IO_IN | G_IO_HUP | G_IO_ERR | G_IO_PRI;
             }
 
@@ -898,7 +903,8 @@ void slirp_pollfds_poll(GArray *pollfds, int select_error)
                 /*
                  * Check sockets for reading
                  */
-                else if (revents & (G_IO_IN | G_IO_HUP | G_IO_ERR)) {
+                else if (!(so->so_state & SS_FCANTRCVMORE) &&
+                         (revents & (G_IO_IN | G_IO_HUP | G_IO_ERR))) {
                     /*
                      * Check for incoming connections
                      */
@@ -928,22 +934,42 @@ void slirp_pollfds_poll(GArray *pollfds, int select_error)
                      * Check for non-blocking, still-connecting sockets
                      */
                     if (so->so_state & SS_ISFCONNECTING) {
-                        /* Connected */
-                        so->so_state &= ~SS_ISFCONNECTING;
+                        int connect_error = 0;
+                        socklen_t connect_error_len = sizeof(connect_error);
 
-                        ret = send(so->s, (const void *) &ret, 0, 0);
-                        if (ret < 0) {
-                            /* XXXXX Must fix, zero bytes is a NOP */
-                            if (errno == EAGAIN || errno == EWOULDBLOCK ||
-                                errno == EINPROGRESS || errno == ENOTCONN) {
+                        /*
+                         * A zero-byte send is not a portable connect
+                         * completion probe.  In particular, Winsock may
+                         * report success for it even when the non-blocking
+                         * connect failed.  SO_ERROR is the completion
+                         * interface on both POSIX and Winsock.
+                         */
+                        if (qemu_getsockopt(so->s, SOL_SOCKET, SO_ERROR,
+                                            &connect_error,
+                                            &connect_error_len) < 0) {
+                            connect_error = errno;
+                        }
+#ifdef _WIN32
+                        else {
+                            connect_error =
+                                    qemu_socket_error_from_wsa(connect_error);
+                        }
+#endif
+
+                        if (connect_error != 0) {
+                            errno = connect_error;
+                            if (connect_error == EAGAIN ||
+                                connect_error == EWOULDBLOCK ||
+                                connect_error == EINPROGRESS ||
+                                connect_error == ENOTCONN) {
                                 continue;
                             }
 
-                            /* else failed */
                             so->so_state &= SS_PERSISTENT_MASK;
                             so->so_state |= SS_NOFDREF;
+                        } else {
+                            so->so_state &= ~SS_ISFCONNECTING;
                         }
-                        /* else so->so_state &= ~SS_ISFCONNECTING; */
 
                         /*
                          * Continue tcp_input
@@ -968,35 +994,33 @@ void slirp_pollfds_poll(GArray *pollfds, int select_error)
                  */
 #ifdef PROBE_CONN
                 if (so->so_state & SS_ISFCONNECTING) {
-                    ret = qemu_recv(so->s, &ret, 0, 0);
+                    int connect_error = 0;
+                    socklen_t connect_error_len = sizeof(connect_error);
 
-                    if (ret < 0) {
-                        /* XXX */
-                        if (errno == EAGAIN || errno == EWOULDBLOCK ||
-                            errno == EINPROGRESS || errno == ENOTCONN) {
-                            continue; /* Still connecting, continue */
+                    if (qemu_getsockopt(so->s, SOL_SOCKET, SO_ERROR,
+                                        &connect_error,
+                                        &connect_error_len) < 0) {
+                        connect_error = errno;
+                    }
+#ifdef _WIN32
+                    else {
+                        connect_error =
+                                qemu_socket_error_from_wsa(connect_error);
+                    }
+#endif
+
+                    if (connect_error != 0) {
+                        errno = connect_error;
+                        if (connect_error == EAGAIN ||
+                            connect_error == EWOULDBLOCK ||
+                            connect_error == EINPROGRESS ||
+                            connect_error == ENOTCONN) {
+                            continue;
                         }
-
-                        /* else failed */
                         so->so_state &= SS_PERSISTENT_MASK;
                         so->so_state |= SS_NOFDREF;
-
-                        /* tcp_input will take care of it */
                     } else {
-                        ret = send(so->s, &ret, 0, 0);
-                        if (ret < 0) {
-                            /* XXX */
-                            if (errno == EAGAIN || errno == EWOULDBLOCK ||
-                                errno == EINPROGRESS || errno == ENOTCONN) {
-                                continue;
-                            }
-                            /* else failed */
-                            so->so_state &= SS_PERSISTENT_MASK;
-                            so->so_state |= SS_NOFDREF;
-                        } else {
-                            so->so_state &= ~SS_ISFCONNECTING;
-                        }
-
+                        so->so_state &= ~SS_ISFCONNECTING;
                     }
                     tcp_input((struct mbuf *)NULL, sizeof(struct ip), so,
                               so->so_ffamily);
@@ -1058,6 +1082,10 @@ void slirp_pollfds_poll(GArray *pollfds, int select_error)
 
 static void arp_input(Slirp *slirp, const uint8_t *pkt, int pkt_len)
 {
+    if (pkt_len < ETH_HLEN + sizeof(struct slirp_arphdr)) {
+        return;
+    }
+
     struct slirp_arphdr *ah = (struct slirp_arphdr *)(pkt + ETH_HLEN);
     uint8_t arp_reply[MAX(ETH_HLEN + sizeof(struct slirp_arphdr), 64)];
     struct ethhdr *reh = (struct ethhdr *)arp_reply;
@@ -1132,29 +1160,44 @@ void slirp_block_src_ethaddr(const uint8_t* ethaddr, bool enable) {
  * To assign IP address to the guest, ARP and DHCP
  * packets are NOT blocked.
 */
-bool should_block_packets(const uint8_t *pkt, int pkt_len) {
-    if (!enable_block_src_ethaddr)
+bool should_block_packets(Slirp *slirp, const uint8_t *pkt, int pkt_len) {
+    if (!enable_block_src_ethaddr || pkt_len < ETH_HLEN)
         return 0;
     struct eth_header* eth_hdr = (struct eth_header*)pkt;
     if (memcmp(eth_hdr->h_source, blocked_ethaddr, ETH_ALEN))
         return 0;
     int proto = ntohs(*(uint16_t *)(pkt + 12));
     if (proto == ETH_P_IP) {
+        if (pkt_len < ETH_HLEN + sizeof(struct ip))
+            return 1;
         struct ip* ip = (struct ip*) (pkt + ETH_HLEN);
+        size_t iphlen = (size_t)ip->ip_hl << 2;
+        if (iphlen < sizeof(struct ip) ||
+            iphlen > (size_t)pkt_len - ETH_HLEN)
+            return 1;
         if (ip->ip_p == IPPROTO_UDP) {
-            size_t iphlen = sizeof(struct ip);
+            if (pkt_len < ETH_HLEN + iphlen + sizeof(struct udphdr))
+                return 1;
             struct udphdr *uh = (struct udphdr *) (pkt + ETH_HLEN + iphlen);
-            if (ntohs(uh->uh_dport) == BOOTP_SERVER) {
+            if (ntohs(uh->uh_dport) == BOOTP_SERVER &&
+                (ip->ip_dst.s_addr == slirp->vhost_addr.s_addr ||
+                 ip->ip_dst.s_addr == 0xffffffff)) {
                 return 0;
             }
         }
     }
     if (proto == ETH_P_IPV6) {
+        if (pkt_len < ETH_HLEN + sizeof(struct ip6))
+            return 1;
         struct ip6* ip6 = (struct ip6*) (pkt + ETH_HLEN);
         if (ip6->ip_nh == IPPROTO_UDP) {
             size_t iphlen = sizeof(struct ip6);
+            if (pkt_len < ETH_HLEN + iphlen + sizeof(struct udphdr))
+                return 1;
             struct udphdr *uh = (struct udphdr *) (pkt + ETH_HLEN + iphlen);
-            if (ntohs(uh->uh_dport) == DHCPV6_SERVER_PORT) {
+            if (ntohs(uh->uh_dport) == DHCPV6_SERVER_PORT &&
+                (in6_equal(&ip6->ip_dst, &slirp->vhost_addr6) ||
+                 in6_dhcp_multicast(&ip6->ip_dst))) {
                 return 0;
             }
         }
@@ -1167,7 +1210,7 @@ void slirp_input(Slirp *slirp, const uint8_t *pkt, int pkt_len)
     struct mbuf *m;
     int proto;
 
-    if (pkt_len < ETH_HLEN)
+    if (pkt_len < ETH_HLEN || pkt_len > ETH_HLEN + IF_MRU)
         return;
 
     proto = ntohs(*(uint16_t *)(pkt + 12));
@@ -1177,12 +1220,12 @@ void slirp_input(Slirp *slirp, const uint8_t *pkt, int pkt_len)
         break;
     case ETH_P_IP:
     case ETH_P_IPV6:
+        if (should_block_packets(slirp, pkt, pkt_len)) {
+            return;
+        }
         m = m_get(slirp);
         if (!m)
             return;
-        if (should_block_packets(pkt, pkt_len)) {
-            return;
-        }
         /* Note: we add 2 to align the IP header on 4 bytes,
          * and add the margin for the tcpiphdr overhead  */
         if (M_FREEROOM(m) < pkt_len + TCPIPHDR_DELTA + 2) {
@@ -1360,7 +1403,8 @@ int slirp_remove_hostfwd(Slirp *slirp, int is_udp, struct in_addr host_addr,
             getsockname(so->s, (struct sockaddr *)&addr, &addr_len) == 0 &&
             addr.sin_addr.s_addr == host_addr.s_addr &&
             addr.sin_port == port) {
-            close(so->s);
+            closesocket(so->s);
+            so->s = -1;
             sofree(so);
             return 0;
         }
@@ -1401,10 +1445,12 @@ int slirp_remove_ipv6_hostfwd(Slirp *slirp, int is_udp, struct in6_addr host_add
         addr_len = sizeof(addr);
         if ((so->so_state & SS_HOSTFWD) &&
             getsockname(so->s, (struct sockaddr *)&addr, &addr_len) == 0 &&
-            addr_len == sizeof(host_addr) &&
-            !memcmp(&host_addr, &addr, addr_len) &&
+            addr_len == sizeof(addr) &&
+            addr.sin6_family == AF_INET6 &&
+            !memcmp(&host_addr, &addr.sin6_addr, sizeof(host_addr)) &&
             addr.sin6_port == port) {
-            close(so->s);
+            closesocket(so->s);
+            so->s = -1;
             sofree(so);
             return 0;
         }
@@ -1416,7 +1462,7 @@ int slirp_remove_ipv6_hostfwd(Slirp *slirp, int is_udp, struct in6_addr host_add
 int slirp_add_ipv6_hostfwd(Slirp *slirp, int is_udp, struct in6_addr host_addr,
                       int host_port, struct in6_addr guest_addr, int guest_port)
 {
-    if (!guest_addr.s6_addr) {
+    if (IN6_IS_ADDR_UNSPECIFIED(&guest_addr)) {
         guest_addr = slirp->vhost_addr6;
     }
     if (is_udp) {
@@ -1577,6 +1623,11 @@ struct sbuf_tmp {
 static int sbuf_tmp_pre_save(void *opaque)
 {
     struct sbuf_tmp *tmp = opaque;
+    if (tmp->parent->sb_datalen == 0) {
+        tmp->woff = 0;
+        tmp->roff = 0;
+        return 0;
+    }
     tmp->woff = tmp->parent->sb_wptr - tmp->parent->sb_data;
     tmp->roff = tmp->parent->sb_rptr - tmp->parent->sb_data;
 
@@ -1587,6 +1638,21 @@ static int sbuf_tmp_post_load(void *opaque, int version)
 {
     struct sbuf_tmp *tmp = opaque;
     uint32_t requested_len = tmp->parent->sb_datalen;
+    uint32_t requested_cc = tmp->parent->sb_cc;
+
+    if (requested_len == 0) {
+        return (requested_cc == 0 &&
+                tmp->woff == 0 && tmp->roff == 0) ? 0 : -EINVAL;
+    }
+
+    if (requested_cc > requested_len ||
+        tmp->woff >= requested_len ||
+        tmp->roff >= requested_len ||
+        (tmp->roff + (uint64_t)requested_cc) % requested_len != tmp->woff) {
+        error_report("invalid sbuf state cc=%u r/w=%u/%u len=%u",
+                     requested_cc, tmp->roff, tmp->woff, requested_len);
+        return -EINVAL;
+    }
 
     /* Allocate the buffer space used by the field after the tmp */
     sbreserve(tmp->parent, tmp->parent->sb_datalen);
@@ -1594,13 +1660,8 @@ static int sbuf_tmp_post_load(void *opaque, int version)
     if (tmp->parent->sb_datalen != requested_len) {
         return -ENOMEM;
     }
-    if (tmp->woff >= requested_len ||
-        tmp->roff >= requested_len) {
-        error_report("invalid sbuf offsets r/w=%u/%u len=%u",
-                     tmp->roff, tmp->woff, requested_len);
-        return -EINVAL;
-    }
 
+    tmp->parent->sb_cc = requested_cc;
     tmp->parent->sb_wptr = tmp->parent->sb_data + tmp->woff;
     tmp->parent->sb_rptr = tmp->parent->sb_data + tmp->roff;
 
@@ -1641,6 +1702,22 @@ static bool slirp_family_inet(void *opaque, int version_id)
 {
     union slirp_sockaddr *ssa = (union slirp_sockaddr *)opaque;
     return ssa->ss.ss_family == AF_INET;
+}
+
+static bool slirp_family_inet6(void *opaque, int version_id)
+{
+    union slirp_sockaddr *ssa = (union slirp_sockaddr *)opaque;
+    return ssa->ss.ss_family == AF_INET6;
+}
+
+static bool slirp_version_4(void *opaque, int version_id)
+{
+    return version_id == 4;
+}
+
+static bool slirp_version_5_or_newer(void *opaque, int version_id)
+{
+    return version_id >= 5;
 }
 
 static int slirp_socket_pre_load(void *opaque)
@@ -1722,7 +1799,7 @@ static const VMStateDescription vmstate_slirp_ss_family = {
     }
 };
 
-static const VMStateDescription vmstate_slirp_socket_addr = {
+static const VMStateDescription vmstate_slirp_socket_addr_v4 = {
     .name = "slirp-socket-addr",
     .version_id = 4,
     .fields = (VMStateField[]) {
@@ -1732,10 +1809,21 @@ static const VMStateDescription vmstate_slirp_socket_addr = {
                             slirp_family_inet),
         VMSTATE_UINT16_TEST(sin.sin_port, union slirp_sockaddr,
                             slirp_family_inet),
+        VMSTATE_END_OF_LIST()
+    }
+};
 
-#if 0
-        /* Untested: Needs checking by someone with IPv6 test */
-        VMSTATE_BUFFER_TEST(sin6.sin6_addr, union slirp_sockaddr,
+static const VMStateDescription vmstate_slirp_socket_addr = {
+    .name = "slirp-socket-addr",
+    .version_id = 5,
+    .fields = (VMStateField[]) {
+        VMSTATE_WITH_TMP(union slirp_sockaddr, SS_FamilyTmpStruct,
+                            vmstate_slirp_ss_family),
+        VMSTATE_SIN4_ADDR(sin.sin_addr.s_addr, union slirp_sockaddr,
+                            slirp_family_inet),
+        VMSTATE_UINT16_TEST(sin.sin_port, union slirp_sockaddr,
+                            slirp_family_inet),
+        VMSTATE_BUFFER_TEST(sin6.sin6_addr.s6_addr, union slirp_sockaddr,
                             slirp_family_inet6),
         VMSTATE_UINT16_TEST(sin6.sin6_port, union slirp_sockaddr,
                             slirp_family_inet6),
@@ -1743,15 +1831,13 @@ static const VMStateDescription vmstate_slirp_socket_addr = {
                             slirp_family_inet6),
         VMSTATE_UINT32_TEST(sin6.sin6_scope_id, union slirp_sockaddr,
                             slirp_family_inet6),
-#endif
-
         VMSTATE_END_OF_LIST()
     }
 };
 
 static const VMStateDescription vmstate_slirp_socket = {
     .name = "slirp-socket",
-    .version_id = 4,
+    .version_id = 5,
     .pre_load = slirp_socket_pre_load,
     .fields = (VMStateField[]) {
         VMSTATE_UINT32(so_urgc, struct socket),
@@ -1762,11 +1848,19 @@ static const VMStateDescription vmstate_slirp_socket = {
                             slirp_older_than_v4),
         VMSTATE_UINT16_TEST(so_fport, struct socket, slirp_older_than_v4),
         VMSTATE_UINT16_TEST(so_lport, struct socket, slirp_older_than_v4),
-        /* v4 and newer */
-        VMSTATE_STRUCT(fhost, struct socket, 4, vmstate_slirp_socket_addr,
-                       union slirp_sockaddr),
-        VMSTATE_STRUCT(lhost, struct socket, 4, vmstate_slirp_socket_addr,
-                       union slirp_sockaddr),
+        /* v4 does not contain IPv6 address payloads. */
+        VMSTATE_STRUCT_TEST(fhost, struct socket, slirp_version_4, 4,
+                            vmstate_slirp_socket_addr_v4,
+                            union slirp_sockaddr),
+        VMSTATE_STRUCT_TEST(lhost, struct socket, slirp_version_4, 4,
+                            vmstate_slirp_socket_addr_v4,
+                            union slirp_sockaddr),
+        VMSTATE_STRUCT_TEST(fhost, struct socket, slirp_version_5_or_newer, 5,
+                            vmstate_slirp_socket_addr,
+                            union slirp_sockaddr),
+        VMSTATE_STRUCT_TEST(lhost, struct socket, slirp_version_5_or_newer, 5,
+                            vmstate_slirp_socket_addr,
+                            union slirp_sockaddr),
 
         VMSTATE_UINT8(so_iptos, struct socket),
         VMSTATE_UINT8(so_emu, struct socket),
@@ -1793,7 +1887,7 @@ static const VMStateDescription vmstate_slirp_bootp_client = {
 
 static const VMStateDescription vmstate_slirp = {
     .name = "slirp",
-    .version_id = 4,
+    .version_id = 5,
     .fields = (VMStateField[]) {
         VMSTATE_UINT16_V(ip_id, Slirp, 2),
         VMSTATE_STRUCT_ARRAY(bootp_clients, Slirp, NB_BOOTP_CLIENTS, 3,
@@ -1812,6 +1906,19 @@ static void slirp_state_save(QEMUFile *f, void *opaque)
 
     for (so = slirp->tcb.so_next; so != &slirp->tcb;
         so = so->so_next) {
+        if (so->so_state & SS_HOSTFWD) {
+            continue;
+        }
+        for (ex_ptr = slirp->exec_list; ex_ptr; ex_ptr = ex_ptr->ex_next) {
+            if (ex_ptr->ex_pty == 3 &&
+                so->so_faddr.s_addr == ex_ptr->ex_addr.s_addr &&
+                so->so_fport == ex_ptr->ex_fport) {
+                break;
+            }
+        }
+        if (ex_ptr) {
+            continue;
+        }
         qemu_put_byte(f, 42);
         vmstate_save_state(f, &vmstate_slirp_socket, so, NULL);
     }
@@ -1869,11 +1976,17 @@ static int is_same_addr(const union slirp_sockaddr* so1,
 
 // Release memory for the old so list, as well as closing any stale connections
 // that are not in the new list.
-static int cleanup_old_so_list(struct socket *old_head, struct socket *old_tail,
-        struct socket *new_head, struct socket *new_tail) {
+static void cleanup_old_so_list(struct socket *old_head, struct socket *old_tail,
+        struct socket *new_head, struct socket *new_tail, bool transfer_fds) {
     struct socket *next_so;
     while (old_head != old_tail) {
         next_so = old_head->so_next;
+        if (old_head->so_state & SS_HOSTFWD) {
+            remque(old_head);
+            insque(old_head, new_head);
+            old_head = next_so;
+            continue;
+        }
         // Check if it is in the new list
         int should_keep = 0;
         struct socket *so;
@@ -1884,14 +1997,48 @@ static int cleanup_old_so_list(struct socket *old_head, struct socket *old_tail,
                 break;
             }
         }
-        if (!should_keep) {
-            closesocket(old_head->s);
-            // TODO: should we call slirp_proxy->remove(so)?
+
+        if (old_head->so_state & SS_PROXIFIED) {
+            slirp_proxy->remove(old_head);
+            old_head->so_state &= ~SS_PROXIFIED;
         }
-        free(old_head->so_rcv.sb_data);
-        free(old_head->so_snd.sb_data);
-        free(old_head);
+
+        if (transfer_fds && should_keep && so->s < 0 &&
+            old_head->s >= 0 &&
+            !(old_head->so_state & SS_NOFDREF)) {
+            so->s = old_head->s;
+            old_head->s = -1;
+            so->so_state = (so->so_state & SS_PERSISTENT_MASK) |
+                (old_head->so_state & ~(SS_NOFDREF | SS_PROXIFIED));
+        }
+
+        if (old_head->s >= 0) {
+            closesocket(old_head->s);
+            old_head->s = -1;
+        }
+
+        if (old_head->so_tcpcb) {
+            tcp_close(old_head->so_tcpcb);
+        } else {
+            sbfree(&old_head->so_rcv);
+            sbfree(&old_head->so_snd);
+            sofree(old_head);
+        }
+
         old_head = next_so;
+    }
+}
+
+static void cleanup_udp_connections(Slirp *slirp)
+{
+    struct socket *so = slirp->udb.so_next;
+
+    while (so != &slirp->udb) {
+        struct socket *next_so = so->so_next;
+        if (!(so->so_state & SS_HOSTFWD)) {
+            udp_detach(so);
+        }
+        so = next_so;
     }
 }
 
@@ -1899,7 +2046,17 @@ static int slirp_state_load(QEMUFile *f, void *opaque, int version_id)
 {
     Slirp *slirp = opaque;
     struct ex_list *ex_ptr;
+    struct socket old_tcp_list = {0};
     struct socket *tcp_old_head = slirp->tcb.so_next;
+    struct socket *tcp_old_tail = slirp->tcb.so_prev;
+    struct socket *tcp_old_last = slirp->tcp_last_so;
+    BOOTPClient old_bootp_clients[NB_BOOTP_CLIENTS];
+    uint16_t old_ip_id = slirp->ip_id;
+    int marker;
+    int ret;
+
+    memcpy(old_bootp_clients, slirp->bootp_clients,
+           sizeof(old_bootp_clients));
 
 #ifdef DEBUG
     printf("So before snapshot load:\n");
@@ -1916,49 +2073,94 @@ static int slirp_state_load(QEMUFile *f, void *opaque, int version_id)
     // Clean up stale connections
     // ip_cleanup cleans up both IPv4 and IPv6 connections, and ip6_cleanup
     // cleans up extra data structures for IPv6. (Naming is confusing.)
-    if (enable_cleanup_ip_on_load) {
-        ip_cleanup(slirp);
+    if (tcp_old_head != &slirp->tcb) {
+        /*
+         * Keep the old list on a private sentinel while tcb is reused for
+         * sockets loaded from the snapshot. This prevents remque() on an old
+         * socket from modifying the new list through the shared sentinel.
+         */
+        old_tcp_list.so_next = tcp_old_head;
+        old_tcp_list.so_prev = tcp_old_tail;
+        tcp_old_head->so_prev = &old_tcp_list;
+        tcp_old_tail->so_next = &old_tcp_list;
+        tcp_old_tail = &old_tcp_list;
+    } else {
+        old_tcp_list.so_next = &old_tcp_list;
+        old_tcp_list.so_prev = &old_tcp_list;
+        tcp_old_head = &old_tcp_list;
+        tcp_old_tail = &old_tcp_list;
     }
 
     // TODO: load udp
 
     slirp->tcb.so_next = &slirp->tcb;
+    slirp->tcb.so_prev = &slirp->tcb;
     slirp->tcp_last_so = &slirp->tcb;
 
-    while (qemu_get_byte(f)) {
-        int ret;
+    while ((marker = qemu_get_byte(f)) == 42) {
         struct socket *so = socreate(slirp);
 
         if (!so) {
-            return -ENOMEM;
+            ret = -ENOMEM;
+            goto fail;
         }
 
         ret = vmstate_load_state(f, &vmstate_slirp_socket, so, version_id);
 
         if (ret < 0) {
             error_report("load vmstate_slirp_socket error %d\n", ret);
-            return ret;
+            if (!so->so_next) {
+                free(so);
+            }
+            goto fail;
+        }
+
+        /*
+         * A proxy manager registration is not part of the snapshot. Do not
+         * restore a proxy-only state without a corresponding manager entry.
+         */
+        if (so->so_state & SS_PROXIFIED) {
+            so->so_state &= ~(SS_PROXIFIED | SS_ISFCONNECTING);
+            so->so_state |= SS_NOFDREF;
+            so->s = -1;
+            if (so->so_tcpcb) {
+                tcp_close(so->so_tcpcb);
+            } else {
+                sbfree(&so->so_rcv);
+                sbfree(&so->so_snd);
+                sofree(so);
+            }
+        } else if (so->so_state & SS_HOSTFWD) {
+            tcp_close(so->so_tcpcb);
         }
     }
+    if (marker != 0) {
+        ret = -EINVAL;
+        goto fail;
+    }
 
-    // Clean up stale TCP connections
-    cleanup_old_so_list(tcp_old_head, &slirp->tcb, &slirp->tcb, &slirp->tcb);
-
-    while (qemu_get_byte(f)) {
-        int ret;
+    while ((marker = qemu_get_byte(f)) == 42) {
         struct socket *so = socreate(slirp);
+        struct socket *duplicate;
 
-        if (!so)
-            return -ENOMEM;
+        if (!so) {
+            ret = -ENOMEM;
+            goto fail;
+        }
 
         ret = vmstate_load_state(f, &vmstate_slirp_socket, so, version_id);
 
-        if (ret < 0)
-            return ret;
+        if (ret < 0) {
+            if (!so->so_next) {
+                free(so);
+            }
+            goto fail;
+        }
 
         if ((so->so_faddr.s_addr & slirp->vnetwork_mask.s_addr) !=
             slirp->vnetwork_addr.s_addr) {
-            return -EINVAL;
+            ret = -EINVAL;
+            goto fail;
         }
         for (ex_ptr = slirp->exec_list; ex_ptr; ex_ptr = ex_ptr->ex_next) {
             if (ex_ptr->ex_pty == 3 &&
@@ -1967,10 +2169,41 @@ static int slirp_state_load(QEMUFile *f, void *opaque, int version_id)
                 break;
             }
         }
-        if (!ex_ptr)
-            return -EINVAL;
+        if (!ex_ptr) {
+            ret = -EINVAL;
+            goto fail;
+        }
 
         so->extra = (void *)ex_ptr->ex_exec;
+
+        for (duplicate = so->so_next; duplicate != &slirp->tcb;
+             duplicate = duplicate->so_next) {
+            if (duplicate->so_faddr.s_addr == so->so_faddr.s_addr &&
+                duplicate->so_fport == so->so_fport) {
+                tcp_close(duplicate->so_tcpcb);
+                break;
+            }
+        }
+    }
+    if (marker != 0) {
+        ret = -EINVAL;
+        goto fail;
+    }
+
+    ret = vmstate_load_state(f, &vmstate_slirp, slirp, version_id);
+    if (ret < 0) {
+        goto fail;
+    }
+
+    if (enable_cleanup_ip_on_load) {
+        cleanup_old_so_list(tcp_old_head, tcp_old_tail,
+                            &slirp->tcb, &slirp->tcb, false);
+        cleanup_udp_connections(slirp);
+        icmp_cleanup(slirp);
+        ip6_cleanup(slirp);
+    } else {
+        cleanup_old_so_list(tcp_old_head, tcp_old_tail,
+                            &slirp->tcb, &slirp->tcb, true);
     }
 #ifdef DEBUG
     printf("So after snapshot load:\n");
@@ -1984,7 +2217,25 @@ static int slirp_state_load(QEMUFile *f, void *opaque, int version_id)
     print_so_list(slirp->icmp.so_next, &slirp->icmp);
 #endif // DEBUG
 
-    return vmstate_load_state(f, &vmstate_slirp, slirp, version_id);
+    return 0;
+
+fail:
+    tcp_cleanup(slirp);
+    if (tcp_old_head == &old_tcp_list) {
+        slirp->tcb.so_next = &slirp->tcb;
+        slirp->tcb.so_prev = &slirp->tcb;
+    } else {
+        slirp->tcb.so_next = tcp_old_head;
+        slirp->tcb.so_prev = old_tcp_list.so_prev;
+        slirp->tcb.so_next->so_prev = &slirp->tcb;
+        slirp->tcb.so_prev->so_next = &slirp->tcb;
+    }
+    slirp->tcp_last_so =
+        tcp_old_last == &slirp->tcb ? &slirp->tcb : tcp_old_last;
+    slirp->ip_id = old_ip_id;
+    memcpy(slirp->bootp_clients, old_bootp_clients,
+           sizeof(old_bootp_clients));
+    return ret;
 }
 
 void slirp_set_cleanup_ip_on_load(bool enable) {

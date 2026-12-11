@@ -90,7 +90,6 @@ for SYSTEM in $LOCAL_HOST_SYSTEMS; do
               --extra-ldflags=\"-L$PREBUILTS_DIR/common/x264/$SYSTEM/lib\" \
               --enable-pic \
               --extra-ldflags=\"-L$PREBUILTS_DIR/common/libvpx/$SYSTEM/lib\" \
-              --extra-ldflags=\"-L$PREBUILTS_DIR/common/libvpl/$SYSTEM/lib\" \
               "
             ;;
         linux-aarch64)
@@ -111,7 +110,6 @@ for SYSTEM in $LOCAL_HOST_SYSTEMS; do
             --enable-cross-compile \
             --extra-ldflags=\"-Wl,-libpath:$PREBUILTS_DIR/common/x264/windows_msvc-x86_64/lib\"  \
             --extra-ldflags=\"-Wl,-libpath:$PREBUILTS_DIR/common/libvpx/windows_msvc-x86_64/lib\" \
-            --extra-ldflags=\"-Wl,-libpath:$PREBUILTS_DIR/common/libvpl/windows_msvc-x86_64/lib\" \
             "
             ;;
         darwin-*)
@@ -167,14 +165,18 @@ for SYSTEM in $LOCAL_HOST_SYSTEMS; do
                 --disable-doc \
                 --enable-gpl \
                 --disable-asm \
-                --enable-libx264 \
                 --extra-cflags=\"-I$PREBUILTS_DIR/common/x264/$SYSTEM/include\" \
                 --extra-cflags=\"-I$PREBUILTS_DIR/common/libvpx/$SYSTEM/include\" \
-                --extra-cflags=\"-I$PREBUILTS_DIR/common/libvpl/$SYSTEM/include\" \
-                --extra-cflags=\"-I$PREBUILTS_DIR/common/amf-headers-v1.4.36.0\" \
+                --extra-cflags=\"-I$PREBUILTS_DIR/common/amd\" \
+                --extra-cflags=\"-I/usr/local/include\" \
+                --enable-libx264 \
                 --enable-libvpx \
                 --enable-amf \
-                --enable-libvpl \
+                --enable-ffnvcodec \
+                --enable-nvdec \
+                --enable-nvenc \
+                --enable-cuda \
+                --enable-cuvid \
                 --disable-muxers \
                 --enable-muxer=gif \
                 --enable-muxer=mp4 \
@@ -198,12 +200,6 @@ for SYSTEM in $LOCAL_HOST_SYSTEMS; do
                 --enable-encoder=h264_amf \
                 --enable-encoder=hevc_amf \
                 --enable-encoder=av1_amf \
-                --enable-encoder=av1_qsv \
-                --enable-encoder=h264_qsv \
-                --enable-encoder=hevc_qsv \
-                --enable-encoder=mjpeg_qsv \
-                --enable-encoder=mpeg2_qsv \
-                --enable-encoder=vp9_qsv \
                 --enable-encoder=h264_nvenc \
                 --enable-encoder=hevc_nvenc \
                 --disable-decoders \
@@ -218,15 +214,7 @@ for SYSTEM in $LOCAL_HOST_SYSTEMS; do
                 --enable-decoder=h264_amf \
                 --enable-decoder=hevc_amf \
                 --enable-decoder=av1_amf \
-                --enable-decoder=av1_qsv \
-                --enable-decoder=h264_qsv \
-                --enable-decoder=hevc_qsv \
-                --enable-decoder=mjpeg_qsv \
-                --enable-decoder=mpeg2_qsv \
-                --enable-decoder=vc1_qsv \
-                --enable-decoder=vp8_qsv \
-                --enable-decoder=vp9_qsv \
-                --enable-decoder=vvc_qsv \
+                --enable-decoder=vp9_amf \
                 --enable-decoder=av1_cuvid \
                 --enable-decoder=h264_cuvid \
                 --enable-decoder=hevc_cuvid \

@@ -27,6 +27,7 @@
 #include <string_view>
 #include <thread>   // for thread
 #include <tuple>    // for tie, tuple
+#include <unordered_set>
 #include <utility>  // for pair, move
 
 #include "aemu/base/EnumFlags.h"  // for operator|
@@ -488,7 +489,18 @@ static Optional<std::string> platformPath(std::string_view root) {
     bool canExec = System::get()->pathCanExec(path);
     if(canExec == false) {
         LOG(WARNING) << "AdbInterface platformPath " << path
-                     << " cant not exec, return kNullopt";
+                     << " cant not exec";
+        path = PathUtils::join(root.data(), "system-images", "platform-tools",
+                                PathUtils::toExecutableName("adb"));
+        canExec = System::get()->pathCanExec(path);
+        if(canExec == false) {
+            LOG(WARNING) << "AdbInterface platformPath " << path
+                         << " cant not exec, return kNullopt";
+        } else {
+            INFO("AdbInterface 1 platformPath %s can exec", path.c_str());
+        }
+    } else {
+        INFO("AdbInterface 0 platformPath %s can exec", path.c_str());
     }
     return canExec ? base::makeOptional(path) : base::kNullopt;
 }
@@ -520,9 +532,25 @@ std::vector<std::string> AdbLocatorImpl::availableAdb() {
         available.push_back(std::move(*adb));
     }
 
-    LOG(DEBUG) << "Found: " << available.size() << " adb executables";
+    std::unordered_set<std::string> seenAdbPaths;
+    std::vector<std::string> uniqueAvailable;
+    uniqueAvailable.reserve(available.size());
+    for (auto& install : available) {
+        std::string key = PathUtils::canonicalPath(install);
+        if (key.empty()) {
+            key = install;
+        }
+        if (seenAdbPaths.insert(key).second) {
+            uniqueAvailable.push_back(std::move(install));
+        } else {
+            LOG(INFO) << "Skip duplicate adb: " << install;
+        }
+    }
+    available = std::move(uniqueAvailable);
+
+    LOG(INFO) << "Found: " << available.size() << " adb executables";
     for (const auto& install : available) {
-        LOG(DEBUG) << "Adb: " << install;
+        LOG(INFO) << "Adb: " << install;
     }
 
     return available;

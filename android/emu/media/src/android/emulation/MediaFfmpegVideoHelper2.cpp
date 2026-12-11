@@ -143,7 +143,7 @@ MediaFfmpegVideoHelper2::CodecPair MediaFfmpegVideoHelper2::getCodecInfo(
 
     static const CodecMap sAmfCodecHashMap = {
             {8, {AV_CODEC_ID_VP8, kUnsupported}},
-            {9, {AV_CODEC_ID_VP9, kUnsupported}},
+            {9, {AV_CODEC_ID_VP9, "vp9_amf"}},
             {264, {AV_CODEC_ID_H264, "h264_amf"}},
             {265, {AV_CODEC_ID_HEVC, "hevc_amf"}}};
 
@@ -305,7 +305,7 @@ void MediaFfmpegVideoHelper2::decodeDataPacket() {
 
         av_frame_copy_props(mYuvFrame, mHwFrame);
         mSavedDecodedFrames.push_back(MediaSnapshotState::FrameInfo{
-                std::move(mYuvFrameData), std::vector<uint32_t>{},
+                std::move(mYuvFrameData), std::vector<uint64_t>{},
                 (int)mYuvFrame->width, (int)mYuvFrame->height,
                 (uint64_t)mYuvFrame->pts,
                 ColorAspects{(unsigned int)mYuvFrame->color_primaries,

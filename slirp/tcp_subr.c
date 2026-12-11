@@ -299,7 +299,7 @@ struct tcpcb *tcp_drop(struct tcpcb *tp, int err)
 {
 	DEBUG_CALL("tcp_drop");
 	DEBUG_ARG("tp = %p", tp);
-	DEBUG_ARG("errno = %d", errno);
+	DEBUG_ARG("errno = %d", err);
 
 	if (TCPS_HAVERCVDSYN(tp->t_state)) {
 		tp->t_state = TCPS_CLOSED;
@@ -391,13 +391,53 @@ tcp_sockclosed(struct tcpcb *tp)
 	tcp_output(tp);
 }
 
+static int
+tcp_host_socket_init(int s)
+{
+	int opt = 1;
+
+	qemu_set_nonblock(s);
+	socket_set_fast_reuse(s);
+	qemu_setsockopt(s, SOL_SOCKET, SO_OOBINLINE, &opt, sizeof(opt));
+	qemu_setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt));
+
+#ifdef _WIN32
+	{
+		int actual;
+		socklen_t actual_len = sizeof(actual);
+
+		opt = TCP_SNDSPACE;
+		if (qemu_setsockopt(s, SOL_SOCKET, SO_RCVBUF, &opt,
+				    sizeof(opt)) < 0) {
+			return -1;
+		}
+		if (qemu_getsockopt(s, SOL_SOCKET, SO_RCVBUF, &actual,
+				    &actual_len) < 0) {
+			return -1;
+		}
+		if (actual < TCP_SNDSPACE) {
+			errno = ENOBUFS;
+			return -1;
+		}
+	}
+#endif
+
+	return 0;
+}
+
 static void
 tcp_on_proxy_connection(void *opaque, int fd, int af) {
         struct socket *so = opaque;
         so->so_state &= ~SS_PROXIFIED;
 	if (fd >= 0) {
-		so->s = fd;
-		so->so_state &= ~(SS_ISFCONNECTING);
+		if (tcp_host_socket_init(fd) < 0) {
+			closesocket(fd);
+			so->s = -1;
+			so->so_state = SS_NOFDREF;
+		} else {
+			so->s = fd;
+			so->so_state &= ~(SS_ISFCONNECTING);
+		}
 	} else {
 		so->so_state = SS_NOFDREF;
 	}
@@ -448,24 +488,26 @@ int tcp_fconnect(struct socket *so, unsigned short af)
   DEBUG_CALL(" connect()ing")
   sotranslate_out(so, &addr);
 
-  if (http_proxy_on &&
-      slirp_proxy->try_connect(&addr, tcp_on_proxy_connection, so)) {
+  if (http_proxy_on) {
 	soisfconnecting(so);
 	so->s = -1;
 	so->so_state |= SS_PROXIFIED;
-	return 0;
+	if (slirp_proxy->try_connect(&addr, tcp_on_proxy_connection, so)) {
+	  return 0;
+	}
+	so->so_state &= ~(SS_ISFCONNECTING | SS_PROXIFIED);
+	so->so_state |= SS_NOFDREF;
   }
 
   ret = so->s = socket_fallback(&addr, SOCK_STREAM);
   if (ret >= 0) {
-    int opt, s=so->s;
+    int s = so->s;
 
-    qemu_set_nonblock(s);
-    socket_set_fast_reuse(s);
-    opt = 1;
-    qemu_setsockopt(s, SOL_SOCKET, SO_OOBINLINE, &opt, sizeof(opt));
-	opt = 1;
-	qemu_setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &opt, sizeof(opt));
+    if (tcp_host_socket_init(s) < 0) {
+        closesocket(s);
+        so->s = -1;
+        return -1;
+    }
 
 	/* We don't care what port we get */
     ret = connect(s, (struct sockaddr *)&addr, sockaddr_size(&addr));
@@ -605,6 +647,25 @@ static const struct tos_t tcptos[] = {
 
 static struct emu_t *tcpemu = NULL;
 
+static int tcp_emu_fmt(char *str, size_t size, const char *format, ...)
+{
+	va_list args;
+	int ret;
+
+	if (size == 0) {
+		return 0;
+	}
+
+	va_start(args, format);
+	ret = vsnprintf(str, size, format, args);
+	va_end(args);
+
+	if (ret < 0) {
+		return 0;
+	}
+	return MIN((size_t)ret, size - 1);
+}
+
 /*
  * Return TOS according to the above table
  */
@@ -673,6 +734,8 @@ tcp_emu(struct socket *so, struct mbuf *m)
 	DEBUG_ARG("so = %p", so);
 	DEBUG_ARG("m = %p", m);
 
+	m_inc(m, m->m_len + 1);
+
 	switch(so->so_emu) {
 		int x, i;
 
@@ -710,9 +773,9 @@ tcp_emu(struct socket *so, struct mbuf *m)
 						}
 					}
 				}
-                                so_rcv->sb_cc = snprintf(so_rcv->sb_data,
-                                                         so_rcv->sb_datalen,
-                                                         "%d,%d\r\n", n1, n2);
+                                so_rcv->sb_cc = tcp_emu_fmt(
+                                    so_rcv->sb_data, so_rcv->sb_datalen,
+                                    "%d,%d\r\n", n1, n2);
 				so_rcv->sb_rptr = so_rcv->sb_data;
 				so_rcv->sb_wptr = so_rcv->sb_data + so_rcv->sb_cc;
 			}
@@ -751,9 +814,10 @@ tcp_emu(struct socket *so, struct mbuf *m)
 			n4 =  (laddr & 0xff);
 
 			m->m_len = bptr - m->m_data; /* Adjust length */
-                        m->m_len += snprintf(bptr, m->m_size - m->m_len,
-                                             "ORT %d,%d,%d,%d,%d,%d\r\n%s",
-                                             n1, n2, n3, n4, n5, n6, x==7?buff:"");
+                        m->m_len += tcp_emu_fmt(
+                            bptr, M_FREEROOM(m),
+                            "ORT %d,%d,%d,%d,%d,%d\r\n%s",
+                            n1, n2, n3, n4, n5, n6, x==7?buff:"");
 			return 1;
 		} else if ((bptr = (char *)strstr(m->m_data, "27 Entering")) != NULL) {
 			/*
@@ -784,9 +848,10 @@ tcp_emu(struct socket *so, struct mbuf *m)
 			n4 =  (laddr & 0xff);
 
 			m->m_len = bptr - m->m_data; /* Adjust length */
-			m->m_len += snprintf(bptr, m->m_size - m->m_len,
-                                             "27 Entering Passive Mode (%d,%d,%d,%d,%d,%d)\r\n%s",
-                                             n1, n2, n3, n4, n5, n6, x==7?buff:"");
+			m->m_len += tcp_emu_fmt(
+                            bptr, M_FREEROOM(m),
+                            "27 Entering Passive Mode (%d,%d,%d,%d,%d,%d)\r\n%s",
+                            n1, n2, n3, n4, n5, n6, x==7?buff:"");
 
 			return 1;
 		}
@@ -810,8 +875,8 @@ tcp_emu(struct socket *so, struct mbuf *m)
 		if (m->m_data[m->m_len-1] == '\0' && lport != 0 &&
 		    (so = tcp_listen(slirp, INADDR_ANY, 0, so->so_laddr.s_addr,
 		                     htons(lport), SS_FACCEPTONCE)) != NULL)
-                    m->m_len = snprintf(m->m_data, m->m_size, "%d",
-                                        ntohs(so->so_fport)) + 1;
+                    m->m_len = tcp_emu_fmt(m->m_data, M_ROOM(m), "%d",
+                                           ntohs(so->so_fport)) + 1;
 		return 1;
 
 	 case EMU_IRC:
@@ -830,10 +895,11 @@ tcp_emu(struct socket *so, struct mbuf *m)
 				return 1;
 			}
 			m->m_len = bptr - m->m_data; /* Adjust length */
-                        m->m_len += snprintf(bptr, m->m_size,
-                                             "DCC CHAT chat %lu %u%c\n",
-                                             (unsigned long)ntohl(so->so_faddr.s_addr),
-                                             ntohs(so->so_fport), 1);
+                        m->m_len += tcp_emu_fmt(
+                            bptr, M_FREEROOM(m),
+                            "DCC CHAT chat %lu %u%c\n",
+                            (unsigned long)ntohl(so->so_faddr.s_addr),
+                            ntohs(so->so_fport), 1);
 		} else if (sscanf(bptr, "DCC SEND %256s %u %u %u", buff, &laddr, &lport, &n1) == 4) {
 			if ((so = tcp_listen(slirp, INADDR_ANY, 0,
 			                     htonl(laddr), htons(lport),
@@ -841,10 +907,11 @@ tcp_emu(struct socket *so, struct mbuf *m)
 				return 1;
 			}
 			m->m_len = bptr - m->m_data; /* Adjust length */
-                        m->m_len += snprintf(bptr, m->m_size,
-                                             "DCC SEND %s %lu %u %u%c\n", buff,
-                                             (unsigned long)ntohl(so->so_faddr.s_addr),
-                                             ntohs(so->so_fport), n1, 1);
+                        m->m_len += tcp_emu_fmt(
+                            bptr, M_FREEROOM(m),
+                            "DCC SEND %s %lu %u %u%c\n", buff,
+                            (unsigned long)ntohl(so->so_faddr.s_addr),
+                            ntohs(so->so_fport), n1, 1);
 		} else if (sscanf(bptr, "DCC MOVE %256s %u %u %u", buff, &laddr, &lport, &n1) == 4) {
 			if ((so = tcp_listen(slirp, INADDR_ANY, 0,
 			                     htonl(laddr), htons(lport),
@@ -852,10 +919,11 @@ tcp_emu(struct socket *so, struct mbuf *m)
 				return 1;
 			}
 			m->m_len = bptr - m->m_data; /* Adjust length */
-                        m->m_len += snprintf(bptr, m->m_size,
-                                             "DCC MOVE %s %lu %u %u%c\n", buff,
-                                             (unsigned long)ntohl(so->so_faddr.s_addr),
-                                             ntohs(so->so_fport), n1, 1);
+                        m->m_len += tcp_emu_fmt(
+                            bptr, M_FREEROOM(m),
+                            "DCC MOVE %s %lu %u %u%c\n", buff,
+                            (unsigned long)ntohl(so->so_faddr.s_addr),
+                            ntohs(so->so_fport), n1, 1);
 		}
 		return 1;
 
@@ -939,6 +1007,8 @@ tcp_emu(struct socket *so, struct mbuf *m)
 				break;
 
 			 case 5:
+				if (bptr == m->m_data + m->m_len - 1)
+				   return 1;   /* We need two bytes */
 				/*
 				 * The difference between versions 1.0 and
 				 * 2.0 is here. For future versions of
@@ -954,6 +1024,8 @@ tcp_emu(struct socket *so, struct mbuf *m)
 				/* This is the field containing the port
 				 * number that RA-player is listening to.
 				 */
+				if (bptr == m->m_data + m->m_len - 1)
+				   return 1;   /* We need two bytes */
 				lport = (((u_char*)bptr)[0] << 8)
 				+ ((u_char *)bptr)[1];
 				if (lport < 6970)

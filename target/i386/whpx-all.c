@@ -26,11 +26,18 @@
 #include "qemu/abort.h"
 #include "qemu/main-loop.h"
 #include "hw/boards.h"
+#include "hw/i386/ioapic.h"
+#include "hw/i386/apic_internal.h"
 #include "qemu/error-report.h"
 #include "qemu/queue.h"
 #include "qapi/error.h"
+#include "qapi/qapi-types-common.h"
+#include "qapi/qapi-visit-common.h"
 #include "migration/migration.h"
+#include "migration/register.h"
+#include "migration/qemu-file-types.h"
 #include "whp-dispatch.h"
+#include <winerror.h>
 
 #include <sdkddkver.h>
 #if !defined(NTDDI_WIN10_CO)
@@ -40,11 +47,6 @@
 #include <WinHvEmulation.h>
 
 #define WHPX_CPUID_SIGNATURE 0x40000000
-
-struct whpx_state {
-    uint64_t mem_quota;
-    WHV_PARTITION_HANDLE partition;
-};
 
 static const WHV_REGISTER_NAME whpx_register_names[] = {
 
@@ -166,9 +168,14 @@ struct whpx_vcpu {
     uint64_t tpr;
     uint64_t apic_base;
     bool interruption_pending;
+    bool ready_for_pic_interrupt;
 
     /* Must be the last field as it may have a tail */
     WHV_RUN_VP_EXIT_CONTEXT exit_ctx;
+};
+
+enum {
+    WHPX_XSAVE_AREA_ALIGNMENT = 4096,
 };
 
 static bool whpx_allowed;
@@ -176,8 +183,33 @@ static bool whp_dispatch_initialized = false;
 static HMODULE hWinHvPlatform, hWinHvEmulation;
 static WHV_PROCESSOR_XSAVE_FEATURES whpx_xsave_cap;
 
+static uint32_t max_vcpu_index;
+
 struct whpx_state whpx_global;
 struct WHPDispatch whp_dispatch;
+
+static void whpx_xsave_save(QEMUFile *f, void *opaque);
+static int whpx_xsave_load(QEMUFile *f, void *opaque, int version_id);
+
+/*
+ * As of Windows 10 21H1, the layout of the XSAVE data returned by the WHPX API
+ * does not match the layout used by QEMU.
+ *
+ * Specifically, trying to pass the state returned by 86_cpu_xsave_all_areas()
+ * to WHvSetVirtualProcessorXsaveState() causes it to return an error.
+ *
+ * As a result, we do not reflect the captured XSAVE state in the X86CPU
+ * structure, and instead manually save it to the snapshots via the
+ * whpx_xsave_xxxx() callbacks.
+ *
+ * Note that unlike the device drivers that can use the new VMStateDescription
+ * mechanism via 'DeviceClass::vmsd' field, AccelClass objects cannot easily
+ * do it. Hence, we rely on the legacy state management API.
+ */
+static SaveVMHandlers savevm_whpx = {
+    .save_state = whpx_xsave_save,
+    .load_state = whpx_xsave_load,
+};
 
 static bool whpx_has_xsave(void)
 {
@@ -234,17 +266,34 @@ static SegmentCache whpx_seg_h2q(const WHV_X64_SEGMENT_REGISTER *hs)
     return qs;
 }
 
-/* X64 Extended Control Registers */
-static void whpx_set_xcrs(CPUState *cpu)
+/* X64 Extended Control Registers & XSAVE state */
+static void whpx_set_xsave(CPUState *cpu)
 {
     struct CPUX86State *env = (CPUArchState *)(cpu->env_ptr);
     HRESULT hr;
     struct whpx_state *whpx = &whpx_global;
     WHV_REGISTER_VALUE xcr0;
     WHV_REGISTER_NAME xcr0_name = WHvX64RegisterXCr0;
+    void *xsave = X86_CPU(cpu)->env.whpx_xsave_buf;
+    uint32_t xsave_len = X86_CPU(cpu)->env.xsave_buf_len;
 
     if (!whpx_has_xsave()) {
         return;
+    }
+
+    if (xsave) {
+        /*
+         *  See the comment on 'savevm_whpx' for an explanation why
+         *  we cannot do this:
+         *      x86_cpu_xsave_all_areas(X86_CPU(cpu), xsave, xsave_len);
+         */
+
+        hr = whp_dispatch.WHvSetVirtualProcessorXsaveState(
+            whpx->partition, cpu->cpu_index, xsave, xsave_len);
+
+        if (FAILED(hr)) {
+            error_report("WHPX: Failed to set xsave state, hr=%08lx", hr);
+        }
     }
 
     /* Only xcr0 is supported by the hypervisor currently */
@@ -293,6 +342,26 @@ static int whpx_set_tsc(CPUState *cpu)
     return 0;
 }
 
+/*
+ * The CR8 register in the CPU is mapped to the TPR register of the APIC,
+ * however, they use a slightly different encoding. Specifically:
+ *
+ *     APIC.TPR[bits 7:4] = CR8[bits 3:0]
+ *
+ * This mechanism is described in section 10.8.6.1 of Volume 3 of Intel 64
+ * and IA-32 Architectures Software Developer's Manual.
+ */
+
+static uint64_t whpx_apic_tpr_to_cr8(uint64_t tpr)
+{
+    return tpr >> 4;
+}
+
+static uint64_t whpx_cr8_to_apic_tpr(uint64_t cr8)
+{
+    return cr8 << 4;
+}
+
 static void whpx_set_registers(CPUState *cpu, int level)
 {
     struct whpx_state *whpx = &whpx_global;
@@ -321,7 +390,7 @@ static void whpx_set_registers(CPUState *cpu, int level)
     v86 = (env->eflags & VM_MASK);
     r86 = !(env->cr[0] & CR0_PE_MASK);
 
-    vcpu->tpr = cpu_get_apic_tpr(x86_cpu->apic_state);
+    vcpu->tpr = whpx_apic_tpr_to_cr8(cpu_get_apic_tpr(x86_cpu->apic_state));
     vcpu->apic_base = cpu_get_apic_base(x86_cpu->apic_state);
 
     idx = 0;
@@ -377,7 +446,7 @@ static void whpx_set_registers(CPUState *cpu, int level)
     /* 8 Debug Registers - Skipped */
 
     /* Extended control registers */
-    whpx_set_xcrs(cpu);
+    whpx_set_xsave(cpu);
 
     /* 16 XMM registers */
     assert(whpx_register_names[idx] == WHvX64RegisterXmm0);
@@ -468,17 +537,34 @@ static void whpx_set_registers(CPUState *cpu, int level)
     return;
 }
 
-/* X64 Extended Control Registers */
-static void whpx_get_xcrs(CPUState *cpu)
+/* X64 Extended Control Registers & XSAVE state */
+static void whpx_get_xsave(CPUState *cpu)
 {
     struct CPUX86State *env = (CPUArchState *)(cpu->env_ptr);
     HRESULT hr;
     struct whpx_state *whpx = &whpx_global;
     WHV_REGISTER_VALUE xcr0;
     WHV_REGISTER_NAME xcr0_name = WHvX64RegisterXCr0;
+    void *xsave = X86_CPU(cpu)->env.whpx_xsave_buf;
+    uint32_t xsave_len = X86_CPU(cpu)->env.xsave_buf_len;
+    uint32_t xsave_done;
 
     if (!whpx_has_xsave()) {
         return;
+    }
+
+    if (!xsave) {
+        hr = whp_dispatch.WHvGetVirtualProcessorXsaveState(
+            whpx->partition, cpu->cpu_index, NULL, 0, &xsave_done);
+
+        if (hr != WHV_E_INSUFFICIENT_BUFFER || !xsave_done) {
+            error_report("WHPX: Failed to get xsave area size, hr=%08lx", hr);
+        } else {
+            X86_CPU(cpu)->env.xsave_buf_len = xsave_len = xsave_done;
+            X86_CPU(cpu)->env.whpx_xsave_buf = xsave =
+                qemu_memalign(WHPX_XSAVE_AREA_ALIGNMENT,
+                    X86_CPU(cpu)->env.xsave_buf_len);
+        }
     }
 
     /* Only xcr0 is supported by the hypervisor currently */
@@ -486,10 +572,21 @@ static void whpx_get_xcrs(CPUState *cpu)
         whpx->partition, cpu->cpu_index, &xcr0_name, 1, &xcr0);
     if (FAILED(hr)) {
         error_report("WHPX: Failed to get register xcr0, hr=%08lx", hr);
-        return;
     }
 
     env->xcr0 = xcr0.Reg64;
+
+    /*
+     * See the comment on 'savevm_whpx' for an explanation why
+     *  we cannot do this:
+     *      x86_cpu_xrstor_all_areas(X86_CPU(cpu), xsave, xsave_len);
+     */
+    hr = whp_dispatch.WHvGetVirtualProcessorXsaveState(
+        whpx->partition, cpu->cpu_index, xsave, xsave_len, &xsave_done);
+
+    if (FAILED(hr)) {
+        error_report("WHPX: Failed to get xsave state, hr=%08lx", hr);
+    }
 }
 
 static int whpx_get_tsc(CPUState *cpu)
@@ -543,6 +640,17 @@ static void whpx_get_registers(CPUState *cpu)
 
     idx = 0;
 
+    if (whpx_apic_in_platform()) {
+        /*
+         * Fetch the TPR value from the emulated APIC. It may get overwritten
+         * below with the value from CR8 returned by
+         * WHvGetVirtualProcessorRegisters().
+         */
+        whpx_apic_get(x86_cpu->apic_state);
+        vcpu->tpr = whpx_apic_tpr_to_cr8(
+            cpu_get_apic_tpr(x86_cpu->apic_state));
+    }
+
     /* Indexes for first 16 registers match between HV and QEMU definitions */
     idx_next = 16;
     for (idx = 0; idx < CPU_NB_REGS; idx += 1) {
@@ -588,13 +696,13 @@ static void whpx_get_registers(CPUState *cpu)
     tpr = vcxt.values[idx++].Reg64;
     if (tpr != vcpu->tpr) {
         vcpu->tpr = tpr;
-        cpu_set_apic_tpr(x86_cpu->apic_state, tpr);
+        cpu_set_apic_tpr(x86_cpu->apic_state, whpx_cr8_to_apic_tpr(tpr));;
     }
 
     /* 8 Debug Registers - Skipped */
 
     /* Extended control registers */
-    whpx_get_xcrs(cpu);
+    whpx_get_xsave(cpu);
 
     /* 16 XMM registers */
     assert(whpx_register_names[idx] == WHvX64RegisterXmm0);
@@ -670,6 +778,9 @@ static void whpx_get_registers(CPUState *cpu)
     /* Interrupt / Event Registers - Skipped */
 
     assert(idx == RTL_NUMBER_OF(whpx_register_names));
+    if (whpx_apic_in_platform()) {
+        whpx_apic_get(x86_cpu->apic_state);
+    }
 
     return;
 }
@@ -957,29 +1068,46 @@ static void whpx_vcpu_pre_run(CPUState *cpu)
     }
 
     /* Get pending hard interruption or replay one that was overwritten */
-    if (!vcpu->interruption_pending &&
-        vcpu->interruptable && (env->eflags & IF_MASK)) {
-        assert(!new_int.InterruptionPending);
-        if (cpu->interrupt_request & CPU_INTERRUPT_HARD) {
-            cpu->interrupt_request &= ~CPU_INTERRUPT_HARD;
-            irq = cpu_get_pic_interrupt(env);
-            if (irq >= 0) {
-                new_int.InterruptionType = WHvX64PendingInterrupt;
-                new_int.InterruptionPending = 1;
-                new_int.InterruptionVector = irq;
+    if (!whpx_apic_in_platform()) {
+        if (!vcpu->interruption_pending &&
+            vcpu->interruptable && (env->eflags & IF_MASK)) {
+            assert(!new_int.InterruptionPending);
+            if (cpu->interrupt_request & CPU_INTERRUPT_HARD) {
+                cpu->interrupt_request &= ~CPU_INTERRUPT_HARD;
+                irq = cpu_get_pic_interrupt(env);
+                if (irq >= 0) {
+                    new_int.InterruptionType = WHvX64PendingInterrupt;
+                    new_int.InterruptionPending = 1;
+                    new_int.InterruptionVector = irq;
+                }
             }
         }
-    }
+        /* Setup interrupt state if new one was prepared */
+        if (new_int.InterruptionPending) {
+            reg_values[reg_count].PendingInterruption = new_int;
+            reg_names[reg_count] = WHvRegisterPendingInterruption;
+            reg_count += 1;
+        }
+    } else if (vcpu->ready_for_pic_interrupt &&
+            (cpu->interrupt_request & CPU_INTERRUPT_HARD)) {
+        cpu->interrupt_request &= ~CPU_INTERRUPT_HARD;
+        irq = cpu_get_pic_interrupt(env);
+        if (irq >= 0) {
+            reg_names[reg_count] = WHvRegisterPendingEvent;
+            reg_values[reg_count].ExtIntEvent = (WHV_X64_PENDING_EXT_INT_EVENT)
+            {
+                .EventPending = 1,
+                .EventType = WHvX64PendingEventExtInt,
+                .Vector = irq,
+            };
+            reg_count += 1;
+        }
+     }
 
-    /* Setup interrupt state if new one was prepared */
-    if (new_int.InterruptionPending) {
-        reg_values[reg_count].PendingInterruption = new_int;
-        reg_names[reg_count] = WHvRegisterPendingInterruption;
-        reg_count += 1;
-    }
+
 
     /* Sync the TPR to the CR8 if was modified during the intercept */
-    tpr = cpu_get_apic_tpr(x86_cpu->apic_state);
+    tpr = whpx_apic_tpr_to_cr8(cpu_get_apic_tpr(x86_cpu->apic_state));
     if (tpr != vcpu->tpr) {
         vcpu->tpr = tpr;
         reg_values[reg_count].Reg64 = tpr;
@@ -991,14 +1119,17 @@ static void whpx_vcpu_pre_run(CPUState *cpu)
     /* Update the state of the interrupt delivery notification */
     if (!vcpu->window_registered &&
         cpu->interrupt_request & CPU_INTERRUPT_HARD) {
-        reg_values[reg_count].DeliverabilityNotifications.InterruptNotification
-            = 1;
+        reg_values[reg_count].DeliverabilityNotifications=
+            (WHV_X64_DELIVERABILITY_NOTIFICATIONS_REGISTER) {
+                .InterruptNotification = 1
+            };
         vcpu->window_registered = 1;
         reg_names[reg_count] = WHvX64RegisterDeliverabilityNotifications;
         reg_count += 1;
     }
 
     qemu_mutex_unlock_iothread();
+    vcpu->ready_for_pic_interrupt = false;
 
     if (reg_count) {
         hr = whp_dispatch.WHvSetVirtualProcessorRegisters(
@@ -1024,7 +1155,7 @@ static void whpx_vcpu_post_run(CPUState *cpu)
     if (vcpu->tpr != tpr) {
         vcpu->tpr = tpr;
         qemu_mutex_lock_iothread();
-        cpu_set_apic_tpr(x86_cpu->apic_state, vcpu->tpr);
+        cpu_set_apic_tpr(x86_cpu->apic_state, whpx_cr8_to_apic_tpr(vcpu->tpr));
         qemu_mutex_unlock_iothread();
     }
 
@@ -1089,7 +1220,7 @@ static int whpx_vcpu_run(CPUState *cpu)
     int ret;
 
     whpx_vcpu_process_async_events(cpu);
-    if (cpu->halted) {
+    if (cpu->halted && !whpx_apic_in_platform()) {
         cpu->exception_index = EXCP_HLT;
         atomic_set(&cpu->exit_request, false);
         return 0;
@@ -1133,13 +1264,112 @@ static int whpx_vcpu_run(CPUState *cpu)
             break;
 
         case WHvRunVpExitReasonX64InterruptWindow:
+            vcpu->ready_for_pic_interrupt = 1;
             vcpu->window_registered = 0;
             ret = 0;
+            break;
+        case WHvRunVpExitReasonX64ApicEoi:
+            assert(whpx_apic_in_platform());
+            ioapic_eoi_broadcast(vcpu->exit_ctx.ApicEoi.InterruptVector);
             break;
 
         case WHvRunVpExitReasonX64Halt:
             ret = whpx_handle_halt(cpu);
             break;
+
+        case WHvRunVpExitReasonX64ApicInitSipiTrap: {
+            WHV_INTERRUPT_CONTROL ipi = {0};
+            uint64_t icr = vcpu->exit_ctx.ApicInitSipi.ApicIcr;
+            uint32_t delivery_mode =
+                (icr & APIC_ICR_DELIV_MOD) >> APIC_ICR_DELIV_MOD_SHIFT;
+            int dest_shorthand =
+                (icr & APIC_ICR_DEST_SHORT) >> APIC_ICR_DEST_SHORT_SHIFT;
+            bool broadcast = false;
+            bool include_self = false;
+            uint32_t i;
+
+            /* We only registered for INIT and SIPI exits. */
+            if ((delivery_mode != APIC_DM_INIT) &&
+                (delivery_mode != APIC_DM_SIPI)) {
+                error_report(
+                    "WHPX: Unexpected APIC exit that is not a INIT or SIPI");
+                break;
+            }
+
+            if (delivery_mode == APIC_DM_INIT) {
+                ipi.Type = WHvX64InterruptTypeInit;
+            } else {
+                ipi.Type = WHvX64InterruptTypeSipi;
+            }
+
+            ipi.DestinationMode =
+                ((icr & APIC_ICR_DEST_MOD) >> APIC_ICR_DEST_MOD_SHIFT) ?
+                    WHvX64InterruptDestinationModeLogical :
+                    WHvX64InterruptDestinationModePhysical;
+
+            ipi.TriggerMode =
+                ((icr & APIC_ICR_TRIGGER_MOD) >> APIC_ICR_TRIGGER_MOD_SHIFT) ?
+                    WHvX64InterruptTriggerModeLevel :
+                    WHvX64InterruptTriggerModeEdge;
+
+            ipi.Vector = icr & APIC_VECTOR_MASK;
+            switch (dest_shorthand) {
+            /* no shorthand. Bits 56-63 contain the destination. */
+            case 0:
+                ipi.Destination = (icr >> 56) & APIC_VECTOR_MASK;
+                hr = whp_dispatch.WHvRequestInterrupt(whpx->partition,
+                        &ipi, sizeof(ipi));
+                if (FAILED(hr)) {
+                    error_report("WHPX: Failed to request interrupt  hr=%08lx",
+                        hr);
+                }
+
+                break;
+
+            /* self */
+            case 1:
+                include_self = true;
+                break;
+
+            /* broadcast, including self */
+            case 2:
+                broadcast = true;
+                include_self = true;
+                break;
+
+            /* broadcast, excluding self */
+            case 3:
+                broadcast = true;
+                break;
+            }
+
+            if (!broadcast && !include_self) {
+                break;
+            }
+
+            for (i = 0; i <= max_vcpu_index; i++) {
+                if (i == cpu->cpu_index && !include_self) {
+                    continue;
+                }
+
+                /*
+                 * Assuming that APIC Ids are identity mapped since
+                 * WHvX64RegisterApicId & WHvX64RegisterInitialApicId registers
+                 * are not handled yet and the hypervisor doesn't allow the
+                 * guest to modify the APIC ID.
+                 */
+                ipi.Destination = i;
+                hr = whp_dispatch.WHvRequestInterrupt(whpx->partition,
+                        &ipi, sizeof(ipi));
+                if (FAILED(hr)) {
+                    error_report(
+                        "WHPX: Failed to request SIPI for %d,  hr=%08lx",
+                        i, hr);
+                }
+            }
+
+            break;
+        }
 
         case WHvRunVpExitReasonCanceled:
             cpu->exception_index = EXCP_INTERRUPT;
@@ -1321,7 +1551,7 @@ static void whpx_cpu_update_state(void *opaque, int running, RunState state)
  * Vcpu support.
  */
 
-// static Error *whpx_migration_blocker;
+ static Error *whpx_migration_blocker;
 
 int whpx_init_vcpu(CPUState *cpu)
 {
@@ -1329,6 +1559,7 @@ int whpx_init_vcpu(CPUState *cpu)
     struct whpx_state *whpx = &whpx_global;
     struct whpx_vcpu *vcpu;
     Error *local_error = NULL;
+    int ret = -1;
 
     // We temporarily disable the migration blocker, allowing emulator
     // Quick Boot to perform. This shouldn't be an issue, unless the
@@ -1337,19 +1568,25 @@ int whpx_init_vcpu(CPUState *cpu)
     /* Add migration blockers for all unsupported features of the
      * Windows Hypervisor Platform
      */
-    // if (whpx_migration_blocker == NULL) {
-    //     error_setg(&whpx_migration_blocker,
-    //            "State blocked due to non-migratable CPUID feature support,"
-    //            "dirty memory tracking support, and XSAVE/XRSTOR support");
+    ret = register_savevm_live(cpu, "whpx/cpustate", cpu->cpu_index, 1, &savevm_whpx, cpu);
+    if (ret && whpx_migration_blocker == NULL) {
+        /*
+         * Failed to register the callbacks for saving the CPU state.
+         * Add migration blockers for all unsupported features of the
+         * Windows Hypervisor Platform
+         */
+        error_setg(&whpx_migration_blocker,
+                "State blocked due to non-migratable CPUID feature support,"
+                "dirty memory tracking support, and XSAVE/XRSTOR support");
 
-    //     (void)migrate_add_blocker(whpx_migration_blocker, &local_error);
-    //     if (local_error) {
-    //         error_report_err(local_error);
-    //         migrate_del_blocker(whpx_migration_blocker);
-    //         error_free(whpx_migration_blocker);
-    //         return -EINVAL;
-    //     }
-    // }
+        (void)migrate_add_blocker(whpx_migration_blocker, &local_error);
+        if (local_error) {
+            error_report_err(local_error);
+            migrate_del_blocker(whpx_migration_blocker);
+            error_free(whpx_migration_blocker);
+            return -EINVAL;
+        }
+    }
 
     vcpu = g_malloc0(sizeof(struct whpx_vcpu));
 
@@ -1379,6 +1616,7 @@ int whpx_init_vcpu(CPUState *cpu)
 
     cpu->vcpu_dirty = true;
     cpu->hax_vcpu = (struct hax_vcpu_state *)vcpu;
+    max_vcpu_index = max(max_vcpu_index, cpu->cpu_index);
     qemu_add_vm_change_state_handler(whpx_cpu_update_state, cpu->env_ptr);
 
     return 0;
@@ -1411,10 +1649,15 @@ void whpx_destroy_vcpu(CPUState *cpu)
 {
     struct whpx_state *whpx = &whpx_global;
     struct whpx_vcpu *vcpu = get_whpx_vcpu(cpu);
+    void *xsave = X86_CPU(cpu)->env.whpx_xsave_buf;
 
     whp_dispatch.WHvDeleteVirtualProcessor(whpx->partition, cpu->cpu_index);
     whp_dispatch.WHvEmulatorDestroyEmulator(vcpu->emulator);
     g_free(cpu->hax_vcpu);
+
+    if (xsave) {
+        qemu_vfree(xsave);
+    }
     return;
 }
 
@@ -1787,6 +2030,7 @@ static int whpx_accel_init(MachineState *ms)
     WHV_CAPABILITY whpx_cap;
     UINT32 whpx_cap_size;
     WHV_PARTITION_PROPERTY prop;
+    WHV_CAPABILITY_FEATURES features = {0};
 
     whpx = &whpx_global;
 
@@ -1795,7 +2039,11 @@ static int whpx_accel_init(MachineState *ms)
         goto error;
     }
 
-    memset(whpx, 0, sizeof(struct whpx_state));
+    if(machine_kernel_irqchip_allowed(ms)){
+      whpx->kernel_irqchip_allowed = true;
+      whpx->kernel_irqchip_required = true;
+    }
+
     memset(whpx_slots, 0, sizeof(whpx_slots));
 
     whpx->mem_quota = ms->ram_size;
@@ -1806,6 +2054,14 @@ static int whpx_accel_init(MachineState *ms)
     if (FAILED(hr) || !whpx_cap.HypervisorPresent) {
         error_report("WHPX: No accelerator found, hr=%08lx", hr);
         ret = -ENOSPC;
+        goto error;
+    }
+
+    hr = whp_dispatch.WHvGetCapability(
+        WHvCapabilityCodeFeatures, &features, sizeof(features), NULL);
+    if (FAILED(hr)) {
+        error_report("WHPX: Failed to query capabilities, hr=%08lx", hr);
+        ret = -EINVAL;
         goto error;
     }
 
@@ -1834,8 +2090,8 @@ static int whpx_accel_init(MachineState *ms)
         goto error;
     }
 
-    /* Disable xsave until the WHPX xsave API's have not been plumbed in */
-    whpx_disable_xsave(whpx);
+    /* skip whpx_disable_xsave in picoemulator，as we support xsave avx. */
+   // whpx_disable_xsave(whpx);
 
     memset(&prop, 0, sizeof(WHV_PARTITION_PROPERTY));
     prop.ProcessorCount = smp_cpus;
@@ -1852,9 +2108,47 @@ static int whpx_accel_init(MachineState *ms)
         goto error;
     }
 
+        /*
+     * Error out if WHP doesn't support apic emulation and user is requiring
+     * it.
+     */
+    if (whpx->kernel_irqchip_required && (!features.LocalApicEmulation ||
+            !whp_dispatch.WHvSetVirtualProcessorInterruptControllerState2)) {
+        error_report("WHPX: kernel irqchip requested, but unavailable. "
+            "Try without kernel-irqchip or with kernel-irqchip=off");
+        ret = -EINVAL;
+        goto error;
+    }
+
+    if (whpx->kernel_irqchip_allowed && features.LocalApicEmulation &&
+        whp_dispatch.WHvSetVirtualProcessorInterruptControllerState2) {
+        WHV_X64_LOCAL_APIC_EMULATION_MODE mode =
+            WHvX64LocalApicEmulationModeXApic;
+        printf("WHPX: setting APIC emulation mode in the hypervisor\n");
+        hr = whp_dispatch.WHvSetPartitionProperty(
+            whpx->partition,
+            WHvPartitionPropertyCodeLocalApicEmulationMode,
+            &mode,
+            sizeof(mode));
+        if (FAILED(hr)) {
+            error_report("WHPX: Failed to enable kernel irqchip hr=%08lx", hr);
+            if (whpx->kernel_irqchip_required) {
+                error_report("WHPX: kernel irqchip requested, but unavailable");
+                ret = -EINVAL;
+                goto error;
+            }
+        } else {
+            whpx->apic_in_platform = true;
+        }
+    }
+
+
     memset(&prop, 0, sizeof(WHV_PARTITION_PROPERTY));
     prop.ExtendedVmExits.X64MsrExit = 1;
     prop.ExtendedVmExits.X64CpuidExit = 1;
+    if (whpx_apic_in_platform()) {
+        prop.ExtendedVmExits.X64ApicInitSipiExitTrap = 1;
+    }
     hr = whp_dispatch.WHvSetPartitionProperty(
         whpx->partition,
         WHvPartitionPropertyCodeExtendedVmExits,
@@ -1862,8 +2156,7 @@ static int whpx_accel_init(MachineState *ms)
         sizeof(WHV_PARTITION_PROPERTY));
 
     if (FAILED(hr)) {
-        error_report("WHPX: Failed to enable partition extended X64MsrExit and"
-                     " X64CpuidExit hr=%08lx", hr);
+        error_report("WHPX: Failed to enable MSR & CPUIDexit, hr=%08lx", hr);
         ret = -EINVAL;
         goto error;
     }
@@ -1972,10 +2265,18 @@ static void whpx_accel_class_init(ObjectClass *oc, void *data)
     ac->allowed = &whpx_allowed;
 }
 
+static void whpx_accel_instance_init(Object *obj)
+{
+    struct whpx_state *whpx = &whpx_global;
+
+    memset(whpx, 0, sizeof(struct whpx_state));
+}
+
 static const TypeInfo whpx_accel_type = {
     .name = ACCEL_CLASS_NAME("whpx"),
     .parent = TYPE_ACCEL,
     .class_init = whpx_accel_class_init,
+    .instance_init = whpx_accel_instance_init,
 };
 
 static void whpx_type_init(void)
@@ -2031,6 +2332,189 @@ bool init_whp_dispatch() {
     if (hWinHvEmulation)
         FreeLibrary(hWinHvEmulation);
     return false;
+}
+
+static void whpx_xsave_save(QEMUFile *f, void *opaque) {
+    CPUState *cpu = (CPUState *)opaque;
+    X86CPU *x86_cpu = X86_CPU(cpu);
+    void *xsave = x86_cpu->env.whpx_xsave_buf;
+    uint32_t xsave_len = x86_cpu->env.xsave_buf_len;
+    int i;
+
+    /*
+     * Initially, all WHPX CPUs except #0 start suspended (with
+     * WHV_INTERNAL_ACTIVITY_REGISTER::StartupSuspend set).
+     * Restoring a snapshot with multiple active CPUs will not
+     * automatically start them unless we explicitly reset this
+     * flag (or preserve it in the snapshot).
+     */
+    WHV_REGISTER_NAME savedRegisters[] = {
+        WHvRegisterInternalActivityState,
+        WHvX64RegisterDeliverabilityNotifications,
+        WHvRegisterPendingEvent,
+        WHvRegisterInterruptState,
+        WHvRegisterPendingInterruption
+    };
+
+    if (xsave && xsave_len) {
+        qemu_put_be32(f, xsave_len);
+        qemu_put_buffer(f, xsave, xsave_len);
+    } else {
+        qemu_put_be32(f, 0);
+    }
+
+    /* Save 0 or more [name]=[value] pairs followed by [0] */
+    for (i = 0; i < sizeof(savedRegisters) / sizeof(savedRegisters[0]); i++) {
+        HRESULT hr;
+        WHV_REGISTER_NAME name = savedRegisters[i];
+        /* 0 marks the end of saved register list */
+        assert(name != 0);
+        if (name == WHvRegisterPendingInterruption){
+            WHV_X64_PENDING_INTERRUPTION_REGISTER value;
+            memset(&value, 0, sizeof(value));
+            hr = whp_dispatch.WHvGetVirtualProcessorRegisters(
+                    whpx_global.partition, cpu->cpu_index,
+                    &name, 1, &value);
+            if (SUCCEEDED(hr)) {
+                qemu_put_be32(f, name);
+                qemu_put_buffer(f, (uint8_t *)&value, sizeof(value));
+            }
+        } else if(name == WHvRegisterInterruptState){
+            WHV_X64_INTERRUPT_STATE_REGISTER value;
+            memset(&value, 0, sizeof(value));
+            hr = whp_dispatch.WHvGetVirtualProcessorRegisters(
+                    whpx_global.partition, cpu->cpu_index,
+                    &name, 1, &value);
+            if (SUCCEEDED(hr)) {
+                qemu_put_be32(f, name);
+                qemu_put_buffer(f, (uint8_t *)&value, sizeof(value));
+            }
+        } else if(name == WHvRegisterPendingEvent){
+            WHV_X64_PENDING_EXT_INT_EVENT value;
+            memset(&value, 0, sizeof(value));
+            hr = whp_dispatch.WHvGetVirtualProcessorRegisters(
+            whpx_global.partition, cpu->cpu_index,
+            &name, 1, &value);
+            if (SUCCEEDED(hr)) {
+                qemu_put_be32(f, name);
+                qemu_put_buffer(f, (uint8_t *)&value, sizeof(value));
+            }
+        } else if(name == WHvX64RegisterDeliverabilityNotifications){
+            WHV_X64_DELIVERABILITY_NOTIFICATIONS_REGISTER value;
+            memset(&value, 0, sizeof(value));
+            hr = whp_dispatch.WHvGetVirtualProcessorRegisters(
+                whpx_global.partition, cpu->cpu_index,
+                &name, 1, &value);
+            if (SUCCEEDED(hr)) {
+                qemu_put_be32(f, name);
+                qemu_put_buffer(f, (uint8_t *)&value, sizeof(value));
+            }
+        } else if(name == WHvRegisterInternalActivityState){
+            WHV_INTERNAL_ACTIVITY_REGISTER  value;
+            memset(&value, 0, sizeof(value));
+            hr = whp_dispatch.WHvGetVirtualProcessorRegisters(
+                whpx_global.partition, cpu->cpu_index,
+                &name, 1, &value);
+            if (SUCCEEDED(hr)) {
+                qemu_put_be32(f, name);
+                qemu_put_buffer(f, (uint8_t *)&value, sizeof(value));
+            }
+        } else{
+            error_report("whpx_xsave_save unspport WHV_REGISTER_NAME:#%08x.\n ",name );
+        }
+    }
+    qemu_put_be32(f, 0);
+}
+
+static int whpx_xsave_load(QEMUFile *f, void *opaque, int version_id)
+{
+    CPUState *cpu = (CPUState *)opaque;
+    X86CPU *x86_cpu = X86_CPU(cpu);
+
+    uint32_t saved_xsave_len = qemu_get_be32(f);
+    if (saved_xsave_len) {
+        if (saved_xsave_len != x86_cpu->env.xsave_buf_len) {
+            if (x86_cpu->env.whpx_xsave_buf) {
+                qemu_vfree(x86_cpu->env.whpx_xsave_buf);
+            }
+            x86_cpu->env.xsave_buf_len = saved_xsave_len;
+            x86_cpu->env.whpx_xsave_buf = qemu_memalign(WHPX_XSAVE_AREA_ALIGNMENT,
+                x86_cpu->env.xsave_buf_len);
+        }
+        qemu_get_buffer(f, x86_cpu->env.whpx_xsave_buf, saved_xsave_len);
+    } else if (x86_cpu->env.whpx_xsave_buf) {
+        qemu_vfree(x86_cpu->env.whpx_xsave_buf);
+        x86_cpu->env.whpx_xsave_buf = NULL;
+        x86_cpu->env.xsave_buf_len = 0;
+    }
+
+    for (;;) {
+        HRESULT hr;
+        WHV_REGISTER_NAME name = qemu_get_be32(f);
+
+        if (name == 0) {
+            break;
+        }
+        if (name == WHvRegisterPendingInterruption){
+            WHV_X64_PENDING_INTERRUPTION_REGISTER value;
+            memset(&value, 0, sizeof(value));
+            qemu_get_buffer(f, (uint8_t *)&value, sizeof(value));
+            hr = whp_dispatch.WHvSetVirtualProcessorRegisters(
+                whpx_global.partition, cpu->cpu_index,
+                &name, 1, &value);
+            if (FAILED(hr)) {
+                error_report("WHPX: restore register #%08x, hr=%08lx value:%llx.",
+                    name, hr, value);
+            }
+        } else if(name == WHvRegisterInterruptState){
+            WHV_X64_INTERRUPT_STATE_REGISTER value;
+            memset(&value, 0, sizeof(value));
+            qemu_get_buffer(f, (uint8_t *)&value, sizeof(value));
+            hr = whp_dispatch.WHvSetVirtualProcessorRegisters(
+                whpx_global.partition, cpu->cpu_index,
+                &name, 1, &value);
+            if (FAILED(hr)) {
+                error_report("WHPX: restore register #%08x, hr=%08lx value:%llx.",
+                    name, hr, value);
+            }
+        } else if(name == WHvRegisterPendingEvent){
+            WHV_X64_PENDING_EXT_INT_EVENT value;
+            memset(&value, 0, sizeof(value));
+            qemu_get_buffer(f, (uint8_t *)&value, sizeof(value));
+            hr = whp_dispatch.WHvSetVirtualProcessorRegisters(
+                whpx_global.partition, cpu->cpu_index,
+                &name, 1, &value);
+            if (FAILED(hr)) {
+                error_report("WHPX: restore register #%08x, hr=%08lx value:%llx.",
+                    name, hr,*(( uint64_t*)(&value)));
+            }
+        } else if(name == WHvX64RegisterDeliverabilityNotifications){
+            WHV_X64_DELIVERABILITY_NOTIFICATIONS_REGISTER value;
+            memset(&value, 0, sizeof(value));
+            qemu_get_buffer(f, (uint8_t *)&value, sizeof(value));
+            hr = whp_dispatch.WHvSetVirtualProcessorRegisters(
+                whpx_global.partition, cpu->cpu_index,
+                &name, 1, &value);
+            if (FAILED(hr)) {
+                error_report("WHPX: restore register #%08x, hr=%08lx value:%llx.",
+                    name, hr, value);
+            }
+        } else if(name == WHvRegisterInternalActivityState){
+            WHV_INTERNAL_ACTIVITY_REGISTER  value;
+            memset(&value, 0, sizeof(value));
+            qemu_get_buffer(f, (uint8_t *)&value, sizeof(value));
+            hr = whp_dispatch.WHvSetVirtualProcessorRegisters(
+                    whpx_global.partition, cpu->cpu_index,
+                    &name, 1, &value);
+            if (FAILED(hr)) {
+                error_report("WHPX: restore register #%08x, hr=%08lx value:%llx.",
+                    name, hr, value);
+            }
+        }else{
+            error_report("whpx_xsave_load unspport WHV_REGISTER_NAME:#%08x.\n ",name );
+        }
+    }
+    return 0;
 }
 
 type_init(whpx_type_init);

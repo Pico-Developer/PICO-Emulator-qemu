@@ -225,5 +225,6 @@ void MicrophonePage::forwardKeyToEmulator(uint32_t keycode, bool down) {
 }
 
 void MicrophonePage::loadSettings() {
-    getConsoleAgents()->vm->allowRealAudio(getSavedMicAllowRealAudio());
+    // Defaults to host audio devices; no config required
+    getConsoleAgents()->vm->allowRealAudio(true);
 }

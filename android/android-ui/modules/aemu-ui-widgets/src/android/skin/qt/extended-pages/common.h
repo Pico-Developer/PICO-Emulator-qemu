@@ -11,6 +11,7 @@
 #pragma once
 #include <QColor>                    // for QColor
 #include <QIcon>                     // for QIcon
+#include <QRect>
 #include <QString>                   // for QString
 #include "host-common/qt_ui_defs.h"
 
@@ -19,6 +20,14 @@ class QFrame;
 class QIcon;
 class QPushButton;
 class QString;
+
+namespace pico::capture {
+
+// Shared capture policy for screenshots and screen recordings.
+inline constexpr int kAspectRatioWidth = 16;
+inline constexpr int kAspectRatioHeight = 9;
+
+}  // namespace pico::capture
 
 // Sets the button state to enabled or disabled, and sets the
 // corresponding icon for the button.
@@ -39,9 +48,6 @@ SettingsTheme getSelectedTheme();
 
 // Set the currently active UI theme.
 void setSelectedTheme(SettingsTheme theme, bool persist);
-
-// Adjusts all push buttons to fit the given theme (i.e. changing icons)
-void adjustAllButtonsForTheme(SettingsTheme theme);
 
 // Obtains the given icon for the current theme.
 QIcon getIconForCurrentTheme(const QString& icon_name);

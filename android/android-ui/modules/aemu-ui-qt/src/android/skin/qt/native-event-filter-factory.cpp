@@ -137,6 +137,21 @@ public:
                            qintptr*) override {
         if (eventType.compare("windows_generic_MSG") == 0) {
             MSG* ev = static_cast<MSG*>(message);
+            if (ev->message == WM_DPICHANGED) {
+                // Windows may update the native window DPI without producing
+                // a Qt resize event. Recalculate the emulator viewport only
+                // for the main window; tool windows have independent geometry.
+                EmulatorQtWindow* emulatorWindow =
+                        EmulatorQtWindow::getInstance();
+                if (emulatorWindow != nullptr) {
+                    const HWND mainHwnd = reinterpret_cast<HWND>(
+                            static_cast<ULONG_PTR>(
+                                    emulatorWindow->getWindowId()));
+                    if (ev->hwnd == mainHwnd) {
+                        emulatorWindow->handleNativeDpiChanged();
+                    }
+                }
+            }
             if (ev->message == WM_KEYDOWN || ev->message == WM_SYSKEYDOWN) {
                 // Since being upgraded to 5.12.1, the prebuilt QT library
                 // cannot handle numpad keys when number lock is on. To
@@ -163,6 +178,22 @@ public:
                                     std::move(maybeEvent.value()));
                         }
                     }
+                }
+            } else if (ev->message == WM_POWERBROADCAST) {
+                switch (ev->wParam) {
+                    case PBT_APMRESUMEAUTOMATIC:
+                        printf("Windows: PBT_APMRESUMEAUTOMATIC.\n");
+                        break;
+                    case PBT_APMRESUMESUSPEND:
+                        printf("Windows: PBT_APMRESUMESUSPEND.\n");
+                        EmulatorQtWindow::updateSystemTime();
+                        break;
+                    case PBT_APMSUSPEND:
+                        printf("Windows: PBT_APMSUSPEND.\n");
+                        break;
+                    default:
+                        printf("Windows: unknown power event %d.\n", ev->wParam);
+                        break;
                 }
             }
         }

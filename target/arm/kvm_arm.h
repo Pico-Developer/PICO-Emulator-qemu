@@ -12,6 +12,7 @@
 #define QEMU_KVM_ARM_H
 
 #include "sysemu/kvm.h"
+#include "sysemu/hvf.h"
 #include "exec/memory.h"
 #include "qemu/error-report.h"
 
@@ -238,6 +239,9 @@ static inline const char *gic_class_name(void)
  */
 static inline const char *gicv3_class_name(void)
 {
+    if (HVF_HAVE_VGIC && hvf_enabled() && hvf_irqchip_in_kernel()) {
+        return "hvf-arm-gicv3";
+    }
     if (kvm_irqchip_in_kernel()) {
 #ifdef TARGET_AARCH64
         return "kvm-arm-gicv3";

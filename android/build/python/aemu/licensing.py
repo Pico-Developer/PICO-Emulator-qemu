@@ -82,6 +82,7 @@ class Licensing(object):
         "mfuuid::mfuuid",
         "winmm::winmm",
         "shlwapi::shlwapi",
+        "Shlwapi",
         "gdi32::gdi32",
         "dxguid::dxguid",
         "wininet::wininet",

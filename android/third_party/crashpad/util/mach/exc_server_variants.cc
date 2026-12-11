@@ -285,6 +285,7 @@ bool ExcServer<Traits>::MachMessageServerFunction(
 
       using Reply = typename Traits::ExceptionRaiseReply;
       Reply* out_reply = reinterpret_cast<Reply*>(out_header);
+      printf("exc_server_variant.cc::MachMessageServerFunction msgh_id is kMachMessageIDExceptionRaise\n");
       out_reply->RetCode =
           interface_->CatchExceptionRaise(in_header->msgh_local_port,
                                           in_request->thread.name,
@@ -318,6 +319,7 @@ bool ExcServer<Traits>::MachMessageServerFunction(
         return true;
       }
 
+      printf("exc_server_variant.cc::MachMessageServerFunction msgh_id is kMachMessageIDExceptionRaiseState\n");
       using Reply = typename Traits::ExceptionRaiseStateReply;
       Reply* out_reply = reinterpret_cast<Reply*>(out_header);
       out_reply->flavor = in_request_1->flavor;
@@ -361,6 +363,7 @@ bool ExcServer<Traits>::MachMessageServerFunction(
         return true;
       }
 
+      printf("exc_server_variant.cc::MachMessageServerFunction msgh_id is kMachMessageIDExceptionRaiseStateIdentity\n");
       using Reply = typename Traits::ExceptionRaiseStateIdentityReply;
       Reply* out_reply = reinterpret_cast<Reply*>(out_header);
       out_reply->flavor = in_request_1->flavor;

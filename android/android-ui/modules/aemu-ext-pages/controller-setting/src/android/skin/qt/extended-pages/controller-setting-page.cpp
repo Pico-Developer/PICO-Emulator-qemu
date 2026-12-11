@@ -1,6 +1,8 @@
 #include "android/skin/qt/extended-pages/controller-setting-page.h"
 #include <QDir>
 #include <QEventLoop>
+#include <QHideEvent>
+#include <QResizeEvent>
 #include <QSettings>
 
 #include "android/avd/info.h"                  // for AVDINFO_N...
@@ -13,6 +15,10 @@
 
 /** The timeout duration for waiting for a signal */
 static constexpr int kWaitMaxTime = 5000;
+
+/** The duration for displaying toast tips */
+static constexpr int kToastDisplayTime = 2000;
+static constexpr int kToastTopMargin = 20;
 
 /** LineEdit property for user data */
 static constexpr char kUserDataProp[] = "UserData";
@@ -68,11 +74,12 @@ static int kRcVerDefaultValue;
 ControllerSettingPage::ControllerSettingPage(QWidget* parent)
     : QWidget(parent), mUi(new Ui::ControllerSettingPage) {
     mUi->setupUi(this);
+
     this->initForm();
 
     mToastTimer.reset(new QTimer(this));
     mToastTimer->setSingleShot(true);
-    mToastTimer->setInterval(300);
+    mToastTimer->setInterval(kToastDisplayTime);
     mToastTimer->setTimerType(Qt::PreciseTimer);
     connect(mToastTimer.get(), &QTimer::timeout, this,
             &ControllerSettingPage::onHideToastTip);
@@ -87,8 +94,12 @@ ControllerSettingPage::ControllerSettingPage(QWidget* parent)
 }
 
 ControllerSettingPage::~ControllerSettingPage() {
-    if (mToastTimer->isActive()) {
+    if (!mToastTimer.isNull() && mToastTimer->isActive()) {
         mToastTimer->stop();
+    }
+
+    if (mUi->widgetTop->parentWidget() != this) {
+        mUi->widgetTop->setParent(this);
     }
 
     delete mUi;
@@ -96,6 +107,7 @@ ControllerSettingPage::~ControllerSettingPage() {
 
 void ControllerSettingPage::updateTheme(const QString& qss) {
     this->setStyleSheet(qss);
+    mUi->widgetTop->setStyleSheet(qss);
 }
 
 QHash<int, QPair<int, int>> ControllerSettingPage::getKeyMapping() const {
@@ -142,11 +154,55 @@ void ControllerSettingPage::mousePressEvent(QMouseEvent* event) {
 }
 
 void ControllerSettingPage::showEvent(QShowEvent* event) {
+    updateToastGeometry();
     setFocus();
     QWidget::showEvent(event);
 }
 
+void ControllerSettingPage::hideEvent(QHideEvent* event) {
+    if (!mToastTimer.isNull()) {
+        mToastTimer->stop();
+    }
+    mUi->widgetTop->setVisible(false);
+    mUi->labelToast->setVisible(false);
+    QWidget::hideEvent(event);
+}
+
+void ControllerSettingPage::resizeEvent(QResizeEvent* event) {
+    QWidget::resizeEvent(event);
+    updateToastGeometry();
+}
+
+void ControllerSettingPage::ensureToastParent() {
+    QWidget* toastParent = window();
+    if (toastParent == nullptr || toastParent == this ||
+        mUi->widgetTop->parentWidget() == toastParent) {
+        return;
+    }
+
+    mUi->widgetTop->setParent(toastParent);
+    mUi->widgetTop->setStyleSheet(styleSheet());
+}
+
+void ControllerSettingPage::updateToastGeometry() {
+    ensureToastParent();
+
+    QWidget* pageContainer = parentWidget();
+    QWidget* toastParent = mUi->widgetTop->parentWidget();
+    if (pageContainer == nullptr || toastParent == nullptr ||
+        !toastParent->isAncestorOf(pageContainer)) {
+        return;
+    }
+
+    const QPoint containerPosition =
+            pageContainer->mapTo(toastParent, QPoint(0, 0));
+    mUi->widgetTop->setGeometry(containerPosition.x(), kToastTopMargin,
+                                pageContainer->width(),
+                                mUi->widgetTop->height());
+}
+
 void ControllerSettingPage::initForm() {
+    mUi->widgetTop->setVisible(false);
     mUi->labelToast->setVisible(false);
 
     kLcHorDefaultValue = 0;
@@ -242,52 +298,52 @@ void ControllerSettingPage::loadKeyMappingFile() {
     QSettings setting(mKeyMappingIniFile, QSettings::IniFormat);
 
     setting.beginGroup(kLController);
-    int lleftCode = setting.value(kLcLeft, kNullKey).toInt();
+    int lleftCode = setting.value(kLcLeft, Qt::Key_A).toInt();
     mUi->lineEditLcLeft->setText(getKeyString(lleftCode));
-    int lRightCode = setting.value(kLcRight, kNullKey).toInt();
+    int lRightCode = setting.value(kLcRight, Qt::Key_D).toInt();
     mUi->lineEditLcRight->setText(getKeyString(lRightCode));
-    int lupCode = setting.value(kLcUp, kNullKey).toInt();
+    int lupCode = setting.value(kLcUp, Qt::Key_W).toInt();
     mUi->lineEditLcUp->setText(getKeyString(lupCode));
-    int ldownCode = setting.value(kLcDown, kNullKey).toInt();
+    int ldownCode = setting.value(kLcDown, Qt::Key_S).toInt();
     mUi->lineEditLcDown->setText(getKeyString(ldownCode));
-    int lmenuCode = setting.value(kLcMenu, kNullKey).toInt();
+    int lmenuCode = setting.value(kLcMenu, Qt::Key_M).toInt();
     mUi->lineEditLcMenu->setText(getKeyString(lmenuCode));
     int lhomeCode = setting.value(kLcHome, kNullKey).toInt();
     mUi->lineEditLcHome->setText(getKeyString(lhomeCode));
-    int lxCode = setting.value(kLcX, kNullKey).toInt();
+    int lxCode = setting.value(kLcX, Qt::Key_X).toInt();
     mUi->lineEditLcX->setText(getKeyString(lxCode));
-    int lyCode = setting.value(kLcY, kNullKey).toInt();
+    int lyCode = setting.value(kLcY, Qt::Key_Z).toInt();
     mUi->lineEditLcY->setText(getKeyString(lyCode));
-    int ltriggerCode = setting.value(kLcTrigger, kNullKey).toInt();
+    int ltriggerCode = setting.value(kLcTrigger, Qt::Key_Q).toInt();
     mUi->lineEditLcTrigger->setText(getKeyString(ltriggerCode));
-    int lgripCode = setting.value(kLcGrip, kNullKey).toInt();
+    int lgripCode = setting.value(kLcGrip, Qt::Key_E).toInt();
     mUi->lineEditLcGrip->setText(getKeyString(lgripCode));
-    int ljoystickCode = setting.value(kLcJoystick, kNullKey).toInt();
+    int ljoystickCode = setting.value(kLcJoystick, Qt::Key_R).toInt();
     mUi->lineEditLcJoystick->setText(getKeyString(ljoystickCode));
     setting.endGroup();
 
     setting.beginGroup(kRController);
-    int rleftCode = setting.value(kRcLeft, kNullKey).toInt();
+    int rleftCode = setting.value(kRcLeft, Qt::Key_J).toInt();
     mUi->lineEditRcLeft->setText(getKeyString(rleftCode));
-    int rRightCode = setting.value(kRcRight, kNullKey).toInt();
+    int rRightCode = setting.value(kRcRight, Qt::Key_L).toInt();
     mUi->lineEditRcRight->setText(getKeyString(rRightCode));
-    int rupCode = setting.value(kRcUp, kNullKey).toInt();
+    int rupCode = setting.value(kRcUp, Qt::Key_I).toInt();
     mUi->lineEditRcUp->setText(getKeyString(rupCode));
-    int rdownCode = setting.value(kRcDown, kNullKey).toInt();
+    int rdownCode = setting.value(kRcDown, Qt::Key_K).toInt();
     mUi->lineEditRcDown->setText(getKeyString(rdownCode));
-    int rcameraCode = setting.value(kRcCamera, kNullKey).toInt();
+    int rcameraCode = setting.value(kRcCamera, Qt::Key_C).toInt();
     mUi->lineEditRcCamera->setText(getKeyString(rcameraCode));
     int rhomeCode = setting.value(kRcHome, kNullKey).toInt();
     mUi->lineEditRcHome->setText(getKeyString(rhomeCode));
-    int raCode = setting.value(kRcA, kNullKey).toInt();
+    int raCode = setting.value(kRcA, Qt::Key_Space).toInt();
     mUi->lineEditRcA->setText(getKeyString(raCode));
-    int rbCode = setting.value(kRcB, kNullKey).toInt();
+    int rbCode = setting.value(kRcB, Qt::Key_Delete).toInt();
     mUi->lineEditRcB->setText(getKeyString(rbCode));
-    int rtriggerCode = setting.value(kRcTrigger, kNullKey).toInt();
+    int rtriggerCode = setting.value(kRcTrigger, Qt::Key_U).toInt();
     mUi->lineEditRcTrigger->setText(getKeyString(rtriggerCode));
-    int rgripCode = setting.value(kRcGrip, kNullKey).toInt();
+    int rgripCode = setting.value(kRcGrip, Qt::Key_O).toInt();
     mUi->lineEditRcGrip->setText(getKeyString(rgripCode));
-    int rjoystickCode = setting.value(kRcJoystick, kNullKey).toInt();
+    int rjoystickCode = setting.value(kRcJoystick, Qt::Key_Y).toInt();
     mUi->lineEditRcJoystick->setText(getKeyString(rjoystickCode));
     setting.endGroup();
 }
@@ -439,11 +495,15 @@ void ControllerSettingPage::restorePreviousRayOffset() {
 void ControllerSettingPage::onShowTotastTip() {
     mUi->labelToast->setText(TR("Press a key to set"));
     mUi->labelToast->adjustSize();
+    updateToastGeometry();
+    mUi->widgetTop->raise();
+    mUi->widgetTop->setVisible(true);
     mUi->labelToast->setVisible(true);
     mToastTimer->start();
 }
 
 void ControllerSettingPage::onHideToastTip() {
+    mUi->widgetTop->setVisible(false);
     mUi->labelToast->setHidden(true);
 }
 
@@ -458,8 +518,11 @@ void ControllerSettingPage::onCheckDuplicateKeys() {
         if ((lineEdit != obj) && (leStr == oStr)) {
             lineEdit->setText(QString(""));
             mUi->labelToast->setText(TR("Key has been set"));
-            mUi->labelToast->setVisible(true);
             mUi->labelToast->adjustSize();
+            updateToastGeometry();
+            mUi->widgetTop->raise();
+            mUi->widgetTop->setVisible(true);
+            mUi->labelToast->setVisible(true);
             mToastTimer->start();
         }
     }
@@ -574,6 +637,9 @@ void ControllerSettingPage::onSaveCurrent() {
     updateRayOffsetData();
     mUi->labelToast->setText(TR("Settings have been saved"));
     mUi->labelToast->adjustSize();
+    updateToastGeometry();
+    mUi->widgetTop->raise();
+    mUi->widgetTop->setVisible(true);
     mUi->labelToast->setVisible(true);
     mToastTimer->start();
 }

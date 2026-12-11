@@ -71,6 +71,10 @@ set(OPTION_SDK_TOOLS_REVISION "" CACHE STRING
                                        "The tools revision to use, if any")
 set(OPTION_SDK_TOOLS_BUILD_NUMBER ""
     CACHE STRING "The sdk buildnumber to use, if any.")
+set(OPTION_PRODUCT_COMPONENT ""
+    CACHE STRING "Product component reported in Slardar crash context.")
+set(OPTION_PDM_BUILD_NUMBER ""
+    CACHE STRING "PDM build number reported in Slardar crash context.")
 set(OPTION_VERSION_IS_RELEASE_PATCH ""
     CACHE STRING "Is the current version an outsourced version, if any.")
 set(OPTION_ASAN "" CACHE STRING "The list of build sanitizers to user")
@@ -89,7 +93,19 @@ set(OPTION_CLANG_TIDY_FIX FALSE
     CACHE BOOL "Auto fix issues clang-tidy encounters.")
 set(OPTION_CLANG_THREAD_SAFETY_CHECKS FALSE
     CACHE BOOL "Compile-time thread safety checks (-Wthread-safety).")
-set(QTWEBENGINE TRUE CACHE BOOL "The webengine (chromium) that provides the location UI.")
+
+set(QTWEBENGINE FALSE CACHE BOOL "The webengine (chromium) that provides the location UI.")
+
+set(OPTION_HANDTRACKING FALSE)
+if(DARWIN_X86_64 OR DARWIN_AARCH64 OR WINDOWS_MSVC_X86_64)
+    set(OPTION_HANDTRACKING TRUE)
+endif()
+if(OPTION_HANDTRACKING)
+    add_compile_definitions(ENABLE_HANDTRACKING=1)
+else()
+    add_compile_definitions(ENABLE_HANDTRACKING=0)
+endif()
+
 if(LINUX_X86_64)
   set(WEBRTC TRUE
       CACHE BOOL "Build with WEBRTC support.")
@@ -105,11 +121,16 @@ set(ANDROIDSTUDIO FALSE
     CACHE BOOL
           "Android Studio Java bridge (Deprecated).")
 set(OPTION_MINBUILD
-    FALSE
+    TRUE
     CACHE
       BOOL
       "Minimum set of components to support 64-bit guets only."
 )
+
+set(OPTION_PACKAGE_QEMU_SYSTEM_AARCH64_HEADLESS FALSE CACHE BOOL "Build and package qemu-system-aarch64-headless.")
+set(OPTION_PACKAGE_NETSIM FALSE CACHE BOOL "Package netsim binary.")
+set(OPTION_PACKAGE_PROTOCOL_FILES FALSE CACHE BOOL "Package selected protocol definition files.")
+
 set(OPTION_TCMALLOC
     TRUE
     CACHE
@@ -208,6 +229,8 @@ endif()
 
 string(STRIP "${OPTION_SDK_TOOLS_REVISION}" OPTION_SDK_TOOLS_REVISION)
 string(STRIP "${OPTION_SDK_TOOLS_BUILD_NUMBER}" OPTION_SDK_TOOLS_BUILD_NUMBER)
+string(STRIP "${OPTION_PRODUCT_COMPONENT}" OPTION_PRODUCT_COMPONENT)
+string(STRIP "${OPTION_PDM_BUILD_NUMBER}" OPTION_PDM_BUILD_NUMBER)
 string(STRIP "${OPTION_VERSION_IS_RELEASE_PATCH}" OPTION_VERSION_IS_RELEASE_PATCH)
 
 set_property(CACHE OPTION_CRASHUPLOAD PROPERTY STRINGS NONE STAGING PROD)
@@ -430,28 +453,6 @@ file(COPY ${ANDROID_QEMU2_TOP_DIR}/source.properties DESTINATION ${CMAKE_BINARY_
 file(APPEND ${SOURCE_PROP_DEST} "Pkg.BuildId=${OPTION_SDK_TOOLS_BUILD_NUMBER}")
 install(FILES ${SOURCE_PROP_DEST} DESTINATION . RENAME source.properties)
 
-set(EMULATOR_PARAMS_DEST ${CMAKE_BINARY_DIR}/emulatorParams.ini)
-file(COPY ${ANDROID_QEMU2_TOP_DIR}/emulatorParams.ini  DESTINATION ${CMAKE_BINARY_DIR})
-install(FILES ${EMULATOR_PARAMS_DEST} DESTINATION . RENAME emulatorParams.ini)
-
-if(WINDOWS_MSVC_X86_64)
-  set(SOURCE_DIR ${ANDROID_QEMU2_TOP_DIR}/android/emulator-hwAccel/hwAccelTool)
-  set(DESTINATION_DIR ${CMAKE_BINARY_DIR}/hwAccelTool)
-  file(GLOB_RECURSE ALL_FILES RELATIVE ${SOURCE_DIR} ${SOURCE_DIR}/*)
-  foreach(FILE ${ALL_FILES})
-    set(SOURCE_PATH "${SOURCE_DIR}/${FILE}")
-    set(DEST_PATH "${DESTINATION_DIR}/${FILE}")
-    get_filename_component(DEST_DIR ${DEST_PATH} DIRECTORY)
-    # if target file not exist, create it
-    if(NOT EXISTS ${DEST_DIR})
-      file(MAKE_DIRECTORY ${DEST_DIR})
-    endif()
-    #copy file
-    file(COPY ${SOURCE_PATH} DESTINATION ${DEST_DIR})
-  endforeach()
-  install(DIRECTORY ${SOURCE_DIR} DESTINATION .)
-endif()
-
 if(OPTION_CLANG_TIDY)
   set(DO_FIX "")
   if(OPTION_CLANG_TIDY_FIX)
@@ -645,9 +646,6 @@ if(DARWIN_X86_64 OR DARWIN_AARCH64)
       "${ANDROID_QEMU2_TOP_DIR}/../../prebuilts/android-emulator-build/common/ANGLE/${ANDROID_TARGET_OS_FLAVOR}-${ANDROID_TARGET_ARCH}/lib/libEGL${CMAKE_SHARED_LIBRARY_SUFFIX}>lib64/gles_angle/libEGL${CMAKE_SHARED_LIBRARY_SUFFIX}"
       "${ANDROID_QEMU2_TOP_DIR}/../../prebuilts/android-emulator-build/common/ANGLE/${ANDROID_TARGET_OS_FLAVOR}-${ANDROID_TARGET_ARCH}/lib/libGLESv2${CMAKE_SHARED_LIBRARY_SUFFIX}>lib64/gles_angle/libGLESv2${CMAKE_SHARED_LIBRARY_SUFFIX}"
       "${ANDROID_QEMU2_TOP_DIR}/../../prebuilts/android-emulator-build/common/vulkan/${ANDROID_TARGET_OS_FLAVOR}-${ANDROID_TARGET_ARCH}/libvulkan${CMAKE_SHARED_LIBRARY_SUFFIX}>lib64/gles_angle/libvulkan${CMAKE_SHARED_LIBRARY_SUFFIX}"
-      "${ANDROID_QEMU2_TOP_DIR}/../../prebuilts/android-emulator-build/common/ANGLE/${ANDROID_TARGET_OS_FLAVOR}-${ANDROID_TARGET_ARCH}/lib/libvk_swiftshader${CMAKE_SHARED_LIBRARY_SUFFIX}>lib64/gles_angle/libvk_swiftshader${CMAKE_SHARED_LIBRARY_SUFFIX}"
-      "${ANDROID_QEMU2_TOP_DIR}/../../prebuilts/android-emulator-build/common/ANGLE/${ANDROID_TARGET_OS_FLAVOR}-${ANDROID_TARGET_ARCH}/lib/libswiftshader_libEGL${CMAKE_SHARED_LIBRARY_SUFFIX}>lib64/gles_angle/libswiftshader_libEGL${CMAKE_SHARED_LIBRARY_SUFFIX}"
-      "${ANDROID_QEMU2_TOP_DIR}/../../prebuilts/android-emulator-build/common/ANGLE/${ANDROID_TARGET_OS_FLAVOR}-${ANDROID_TARGET_ARCH}/lib/libswiftshader_libGLESv2${CMAKE_SHARED_LIBRARY_SUFFIX}>lib64/gles_angle/libswiftshader_libGLESv2${CMAKE_SHARED_LIBRARY_SUFFIX}"
       "${ANDROID_QEMU2_TOP_DIR}/../../prebuilts/android-emulator-build/common/ANGLE/${ANDROID_TARGET_OS_FLAVOR}-${ANDROID_TARGET_ARCH}/lib/vk_swiftshader_icd.json>lib64/gles_angle/vk_swiftshader_icd.json"
   )
   # Angle executables licensing information.
@@ -977,6 +975,10 @@ endif()
 
 include(cmake-main.${ANDROID_TARGET_TAG}.inc)
 
+if(ANDROID_TARGET_TAG STREQUAL "windows_msvc-x86_64")
+  list(APPEND qemu2-shared_sources audio/wasapiaudio.c)
+endif()
+
 android_add_library(
   TARGET libqemu2-util
   LICENSE "GPL-2.0-only"
@@ -1010,7 +1012,8 @@ target_compile_definitions(qemu2-common PRIVATE "-DPOISON_CONFIG_ANDROID")
 target_compile_options(qemu2-common PRIVATE "-Wno-string-plus-int"
                                             "-Wno-return-type")
 target_link_libraries(qemu2-common PUBLIC android-qemu-deps emulator-libusb
-                                          libqemu2-util android-emu-tracing)
+                                          libqemu2-util android-emu-tracing
+                                          android-emu-base-headers)
 
 if(NOT OPTION_AEMU_LIBS_ONLY)
 
@@ -1096,13 +1099,18 @@ if(NOT OPTION_AEMU_LIBS_ONLY)
   if(NOT BUILDING_FOR_AARCH64)
     android_add_qemu_executable(
       x86_64 "${ANDROID_QEMU_i386_DEVICES_${ANDROID_TARGET_TAG}}")
-    android_add_qemu_headless_executable(
-      x86_64 "${ANDROID_QEMU_i386_DEVICES_${ANDROID_TARGET_TAG}}")
+    # android_add_qemu_headless_executable(
+    #   x86_64 "${ANDROID_QEMU_i386_DEVICES_${ANDROID_TARGET_TAG}}")
   endif()
-  android_add_qemu_executable(
-    aarch64 "${ANDROID_QEMU_arm_DEVICES_${ANDROID_TARGET_TAG}}")
-  android_add_qemu_headless_executable(
-    aarch64 "${ANDROID_QEMU_arm_DEVICES_${ANDROID_TARGET_TAG}}")
+
+  if(BUILDING_FOR_AARCH64)
+    android_add_qemu_executable(
+        aarch64 "${ANDROID_QEMU_arm_DEVICES_${ANDROID_TARGET_TAG}}")
+    if(OPTION_PACKAGE_QEMU_SYSTEM_AARCH64_HEADLESS)
+      android_add_qemu_headless_executable(
+          aarch64 "${ANDROID_QEMU_arm_DEVICES_${ANDROID_TARGET_TAG}}")
+    endif()
+  endif()
 
   if(NOT OPTION_MINBUILD)
     if(NOT BUILDING_FOR_AARCH64)

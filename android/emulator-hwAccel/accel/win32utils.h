@@ -31,6 +31,7 @@ public:
     static void enumerateServices();
     static bool isRunAsAdmin();
     static bool startAsAdmin(const char* params);
+    static bool biosVtxEnabled();
 
     struct HandleCloser {
         void operator()(HANDLE h) const {::CloseHandle(h);}

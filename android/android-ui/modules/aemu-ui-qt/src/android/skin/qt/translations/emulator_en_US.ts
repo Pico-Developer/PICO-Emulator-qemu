@@ -27,12 +27,8 @@
         <translation type="unfinished">Disable Controller Button Mode</translation>
     </message>
     <message>
-        <source>Enable Keyboard Mode</source>
-        <translation type="unfinished">Enable Keyboard Mode</translation>
-    </message>
-    <message>
-        <source>Disable Keyboard Mode</source>
-        <translation type="unfinished">Disable Keyboard Mode</translation>
+        <source>Switch Input Language</source>
+        <translation type="unfinished">Switch Input Language</translation>
     </message>
     <message>
         <source>Config DebugUI</source>
@@ -53,6 +49,18 @@
     <message>
         <source>Setting</source>
         <translation type="unfinished">Setting</translation>
+    </message>
+    <message>
+        <source>Display Off</source>
+        <translation>Display Off</translation>
+    </message>
+    <message>
+        <source>Another custom scene image is being pushed.</source>
+        <translation type="unfinished">Another custom scene image is being pushed.</translation>
+    </message>
+    <message>
+        <source>Failed to run adb.</source>
+        <translation type="unfinished">Failed to run adb.</translation>
     </message>
 </context>
 <context>
@@ -99,10 +107,136 @@
     </message>
 </context>
 <context>
-    <name>EmulatorSceneWindow</name>
+    <name>SceneContainer</name>
     <message>
-        <source>Emulator scenes</source>
-        <translation type="unfinished">Emulator scenes</translation>
+        <source>Environment Preview</source>
+        <translation type="unfinished">Environment Preview</translation>
+    </message>
+    <message>
+        <source>Environment Settings</source>
+        <translation type="unfinished">Environment Settings</translation>
+    </message>
+    <message>
+        <source>Immersion Adjustment</source>
+        <translation type="unfinished">Immersion Adjustment</translation>
+    </message>
+    <message>
+        <source>Effective only for stage.progressive</source>
+        <translation type="unfinished">Effective only for stage.progressive</translation>
+    </message>
+    <message>
+        <source>Bedroom Day</source>
+        <translation type="unfinished">Bedroom Day</translation>
+    </message>
+    <message>
+        <source>Bedroom Night</source>
+        <translation type="unfinished">Bedroom Night</translation>
+    </message>
+    <message>
+        <source>Livingroom Day</source>
+        <translation type="unfinished">Livingroom Day</translation>
+    </message>
+    <message>
+        <source>Livingroom Night</source>
+        <translation type="unfinished">Livingroom Night</translation>
+    </message>
+    <message>
+        <source>Mesume Day</source>
+        <translation type="unfinished">Mesume Day</translation>
+    </message>
+    <message>
+        <source>Mesume Night</source>
+        <translation type="unfinished">Mesume Night</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation type="unfinished">Custom</translation>
+    </message>
+    <message>
+        <source>Select Skybox Image</source>
+        <translation type="unfinished">Select Skybox Image</translation>
+    </message>
+    <message>
+        <source>Image Files (*.jpg *.jpeg *.png *.hdr *.exr *.JPG *.JPEG *.PNG *.HDR *.EXR)</source>
+        <translation type="unfinished">Image Files (*.jpg *.jpeg *.png *.hdr *.exr *.JPG *.JPEG *.PNG *.HDR *.EXR)</translation>
+    </message>
+    <message>
+        <source>Custom Scene</source>
+        <translation type="unfinished">Custom Scene</translation>
+    </message>
+    <message>
+        <source>Replace custom scene image</source>
+        <translation type="unfinished">Replace custom scene image</translation>
+    </message>
+    <message>
+        <source>Delete custom scene image</source>
+        <translation type="unfinished">Delete custom scene image</translation>
+    </message>
+    <message>
+        <source>Please upload a panoramic image. Using a custom background
+may make some MR detection unavailable.</source>
+        <translation type="unfinished">Please upload a panoramic image. Using a custom background
+may make some MR detection unavailable.</translation>
+    </message>
+    <message>
+        <source>The selected file is not a valid image.</source>
+        <translation type="unfinished">The selected file is not a valid image.</translation>
+    </message>
+    <message>
+        <source>The selected image resolution must be at least %1 x %2.</source>
+        <translation type="unfinished">The selected image resolution must be at least %1 x %2.</translation>
+    </message>
+    <message>
+        <source>Failed to push the custom scene image.</source>
+        <translation type="unfinished">Failed to push the custom scene image.</translation>
+    </message>
+    <message>
+        <source>ADB is not available.</source>
+        <translation type="unfinished">ADB is not available.</translation>
+    </message>
+    <message>
+        <source>Unsupported custom scene image format.</source>
+        <translation type="unfinished">Unsupported custom scene image format.</translation>
+    </message>
+    <message>
+        <source>Unable to access the AVD data directory.</source>
+        <translation type="unfinished">Unable to access the AVD data directory.</translation>
+    </message>
+    <message>
+        <source>Failed to read the selected image.</source>
+        <translation type="unfinished">Failed to read the selected image.</translation>
+    </message>
+    <message>
+        <source>Failed to read the selected HDR image.</source>
+        <translation type="unfinished">Failed to read the selected HDR image.</translation>
+    </message>
+    <message>
+        <source>Failed to read the selected EXR image.</source>
+        <translation type="unfinished">Failed to read the selected EXR image.</translation>
+    </message>
+    <message>
+        <source>Failed to create the HDR image preview.</source>
+        <translation type="unfinished">Failed to create the HDR image preview.</translation>
+    </message>
+    <message>
+        <source>Failed to create the EXR image preview.</source>
+        <translation type="unfinished">Failed to create the EXR image preview.</translation>
+    </message>
+    <message>
+        <source>Failed to read the saved custom scene image.</source>
+        <translation type="unfinished">Failed to read the saved custom scene image.</translation>
+    </message>
+    <message>
+        <source>Failed to delete the custom scene image.</source>
+        <translation type="unfinished">Failed to delete the custom scene image.</translation>
+    </message>
+    <message>
+        <source>Failed to save the custom scene image to the AVD data directory.</source>
+        <translation type="unfinished">Failed to save the custom scene image to the AVD data directory.</translation>
+    </message>
+    <message>
+        <source>Failed to resize the custom scene image.</source>
+        <translation type="unfinished">Failed to resize the custom scene image.</translation>
     </message>
 </context>
 <context>
@@ -179,9 +313,24 @@
         <translation type="unfinished">Debugging</translation>
     </message>
     <message>
+        <source>Labs</source>
+        <translation type="unfinished">Labs</translation>
+    </message>
+    <message>
+        <source>Advanced Settings</source>
+        <translation>Advanced Settings</translation>
+    </message>
+    <message>
+        <source>Handtracking</source>
+        <translation type="unfinished">Handtracking</translation>
+    </message>
+    <message>
         <source>Help</source>
         <translation type="unfinished">Help</translation>
     </message>
+</context>
+<context>
+    <name>ExtendPicoAlertDialog</name>
     <message>
         <source>Log Out</source>
         <translation type="unfinished">Log Out</translation>
@@ -191,8 +340,8 @@
         <translation type="unfinished">Cancel</translation>
     </message>
     <message>
-        <source>Close Emulator and log out?</source>
-        <translation type="unfinished">Close Emulator and log out?</translation>
+        <source>Logging out will clear your login data &lt;br&gt;and close Emulator. Continue?</source>
+        <translation type="unfinished">Logging out will clear your login data &lt;br&gt;and close Emulator. Continue?</translation>
     </message>
 </context>
 <context>
@@ -256,7 +405,7 @@
         <source>Reset</source>
         <translation type="unfinished">Reset</translation>
     </message>
-        <message>
+    <message>
         <source>Save</source>
         <translation type="unfinished">Save</translation>
     </message>
@@ -292,7 +441,7 @@
     </message>
 </context>
 <context>
-    <name>RecordScreenPage</name>
+    <name>PicoRecordScreenPage</name>
     <message>
         <source>Converting to GIF</source>
         <translation type="unfinished">Converting to GIF</translation>
@@ -345,9 +494,17 @@
         <source>Ok</source>
         <translation type="unfinished">Ok</translation>
     </message>
+    <message>
+        <source>Capture mouse cursor</source>
+        <translation type="unfinished">Capture mouse cursor</translation>
+    </message>
+    <message>
+        <source>Capture in 16:9</source>
+        <translation type="unfinished">Capture in 16:9</translation>
+    </message>
 </context>
 <context>
-    <name>BugreportPage</name>
+    <name>PicoBugReportPage</name>
     <message>
         <source>Screenshot</source>
         <translation type="unfinished">Screenshot</translation>
@@ -427,107 +584,514 @@
         <translation type="unfinished">Appearance</translation>
     </message>
     <message>
-        <source>Pico Dark</source>
-        <translation type="unfinished">Pico Dark</translation>
+        <source>PICO Dark</source>
+        <translation type="unfinished">PICO Dark</translation>
     </message>
     <message>
         <source>Display Language</source>
         <translation type="unfinished">Display language</translation>
     </message>
     <message>
-        <source>Device ID</source>
-        <translation type="unfinished">Device ID</translation>
+        <source>App Window Scaling</source>
+        <translation type="unfinished">App Window Scaling</translation>
     </message>
     <message>
-        <source>Read Again</source>
-        <translation type="unfinished">Read Again</translation>
+        <source>Small</source>
+        <translation type="unfinished">Small</translation>
+    </message>
+    <message>
+        <source>Medium</source>
+        <translation type="unfinished">Medium</translation>
+    </message>
+    <message>
+        <source>Large</source>
+        <translation type="unfinished">Large</translation>
+    </message>
+    <message>
+        <source>Extra Large (Default)</source>
+        <translation type="unfinished">Extra Large (Default)</translation>
+    </message>
+    <message>
+        <source>Small, Medium, and Large match the display sizes on a real device. Extra Large is for emulator preview only and may look different on a real device</source>
+        <translation type="unfinished">Small, Medium, and Large match the display sizes on a real device. Extra Large is for emulator preview only and may look different on a real device</translation>
+    </message>
+    <message>
+        <source>Storage Space Settings</source>
+        <translation type="unfinished">Storage Space Settings</translation>
+    </message>
+    <message>
+        <source>Maximum available space is</source>
+        <translation type="unfinished">Maximum available space is</translation>
+    </message>
+    <message>
+        <source>Device ID</source>
+        <translation type="unfinished">Device ID</translation>
     </message>
     <message>
         <source>Debug UI</source>
         <translation type="unfinished">Debug UI</translation>
     </message>
     <message>
-        <source>Performance Statistics Mode</source>
-        <translation type="unfinished">Performance Statistics Mode</translation>
+        <source>Audio</source>
+        <translation type="unfinished">Audio</translation>
     </message>
     <message>
-        <source>Anchoring Mode</source>
-        <translation type="unfinished">Anchoring Mode</translation>
+        <source>Axes</source>
+        <translation type="unfinished">Axes</translation>
     </message>
     <message>
-        <source>Bounding Box Mode</source>
-        <translation type="unfinished">Bounding Box Mode</translation>
+        <source>Collision Bounds</source>
+        <translation type="unfinished">Collision Bounds</translation>
     </message>
     <message>
-        <source>Collision Shape Mode</source>
-        <translation type="unfinished">Collision Shape Mode</translation>
+        <source>Model Bounds</source>
+        <translation type="unfinished">Model Bounds</translation>
     </message>
     <message>
-        <source>Axes Mode</source>
-        <translation type="unfinished">Axes Mode</translation>
+        <source>Container Bounds</source>
+        <translation type="unfinished">Container Bounds</translation>
     </message>
     <message>
-        <source>Gaze Cursor Mode</source>
-        <translation type="unfinished">Gaze Cursor Mode</translation>
+        <source>Container Clipping</source>
+        <translation type="unfinished">Container Clipping</translation>
+    </message>
+    <message>
+        <source>Plane Detection</source>
+        <translation type="unfinished">Plane Detection</translation>
+    </message>
+    <message>
+        <source>Spatial Anchor</source>
+        <translation type="unfinished">Spatial Anchor</translation>
+    </message>
+    <message>
+        <source>Spatial Mesh</source>
+        <translation type="unfinished">Spatial Mesh</translation>
+    </message>
+    <message>
+        <source>Central Field</source>
+        <translation type="unfinished">Central Field</translation>
+    </message>
+    <message>
+        <source>Transparent Layer</source>
+        <translation type="unfinished">Transparent Layer</translation>
+    </message>
+    <message>
+        <source>Field of View</source>
+        <translation type="unfinished">Field of View</translation>
+    </message>
+    <message>
+        <source>Preview Camera</source>
+        <translation type="unfinished">Preview Camera</translation>
+    </message>
+    <message>
+        <source>Both Eyes</source>
+        <translation type="unfinished">Both Eyes</translation>
+    </message>
+    <message>
+        <source>Left Eye</source>
+        <translation type="unfinished">Left Eye</translation>
+    </message>
+    <message>
+        <source>Right Eye</source>
+        <translation type="unfinished">Right Eye</translation>
+    </message>
+    <message>
+        <source>Copy</source>
+        <translation type="unfinished">Copy</translation>
+    </message>
+    <message>
+        <source>Select All</source>
+        <translation type="unfinished">Select All</translation>
     </message>
 </context>
 <context>
-    <name>PicoLoginForm</name>
+    <name>ExperimentalPage</name>
     <message>
-        <source>Login</source>
-        <translation type="unfinished">Login</translation>
+        <source>Snapshot</source>
+        <translation type="unfinished">Snapshot</translation>
     </message>
     <message>
-        <source>Select your PICO developer account region</source>
-        <translation type="unfinished">Select your PICO developer account region</translation>
+        <source>None</source>
+        <translation type="unfinished">None</translation>
     </message>
     <message>
-        <source>Chinese Mainland</source>
-        <translation type="unfinished">Chinese Mainland</translation>
+        <source>Base Snapshot</source>
+        <translation type="unfinished">Base Snapshot</translation>
     </message>
     <message>
-        <source>Other Regions</source>
-        <translation type="unfinished">Other Regions</translation>
+        <source>Runtime Snapshot</source>
+        <translation type="unfinished">Runtime Snapshot</translation>
     </message>
     <message>
-        <source>I have read and agree to</source>
-        <translation type="unfinished">I have read and agree to</translation>
+        <source>Hand Tracking</source>
+        <translation>Hand Tracking</translation>
     </message>
     <message>
-        <source>Developer Service Agreement</source>
-        <translation type="unfinished">Developer Service Agreement</translation>
+        <source>Hand Model Display</source>
+        <translation>Hand Model Display</translation>
     </message>
     <message>
-        <source>and</source>
-        <translation type="unfinished">and</translation>
+        <source>Gaze Offset Scale</source>
+        <translation>Gaze Offset Scale</translation>
     </message>
     <message>
-        <source>Developer Platform Privacy Policy</source>
-        <translation type="unfinished">Developer Platform Privacy Policy</translation>
+        <source>Drag Sensitivity</source>
+        <translation>Drag Sensitivity</translation>
     </message>
     <message>
-        <source>Login via Browser</source>
-        <translation type="unfinished">Login via Browser</translation>
+        <source>Hand Tracking Debug</source>
+        <translation>Hand Tracking Debug</translation>
     </message>
     <message>
-        <source>First check box to accept agreement</source>
-        <translation type="unfinished">First check box to accept agreement</translation>
+        <source>Open</source>
+        <translation>Open</translation>
     </message>
     <message>
-        <source>Logging In...</source>
-        <translation type="unfinished">Logging In...</translation>
+        <source>Off</source>
+        <translation>Off</translation>
     </message>
     <message>
-        <source>Open login page failed, try again!</source>
-        <translation type="unfinished">Open login page failed. Try again!</translation>
+        <source>On</source>
+        <translation>On</translation>
     </message>
     <message>
-        <source>Login failed, try again!</source>
-        <translation type="unfinished">Login failed. Try again!</translation>
+        <source>Enable Snapshot?</source>
+        <translation type="unfinished">Enable Snapshot?</translation>
     </message>
     <message>
-        <source>Login successful</source>
-        <translation type="unfinished">Login successful</translation>
+        <source>This is a Beta feature. When enabled, PICO Emulator automatically saves a snapshot of its status on exit. However, in some cases, the snapshot may fail to restore or have display issues after restoration.</source>
+        <translation type="unfinished">This is a Beta feature. When enabled, PICO Emulator automatically saves a snapshot of its status on exit. However, in some cases, the snapshot may fail to restore or have display issues after restoration.</translation>
+    </message>
+    <message>
+        <source>Clear Snapshots</source>
+        <translation type="unfinished">Clear Snapshots</translation>
+    </message>
+    <message>
+        <source>All existing snapshot data will be permanently removed. Do you want to continue?</source>
+        <translation type="unfinished">All existing snapshot data will be permanently removed. Do you want to continue?</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished">Cancel</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation type="unfinished">OK</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation type="unfinished">Clear</translation>
+    </message>
+    <message>
+        <source>Enable</source>
+        <translation type="unfinished">Enable</translation>
+    </message>
+    <message>
+        <source>None: Performs a cold boot on every launch.
+Base Snapshot: Closes all apps and resets the camera view on exit, and restores this state on the next launch.
+Runtime Snapshot: Preserves active apps and runtime state on exit, and restores them on the next launch.</source>
+        <translation>None: Performs a cold boot on every launch.
+Base Snapshot: Closes all apps and resets the camera view on exit, and restores this state on the next launch.
+Runtime Snapshot: Preserves active apps and runtime state on exit, and restores them on the next launch.</translation>
+    </message>
+</context>
+<context>
+    <name>PicoHandCameraDebugWidget</name>
+    <message>
+        <source>Hand Tracking Debug</source>
+        <translation>Hand Tracking Debug</translation>
+    </message>
+    <message>
+        <source>Right Hand</source>
+        <translation>Right Hand</translation>
+    </message>
+    <message>
+        <source>Left Hand</source>
+        <translation>Left Hand</translation>
+    </message>
+    <message>
+        <source>Normal</source>
+        <translation>Normal</translation>
+    </message>
+    <message>
+        <source>No right hand captured</source>
+        <translation>No right hand captured</translation>
+    </message>
+    <message>
+        <source>No left hand captured</source>
+        <translation>No left hand captured</translation>
+    </message>
+    <message>
+        <source>Please face your palm toward the camera</source>
+        <translation>Please face your palm toward the camera</translation>
+    </message>
+    <message>
+        <source>Move your hand farther from the camera</source>
+        <translation>Move your hand farther from the camera</translation>
+    </message>
+    <message>
+        <source>Move your hand closer to the camera</source>
+        <translation>Move your hand closer to the camera</translation>
+    </message>
+</context>
+<context>
+    <name>AdvancedSettingsPage</name>
+    <message>
+        <source>Graphics Configuration</source>
+        <translation>Graphics Configuration</translation>
+    </message>
+    <message>
+        <source>Smooth (Low)</source>
+        <translation>Smooth (Low)</translation>
+    </message>
+    <message>
+        <source>Balanced (Medium)</source>
+        <translation>Balanced (Medium)</translation>
+    </message>
+    <message>
+        <source>High Definition (High)</source>
+        <translation>High Definition (High)</translation>
+    </message>
+    <message>
+        <source>Custom</source>
+        <translation>Custom</translation>
+    </message>
+    <message>
+        <source>2D HD Capability</source>
+        <translation>2D HD Capability</translation>
+    </message>
+    <message>
+        <source>Supported</source>
+        <translation>Supported</translation>
+    </message>
+    <message>
+        <source>Not Supported</source>
+        <translation>Not Supported</translation>
+    </message>
+    <message>
+        <source>Resolution</source>
+        <translation>Resolution</translation>
+    </message>
+    <message>
+        <source>Storage Space</source>
+        <translation>Storage Space</translation>
+    </message>
+    <message>
+        <source>Memory</source>
+        <translation>Memory</translation>
+    </message>
+    <message>
+        <source>Maximum available space is %1GB</source>
+        <translation>Maximum available space is %1GB</translation>
+    </message>
+    <message>
+        <source>Redraws the interface in high definition when enlarged, increasing video memory usage.</source>
+        <translation>Redraws the interface in high definition when enlarged, increasing video memory usage.</translation>
+    </message>
+    <message>
+        <source>Higher values produce sharper rendering but use more video memory.</source>
+        <translation>Higher values produce sharper rendering but use more video memory.</translation>
+    </message>
+    <message>
+        <source>Reduces jagged edges in the image, increasing video memory usage.</source>
+        <translation>Reduces jagged edges in the image, increasing video memory usage.</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation>Off</translation>
+    </message>
+    <message>
+        <source>Restore</source>
+        <translation>Restore</translation>
+    </message>
+    <message>
+        <source>Apply</source>
+        <translation>Apply</translation>
+    </message>
+    <message>
+        <source>The emulator is about to close</source>
+        <translation>The emulator is about to close</translation>
+    </message>
+    <message>
+        <source>Advanced settings require restarting the emulator to take effect. After closing the emulator, restart it manually to continue using it.</source>
+        <translation>Advanced settings require restarting the emulator to take effect. After closing the emulator, restart it manually to continue using it.</translation>
+    </message>
+    <message>
+        <source>Changing storage space will erase emulator data and cannot be undone. After closing the emulator, reopen it to continue using it.</source>
+        <translation>Changing storage space will erase emulator data and cannot be undone. After closing the emulator, reopen it to continue using it.</translation>
+    </message>
+    <message>
+        <source>Applying advanced settings require restarting the emulator to take effect. The emulator will not restart automatically after closing. Please reopen it to continue using it.</source>
+        <translation>Applying advanced settings require restarting the emulator to take effect. The emulator will not restart automatically after closing. Please reopen it to continue using it.</translation>
+    </message>
+    <message>
+        <source>Applying advanced settings will delete snapshot data and require restarting the emulator to take effect. The emulator will not restart automatically after closing. Please reopen it to continue using it.</source>
+        <translation>Applying advanced settings will delete snapshot data and require restarting the emulator to take effect. The emulator will not restart automatically after closing. Please reopen it to continue using it.</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Close</source>
+        <translation>Close</translation>
+    </message>
+    <message>
+        <source>Save configuration</source>
+        <translation>Save configuration</translation>
+    </message>
+    <message>
+        <source>Do you want to apply the modified configuration? If you discard it, the current options will not be remembered.</source>
+        <translation>Do you want to apply the modified configuration? If you discard it, the current options will not be remembered.</translation>
+    </message>
+    <message>
+        <source>Discard</source>
+        <translation>Discard</translation>
+    </message>
+    <message>
+        <source>Min %1GB, Max %2GB</source>
+        <translation>Min %1GB, Max %2GB</translation>
+    </message>
+</context>
+<context>
+    <name>HandtrackingPage</name>
+    <message>
+        <source>Handtracking</source>
+        <translation type="unfinished">Handtracking</translation>
+    </message>
+    <message>
+        <source>On</source>
+        <translation type="unfinished">On</translation>
+    </message>
+    <message>
+        <source>Off</source>
+        <translation type="unfinished">Off</translation>
+    </message>
+    <message>
+        <source>Hand skeleton: On</source>
+        <translation>Hand skeleton: On</translation>
+    </message>
+    <message>
+        <source>Hand skeleton: Off</source>
+        <translation>Hand skeleton: Off</translation>
+    </message>
+</context>
+<context>
+    <name>EmulatorQtWindow</name>
+    <message>
+        <source>Cancel</source>
+        <translation type="unfinished">Cancel</translation>
+    </message>
+    <message>
+        <source>Saving snapshot...</source>
+        <translation type="unfinished">Saving snapshot...</translation>
+    </message>
+    <message>
+        <source>Loading snapshot...</source>
+        <translation type="unfinished">Loading snapshot...</translation>
+    </message>
+    <message>
+        <source>Display Suspended</source>
+        <translation>Display Suspended</translation>
+    </message>
+    <message>
+        <source>Tap anywhere to wake display</source>
+        <translation>Tap anywhere to wake display</translation>
+    </message>
+    <message>
+        <source>Emulator is starting. Please wait</source>
+        <translation>Emulator is starting. Please wait</translation>
+    </message>
+</context>
+<context>
+    <name>EmulatorPEMessageBox</name>
+    <message>
+        <source>Error</source>
+        <translation>Error</translation>
+    </message>
+    <message>
+        <source>Tip</source>
+        <translation>Tip</translation>
+    </message>
+    <message>
+        <source>OK</source>
+        <translation>OK</translation>
+    </message>
+    <message>
+        <source>Cancel</source>
+        <translation>Cancel</translation>
+    </message>
+    <message>
+        <source>Yes</source>
+        <translation>Yes</translation>
+    </message>
+    <message>
+        <source>No</source>
+        <translation>No</translation>
+    </message>
+    <message>
+        <source>PICO Emulator requires macOS %1 or higher. Current version is %2. Please upgrade your operating system.</source>
+        <translation>PICO Emulator requires macOS %1 or higher. Current version is %2. Please upgrade your operating system.</translation>
+    </message>
+    <message>
+        <source>Windows 7 or newer is required to run the PICO Emulator. Please upgrade your operating system.</source>
+        <translation>Windows 7 or newer is required to run the PICO Emulator. Please upgrade your operating system.</translation>
+    </message>
+    <message>
+        <source>The emulator cannot start because this Android Virtual Device is already in use. Close the other emulator instance, or start this Android Virtual Device in read-only mode.</source>
+        <translation>The emulator cannot start because this Android Virtual Device is already in use. Close the other emulator instance, or start this Android Virtual Device in read-only mode.</translation>
+    </message>
+    <message>
+        <source>The emulator cannot start Android Virtual Device [%1] because the disk is low on free space. Free up disk space for the Android Virtual Device data folder, then try again: %2.</source>
+        <translation>The emulator cannot start Android Virtual Device [%1] because the disk is low on free space. Free up disk space for the Android Virtual Device data folder, then try again: %2.</translation>
+    </message>
+    <message>
+        <source>The emulator cannot create the user data partition because there is not enough free disk space. Free up space in the Android Virtual Device data folder, then try again: %1. Available: %2 MB. Required: %3 MB.</source>
+        <translation>The emulator cannot create the user data partition because there is not enough free disk space. Free up space in the Android Virtual Device data folder, then try again: %1. Available: %2 MB. Required: %3 MB.</translation>
+    </message>
+    <message>
+        <source>The emulator cannot write to the Android Virtual Device data folder: %1. Check the folder permissions and try again, or start this Android Virtual Device in read-only mode.</source>
+        <translation>The emulator cannot write to the Android Virtual Device data folder: %1. Check the folder permissions and try again, or start this Android Virtual Device in read-only mode.</translation>
+    </message>
+    <message>
+        <source>Kernel file missing (%1). Please re-download.</source>
+        <translation>Kernel file missing (%1). Please re-download.</translation>
+    </message>
+    <message>
+        <source>Kernel file missing or invalid (%1). Please re-download.</source>
+        <translation>Kernel file missing or invalid (%1). Please re-download.</translation>
+    </message>
+    <message>
+        <source>Verification file missing (%1). Please re-download.</source>
+        <translation>Verification file missing (%1). Please re-download.</translation>
+    </message>
+    <message>
+        <source>File verification failed (%1). Please re-download.</source>
+        <translation>File verification failed (%1). Please re-download.</translation>
+    </message>
+    <message>
+        <source>Boot file missing (%1). Please re-download.</source>
+        <translation>Boot file missing (%1). Please re-download.</translation>
+    </message>
+    <message>
+        <source>Verified Boot parameters file missing (%1). Please re-download.</source>
+        <translation>Verified Boot parameters file missing (%1). Please re-download.</translation>
+    </message>
+    <message>
+        <source>The data folder for Android Virtual Device [%1] was not found. Check whether this folder exists: %2. %3</source>
+        <translation>The data folder for Android Virtual Device [%1] was not found. Check whether this folder exists: %2. %3</translation>
+    </message>
+    <message>
+        <source>Configure the ANDROID_AVD_HOME environment variable to point to the correct AVD root path.</source>
+        <translation>Configure the ANDROID_AVD_HOME environment variable to point to the correct AVD root path.</translation>
+    </message>
+    <message>
+        <source>Configure the ANDROID_SDK_HOME environment variable to point to the correct AVD root path.</source>
+        <translation>Configure the ANDROID_SDK_HOME environment variable to point to the correct AVD root path.</translation>
+    </message>
+    <message>
+        <source>If it does not exist, re-download the system image.</source>
+        <translation>If it does not exist, re-download the system image.</translation>
     </message>
 </context>
 </TS>

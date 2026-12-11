@@ -2,7 +2,9 @@ android_grpc_service_lib(
   TARGET android-grpc-endpoint SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR}/proto
   SOURCES grpc_endpoint_description.proto)
 # Lets distribute the proto file
-install(FILES proto/grpc_endpoint_description.proto DESTINATION lib)
+if(OPTION_PACKAGE_PROTOCOL_FILES)
+  install(FILES proto/grpc_endpoint_description.proto DESTINATION lib)
+endif()
 
 # This contains a general grpc client that can discover an emulator and can
 # create stubs of arbitrary service definitions.

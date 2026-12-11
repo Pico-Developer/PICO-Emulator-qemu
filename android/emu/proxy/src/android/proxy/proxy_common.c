@@ -262,6 +262,27 @@ static  int            s_init;
 void  proxy_manager_atexit( void );
 
 static void
+proxy_manager_free_connections( ProxyEvent event )
+{
+    while (s_connections->next != s_connections) {
+        proxy_connection_free(s_connections->next, 0, event);
+    }
+}
+
+static void
+proxy_manager_free_services( void )
+{
+    int n;
+
+    for (n = s_num_services; n-- > 0;) {
+        ProxyService*  service = s_services[n];
+        service->serv_free( service->opaque );
+        s_services[n] = NULL;
+    }
+    s_num_services = 0;
+}
+
+static void
 proxy_manager_init(void)
 {
     s_init = 1;
@@ -278,9 +299,11 @@ proxy_manager_add_service( ProxyService*  service )
 
     if (!s_init)
         proxy_manager_init();
-    else
-        //try change proxy on the fly
-        proxy_manager_atexit();
+    else {
+        /* Runtime reconfiguration must complete pending requests. */
+        proxy_manager_free_connections(PROXY_EVENT_SERVER_ERROR);
+        proxy_manager_free_services();
+    }
 
     s_services[s_num_services++] = service;
     return 0;
@@ -290,27 +313,22 @@ proxy_manager_add_service( ProxyService*  service )
 extern void
 proxy_manager_atexit( void )
 {
-    ProxyConnection*  conn = s_connections->next;
-    int               n;
-
     if (!s_init)
         return;
 
-    /* free all proxy connections */
-    while (conn != s_connections) {
-        ProxyConnection*  next = conn->next;
-        conn->conn_free( conn );
-        conn = next;
-    }
-    conn->next = conn;
-    conn->prev = conn;
+    /* Process shutdown has no live owner to notify. */
+    proxy_manager_free_connections(PROXY_EVENT_NONE);
+    proxy_manager_free_services();
+}
 
-    /* free all proxy services */
-    for (n = s_num_services; n-- > 0;) {
-        ProxyService*  service = s_services[n];
-        service->serv_free( service->opaque );
-    }
-    s_num_services = 0;
+void
+proxy_manager_reset( void )
+{
+    if (!s_init)
+        return;
+
+    proxy_manager_free_connections(PROXY_EVENT_SERVER_ERROR);
+    proxy_manager_free_services();
 }
 
 
@@ -325,8 +343,12 @@ proxy_connection_free( ProxyConnection*  conn,
 
     proxy_connection_remove(conn);
 
-    if (event != PROXY_EVENT_NONE && conn->io) {
-        conn->ev_func( conn->ev_opaque, loopIo_fd(conn->io), event );
+    if (event != PROXY_EVENT_NONE && conn->ev_func) {
+        int fd = conn->io ? loopIo_fd(conn->io) : -1;
+        ProxyEventFunc ev_func = conn->ev_func;
+        void* ev_opaque = conn->ev_opaque;
+        conn->ev_func = NULL;
+        ev_func( ev_opaque, fd, event );
     }
 
     if (conn->io) {
@@ -381,7 +403,7 @@ proxy_manager_del( void*  ev_opaque )
         return;
     ProxyConnection*  conn = s_connections->next;
     for ( ; conn != s_connections; conn = conn->next ) {
-        if (conn->ev_opaque == ev_opaque) {
+        if (conn->ev_func && conn->ev_opaque == ev_opaque) {
             proxy_connection_remove(conn);
             conn->conn_free(conn);
             return;

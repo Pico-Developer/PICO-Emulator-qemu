@@ -13,6 +13,7 @@
 #define CONFIG_SLIRP 1
 #define CONFIG_SMBD_COMMAND "/usr/sbin/smbd"
 #define CONFIG_AUDIO_DRIVERS \
+    "wasapi",\
     "winaudio",\
     "dsound",\
 

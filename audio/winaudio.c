@@ -65,29 +65,50 @@ int64_t  last_time;
 /** COMMON UTILITIES
  **/
 
-#if DEBUG
 static void
 dump_mmerror( const char*  func, MMRESULT  error )
 {
     const char*  reason = NULL;
 
-    fprintf(stderr, "%s returned error: ", func);
     switch (error) {
-            case MMSYSERR_ALLOCATED:   reason="specified resource is already allocated"; break;
-            case MMSYSERR_BADDEVICEID: reason="bad device id"; break;
-            case MMSYSERR_NODRIVER:    reason="no driver is present"; break;
-            case MMSYSERR_NOMEM:       reason="unable to allocate or lock memory"; break;
-            case WAVERR_BADFORMAT:     reason="unsupported waveform-audio format"; break;
-            case WAVERR_SYNC:          reason="device is synchronous"; break;
-            default:
-                    fprintf(stderr, "unknown(%d)\n", error);
+    case MMSYSERR_ALLOCATED:
+        reason = "specified resource is already allocated";
+        break;
+    case MMSYSERR_BADDEVICEID:
+        reason = "bad device id";
+        break;
+    case MMSYSERR_INVALHANDLE:
+        reason = "invalid handle";
+        break;
+    case MMSYSERR_INVALPARAM:
+        reason = "invalid parameter";
+        break;
+    case MMSYSERR_NODRIVER:
+        reason = "no driver is present";
+        break;
+    case MMSYSERR_NOMEM:
+        reason = "unable to allocate or lock memory";
+        break;
+    case WAVERR_BADFORMAT:
+        reason = "unsupported waveform-audio format";
+        break;
+    case WAVERR_STILLPLAYING:
+        reason = "buffer is still playing";
+        break;
+    case WAVERR_UNPREPARED:
+        reason = "buffer is not prepared";
+        break;
+    case WAVERR_SYNC:
+        reason = "device is synchronous";
+        break;
+    default:
+        reason = "unknown";
+        break;
     }
-    if (reason)
-            fprintf(stderr, "%s\n", reason);
+
+    AUD_log(AUDIO_CAP, "%s failed status=%u reason=%s\n",
+            func, (unsigned)error, reason);
 }
-#else
-#  define  dump_mmerror(func,error)  ((void)0)
-#endif
 
 
 /** AUDIO OUT
@@ -128,6 +149,62 @@ static int
 winaudio_out_write (SWVoiceOut *sw, void *buf, int len)
 {
     return audio_pcm_sw_write (sw, buf, len);
+}
+
+static int
+winaudio_out_queue_current_buffer (HWVoiceOut *hw)
+{
+    WinAudioOut* s = (WinAudioOut*) hw;
+    WAVEHDR* wav_buffer = s->buffers + s->write_index;
+    MMRESULT result;
+
+    EnterCriticalSection (&s->lock);
+    if (s->write_count <= 0) {
+        LeaveCriticalSection (&s->lock);
+        return -1;
+    }
+    s->write_count -= 1;
+    LeaveCriticalSection (&s->lock);
+
+    result = waveOutWrite (s->waveout, wav_buffer, sizeof(*wav_buffer));
+    if (result != MMSYSERR_NOERROR) {
+        dump_mmerror ("waveOutWrite()", result);
+        EnterCriticalSection (&s->lock);
+        if (s->write_count < NUM_OUT_BUFFERS) {
+            s->write_count += 1;
+        }
+        LeaveCriticalSection (&s->lock);
+        s->write_pos = 0;
+        return -1;
+    }
+
+    s->write_pos = 0;
+    s->write_index = (s->write_index + 1) % NUM_OUT_BUFFERS;
+    return 0;
+}
+
+static int
+winaudio_out_flush_partial_buffer (HWVoiceOut *hw)
+{
+    WinAudioOut* s = (WinAudioOut*) hw;
+    WAVEHDR* wav_buffer;
+    int remaining_bytes;
+    int remaining_samples;
+    int result;
+    uint8_t* silence;
+
+    if (!s->write_pos) {
+        return 0;
+    }
+
+    wav_buffer = s->buffers + s->write_index;
+    remaining_bytes = s->write_size - s->write_pos;
+    remaining_samples = remaining_bytes >> hw->info.shift;
+    silence = (uint8_t*)wav_buffer->lpData + s->write_pos;
+    audio_pcm_info_clear_buf (&hw->info, silence, remaining_samples);
+    s->write_pos = s->write_size;
+    result = winaudio_out_queue_current_buffer (hw);
+    return result;
 }
 
 static void
@@ -195,7 +272,8 @@ winaudio_out_init (HWVoiceOut *hw, struct audsettings *as, void* drv_opaque)
                 return -1;
     }
 
-    format.nAvgBytesPerSec = (format.nSamplesPerSec & format.nChannels) << shift;
+    format.nAvgBytesPerSec =
+        (format.nSamplesPerSec * format.nChannels) << shift;
     format.nBlockAlign     = format.nChannels << shift;
     format.wBitsPerSample  = 8 << shift;
     format.cbSize          = 0;
@@ -297,17 +375,15 @@ winaudio_out_run (HWVoiceOut *hw, int live)
             played       += wav_samples;
             s->write_pos += wav_bytes;
             if (s->write_pos == s->write_size) {
-                waveOutWrite( s->waveout, wav_buffer, sizeof(*wav_buffer) );
-                s->write_pos    = 0;
-                s->write_index += 1;
-                if (s->write_index == NUM_OUT_BUFFERS)
-                    s->write_index = 0;
-
-                EnterCriticalSection( &s->lock );
-                if (--s->write_count == 0) {
+                if (winaudio_out_queue_current_buffer (hw)) {
+                    live = 0;
+                } else {
+                    EnterCriticalSection (&s->lock);
+                    if (s->write_count == 0) {
                         live = 0;
+                    }
+                    LeaveCriticalSection (&s->lock);
                 }
-                LeaveCriticalSection( &s->lock );
             }
         }
 
@@ -319,15 +395,26 @@ static int
 winaudio_out_ctl (HWVoiceOut *hw, int cmd, ...)
 {
     WinAudioOut*  s = (WinAudioOut*) hw;
+    MMRESULT result;
 
     switch (cmd) {
     case VOICE_ENABLE:
-        waveOutRestart( s->waveout );
-        break;
+        result = waveOutRestart( s->waveout );
+        if (result != MMSYSERR_NOERROR) {
+            dump_mmerror ("waveOutRestart()", result);
+        }
+        return result == MMSYSERR_NOERROR ? 0 : -1;
 
     case VOICE_DISABLE:
-        waveOutPause( s->waveout );
-        break;
+        if (hw->pending_disable) {
+            /* Keep WinMM running until queued audio and the padded tail drain. */
+            return winaudio_out_flush_partial_buffer (hw);
+        }
+        result = waveOutPause( s->waveout );
+        if (result != MMSYSERR_NOERROR) {
+            dump_mmerror ("waveOutPause()", result);
+        }
+        return result == MMSYSERR_NOERROR ? 0 : -1;
     }
     return 0;
 }

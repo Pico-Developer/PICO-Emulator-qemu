@@ -24,6 +24,7 @@
 #pragma once
 
 #include "android/skin/qt/pico-common.h"
+#include "android/skin/qt/pico-left-right-drag.h"
 
 #include <QEvent>
 #include <QHash>
@@ -53,7 +54,6 @@ public:
     void handleQtMouseEvent(QMouseEvent* event);
 
     void forwardControllerKey(int32_t handle, int32_t keycode, int32_t value);
-    void connectController(int32_t handle);
     void resetControllerPose();
     void resetLocalTransform();
 
@@ -70,6 +70,7 @@ private:
     void updateImuState();
     void processKeyUserMapping(QKeyEvent* event);
     void processKeyDefault(QKeyEvent* event);
+    void updateJoystickState(int32_t handle);
     void moveControllerFreely(QKeyEvent* event);
     void readKeyMap();
     void readRayOffset();
@@ -82,7 +83,9 @@ private:
     QVector3D mControllerPosition;
     QQuaternion mControllerOrientation;
     XrDeviceState mControllerState;
+    LeftRightDragContext mLeftRightDrag;
     XrDeviceState mLastControllerState;
+    int mLeftReleaseGeneration = 0;
 
     // default joystick value: [0]left [1]right
     QVector<int> controllerJoystickX = {128, 128};

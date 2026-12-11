@@ -69,6 +69,9 @@ int emulator_window_init(EmulatorWindow* emulator,
                          const AndroidOptions* opts,
                          const UiEmuAgent* uiEmuAgent);
 
+/* Ensures the emulator UI window is created once the main looper is ready. */
+void emulator_window_ensure_created(EmulatorWindow* emulator);
+
 /* Uninitializes EmulatorWindow structure instance on exit. */
 void
 emulator_window_done(EmulatorWindow* emulator);
@@ -103,6 +106,8 @@ bool emulator_window_stop_recording(void);
 bool emulator_window_stop_recording_async(void);
 /* Returns the current state of the screen recorder. */
 RecorderStates emulator_window_recorder_state_get(void);
+/* Stop a recorder only when its callback belongs to |opaque|. */
+bool emulator_window_stop_recording_for_owner(void* opaque);
 
 void emulator_window_set_screen_mask(int width, int height, const unsigned char* rgbaData);
 

@@ -96,6 +96,8 @@ INSTALL_DIR=$PARAMETER_1
 BUILD_HOST=$(get_build_os)
 BUILD_ARCH=$(get_build_arch)
 BUILD_BUILD_TARGET_TAG=${BUILD_HOST}-${BUILD_ARCH}
+RELEASE_PATCH=${ENV_VERSION_IS_RELEASE:-0}
+
 log2 "Found current build machine: $BUILD_BUILD_TARGET_TAG"
 
 # Handle CCACHE related arguments.
@@ -225,8 +227,13 @@ gen_wrapper_program ()
                 DST_PREFIX=$CLANG_BINDIR/
                 ;;
             ar|ranlib|nm|objcopy|objdump|strings|rc)
-                DST_PROG=llvm-$PROG
-                DST_PREFIX=$CLANG_BINDIR/
+                if [ "$BUILD_HOST" = "darwin" ] && [ "$RELEASE_PATCH" = "1" ]; then
+                    DST_PROG=$PROG
+                    DST_PREFIX=$CLANG_BINDIR/
+                else
+                    DST_PROG=llvm-$PROG
+                    DST_PREFIX=$CLANG_BINDIR/
+                fi
                 ;;
             windres)
                 DST_PROG=llvm-rc
@@ -808,7 +815,7 @@ prepare_build_for_darwin_aarch64() {
     CLANG_BINDIR=$PREBUILT_TOOLCHAIN_DIR/bin
     OSX_VERSION=$(sw_vers -productVersion)
     OSX_DEPLOYMENT_TARGET=10.16
-    OSX_SDK_SUPPORTED="10.11 10.12 10.13 10.14 10.15 10.16 11.0 11.1 11.2 11.3 11.4 11.5 11.6 12.0 12.1 12.3 13.0 13.1 13.3 14.0 14.2 14.3 14.4 14.5 15.0 15.1 15.2 15.5"
+    OSX_SDK_SUPPORTED="10.11 10.12 10.13 10.14 10.15 10.16 11.0 11.1 11.2 11.3 11.4 11.5 11.6 12.0 12.1 12.3 13.0 13.1 13.3 14.0 14.2 14.3 14.4 14.5 15.0 15.1 15.2 15.5 26.*"
     OSX_SDK_INSTALLED_LIST=$(xcodebuild -showsdks 2>/dev/null | \
             grep --color=never macosx | sed -e "s/.*macosx10\.//g" | sort -n | \
             sed -e 's/^/10./g' | tr '\n' ' ')

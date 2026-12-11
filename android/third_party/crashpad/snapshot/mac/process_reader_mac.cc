@@ -306,7 +306,7 @@ void ProcessReaderMac::InitializeThreads() {
         reinterpret_cast<thread_state_t>(&thread.thread_context),
         &thread_state_count);
     if (kr != KERN_SUCCESS) {
-      MACH_LOG(ERROR, kr) << "thread_get_state(" << kThreadStateFlavor << ")";
+      MACH_LOG(WARNING, kr) << "thread_get_state(" << kThreadStateFlavor << ")";
       continue;
     }
 
@@ -316,7 +316,7 @@ void ProcessReaderMac::InitializeThreads() {
         reinterpret_cast<thread_state_t>(&thread.float_context),
         &float_state_count);
     if (kr != KERN_SUCCESS) {
-      MACH_LOG(ERROR, kr) << "thread_get_state(" << kFloatStateFlavor << ")";
+      MACH_LOG(WARNING, kr) << "thread_get_state(" << kFloatStateFlavor << ")";
       continue;
     }
 
@@ -326,7 +326,7 @@ void ProcessReaderMac::InitializeThreads() {
         reinterpret_cast<thread_state_t>(&thread.debug_context),
         &debug_state_count);
     if (kr != KERN_SUCCESS) {
-      MACH_LOG(ERROR, kr) << "thread_get_state(" << kDebugStateFlavor << ")";
+      MACH_LOG(WARNING, kr) << "thread_get_state(" << kDebugStateFlavor << ")";
       continue;
     }
 

@@ -23,11 +23,11 @@
 #include "android/recording/codecs/video/H264Codec.h"
 
 #include <algorithm>  // for min
-#include <cstddef>    // for NULL
 #include <utility>    // for move
 
 #include "aemu/base/Log.h"            // for LOG, LogMessage, LogStream
 #include "android/base/system/System.h"  // for System
+#include "android/recording/codecs/VideoColorProfile.h"
 
 extern "C" {
 #include <libavutil/dict.h>              // for av_dict_set, av_dict_free
@@ -40,6 +40,7 @@ struct SwsContext;
 
 static const AVPixelFormat kStreamPixFmt = AV_PIX_FMT_YUV420P;
 static const int kScaleFlags = SWS_BICUBIC;
+static const int kMaxEncodingThreads = 8;
 
 namespace android {
 namespace recording {
@@ -60,8 +61,13 @@ H264Codec::~H264Codec() {}
 
 // Configures the encoder. Returns true if successful, false otherwise.
 bool H264Codec::configAndOpenEncoder(const AVFormatContext* oc,
-                                    AVCodecContext* c,
-                                    AVStream* stream) const {
+                                     AVCodecContext* c,
+                                     AVStream* stream) const {
+    if (oc == NULL || c == NULL || stream == NULL) {
+        return false;
+    }
+    const VideoColorProfile color_profile =
+            GetPlatformRecordingVideoColorProfile();
     stream->id = oc->nb_streams - 1;
 
     c->codec_id = mCodecId;
@@ -69,11 +75,12 @@ bool H264Codec::configAndOpenEncoder(const AVFormatContext* oc,
     c->width = mParams.width;
     c->height = mParams.height;
     c->thread_count =
-            std::min(8, android::base::System::get()->getCpuCoreCount() * 2);
+            std::min(kMaxEncodingThreads,
+                     android::base::System::get()->getCpuCoreCount() * 2);
 
     stream->time_base = (AVRational){1, 90000};
-    // This time base should match up with the timebase we use when we get the timestamp
-    // for the frames (getHighResTimeUs()). In this case, it's the microsecond time base.
+    // This time base should match the timestamps from getHighResTimeUs(),
+    // which uses microseconds.
     c->time_base = (AVRational){1, 1000000};
     stream->avg_frame_rate = (AVRational){static_cast<int>(mParams.fps), 1};
     c->framerate = stream->avg_frame_rate;
@@ -81,6 +88,7 @@ bool H264Codec::configAndOpenEncoder(const AVFormatContext* oc,
     // Key frame spacing
     c->gop_size = mParams.intra_spacing;
     c->pix_fmt = kStreamPixFmt;
+    ApplyVideoColorProfileToCodecContext(color_profile, c);
 
     if (oc->oformat->flags & AVFMT_GLOBALHEADER) {
         c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
@@ -90,7 +98,7 @@ bool H264Codec::configAndOpenEncoder(const AVFormatContext* oc,
         c->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
     }
 
-    AVDictionary* opts = nullptr;
+    AVDictionary* opts = NULL;
     av_dict_set(&opts, "deadline", "realtime", 0);
     av_dict_set(&opts, "cpu-used", "8", 0);
 
@@ -115,13 +123,22 @@ double H264Codec::getScale() const {
 }
 
 bool H264Codec::initSwxContext(const AVCodecContext* c,
-                                    SwsContext** swsCxt) const {
+                               SwsContext** swsCxt) const {
+    if (c == NULL || swsCxt == NULL) {
+        return false;
+    }
+    const VideoColorProfile color_profile =
+            GetPlatformRecordingVideoColorProfile();
     *swsCxt =
             sws_getContext(mFbWidth, mFbHeight, mFbFormat, c->width, c->height,
                            c->pix_fmt, kScaleFlags, NULL, NULL, NULL);
-    if (*swsCxt == nullptr) {
+    if (*swsCxt == NULL) {
         LOG(ERROR) << "Could not initialize the conversion context";
         return false;
+    }
+
+    if (!ApplyVideoColorProfileToSwsContext(color_profile, *swsCxt)) {
+        LOG(WARNING) << "Could not configure H264 recording colorspace details";
     }
 
     return true;

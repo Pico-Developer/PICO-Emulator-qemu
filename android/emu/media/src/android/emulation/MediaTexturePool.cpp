@@ -13,6 +13,9 @@
 // limitations under the License.
 
 #include "host-common/MediaTexturePool.h"
+#ifndef __APPLE__
+#include "host-common/MediaCudaUtils.h"
+#endif // !__APPLE__
 
 #include <cstdint>
 #include <string>
@@ -53,7 +56,7 @@ const uint32_t kGlUnsignedByte = 0x1401;
 
 constexpr uint32_t kGL_RGBA8 = 0x8058;
 constexpr uint32_t kGL_RGBA = 0x1908;
-constexpr uint32_t kFRAME_POOL_SIZE = 8;
+constexpr uint32_t kFRAME_POOL_SIZE = 4;
 constexpr uint32_t kFRAMEWORK_FORMAT_NV12 = 3;
 
 MediaTexturePool::TextureFrame MediaTexturePool::getTextureFrame(int w, int h) {
@@ -65,60 +68,68 @@ MediaTexturePool::TextureFrame MediaTexturePool::getTextureFrame(int w, int h) {
         m_WH_to_PoolHandle[TexSizes{w, h}] = ph;
     }
     if (ph->empty()) {
-        std::vector<uint32_t> textures(2 * kFRAME_POOL_SIZE);
+        std::vector<uint64_t> textures(6 * kFRAME_POOL_SIZE);
         mVirtioGpuOps->create_yuv_textures(kFRAMEWORK_FORMAT_NV12,
                                            kFRAME_POOL_SIZE, w, h,
                                            textures.data());
         for (uint32_t i = 0; i < kFRAME_POOL_SIZE; ++i) {
-            TextureFrame frame{textures[2 * i], textures[2 * i + 1]};
-            H264_DPRINT("allocated Y %d UV %d", frame.Ytex, frame.UVtex);
-            m_Frame_to_PoolHandle[TexFrame{frame.Ytex, frame.UVtex}] = ph;
+            TextureFrame frame{textures[6 * i], textures[6 * i + 1], textures[6 * i + 2],
+                            textures[6 * i+3], textures[6 * i + 4],textures[6 * i + 5]};
+            H264_DPRINT("allocated yvkimage:%lx,yhandle:%lx, ysize:%lx, uvvkimage:%lx,uvhandle:%lx, uvsize:%lx.\n",
+                        frame.Yimage, frame.Yhandle, frame.Ysize, frame.UVimage, frame.UVhandle, frame.UVsize);
+            m_Frame_to_PoolHandle[TexFrame{frame.Yimage, frame.UVimage}] = ph;
             ph->push_back(frame);
         }
     }
     TextureFrame frame = ph->front();
     ph->pop_front();
-    H264_DPRINT("done %s %d ret Y %d UV %d", __func__, __LINE__, frame.Ytex,
-                frame.UVtex);
+    H264_DPRINT("done %s %d ret Y %ld UV %ld", __func__, __LINE__, frame.Yimage,
+                frame.UVimage);
     return frame;
 }
 
 void MediaTexturePool::saveDecodedFrameToTexture(TextureFrame frame,
                                                  void* privData,
                                                  void* func) {
-    H264_DPRINT("calling %s %d for tex of  %d  %d\n", __func__, __LINE__,
-                (int)frame.Ytex, (int)frame.UVtex);
+    H264_DPRINT("calling %s %d for tex of  %lx  %lx\n", __func__, __LINE__,
+                frame.Yimage, frame.UVimage);
     if (mVirtioGpuOps) {
-        uint32_t textures[2] = {frame.Ytex, frame.UVtex};
+        uint64_t textures[6] = {frame.Yimage, frame.Yhandle, frame.Ysize,
+                                frame.UVimage,frame.UVhandle,frame.UVsize};
         mVirtioGpuOps->update_yuv_textures(kFRAMEWORK_FORMAT_NV12, textures,
                                            privData, func);
     }
 }
 
 void MediaTexturePool::putTextureFrame(TextureFrame frame) {
-    H264_DPRINT("try recycle textures %d %d", (int)frame.Ytex,
-                (int)frame.UVtex);
-    if (frame.Ytex > 0 && frame.UVtex > 0) {
-        TexFrame tframe{frame.Ytex, frame.UVtex};
+    H264_DPRINT("try recycle textures %lx %lx %lx", (uint64_t)frame.Yimage,
+                (uint64_t)frame.UVimage,(uint64_t)frame.Ysize);
+    if (frame.Yimage > 0 && frame.UVimage > 0 && frame.Ysize > 0) {
+        TexFrame tframe{frame.Yimage, frame.UVimage};
         auto iter = m_Frame_to_PoolHandle.find(tframe);
         if (iter != m_Frame_to_PoolHandle.end()) {
             PoolHandle phandle = iter->second;
-            H264_DPRINT("recycle registered textures %d %d", (int)frame.Ytex,
-                        (int)frame.UVtex);
+            H264_DPRINT("recycle registered textures  %lx %lx", (uint64_t)frame.Yimage,
+                        (uint64_t)frame.UVimage);
             phandle->push_back(std::move(frame));
         } else {
-            H264_DPRINT("recycle un-registered textures %d %d", (int)frame.Ytex,
-                        (int)frame.UVtex);
+            H264_DPRINT("recycle un-registered textures %lx %lx", (uint64_t)frame.Yimage,
+                        (uint64_t)frame.UVimage);
             deleteTextures(frame);
         }
     }
 }
 
 void MediaTexturePool::deleteTextures(TextureFrame frame) {
-    if (mVirtioGpuOps && frame.Ytex > 0 && frame.UVtex > 0) {
-        std::vector<uint32_t> textures;
-        textures.push_back(frame.Ytex);
-        textures.push_back(frame.UVtex);
+    if (mVirtioGpuOps && frame.Yimage > 0 && frame.UVimage > 0) {
+        std::vector<uint64_t> textures;
+        textures.push_back(frame.Yimage);
+        textures.push_back(frame.UVimage);
+        H264_DPRINT("delete Y %ld UV %ld\n", frame.Yhandle, frame.UVhandle);
+#ifndef __APPLE__
+        media_cuda_decoded_frame_delete(frame.Yhandle);
+        media_cuda_decoded_frame_delete(frame.UVhandle);
+#endif
         mVirtioGpuOps->destroy_yuv_textures(kFRAMEWORK_FORMAT_NV12, 1,
                                             textures.data());
     }
@@ -130,11 +141,15 @@ void MediaTexturePool::cleanUpTextures() {
     }
     for (auto iter : m_WH_to_PoolHandle) {
         auto& myFramePool = *(iter.second);
-        std::vector<uint32_t> textures;
+        std::vector<uint64_t> textures;
         for (auto& frame : myFramePool) {
-            textures.push_back(frame.Ytex);
-            textures.push_back(frame.UVtex);
-            H264_DPRINT("delete Y %d UV %d", frame.Ytex, frame.UVtex);
+            textures.push_back(frame.Yimage);
+            textures.push_back(frame.UVimage);
+            H264_DPRINT("delete Y %ld UV %ld\n", frame.Yhandle, frame.UVhandle);
+#ifndef __APPLE__
+            media_cuda_decoded_frame_delete(frame.Yhandle);
+            media_cuda_decoded_frame_delete(frame.UVhandle);
+#endif
         }
         mVirtioGpuOps->destroy_yuv_textures(
                 kFRAMEWORK_FORMAT_NV12, myFramePool.size(), textures.data());

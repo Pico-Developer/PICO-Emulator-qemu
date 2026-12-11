@@ -33,6 +33,7 @@
 
 #include <stdio.h>
 #include <string.h>
+using android::base::System;
 
 #define MEDIA_HEVC_DEBUG 0
 
@@ -78,7 +79,9 @@ bool canUseCudaDecoder() {
 }
 
 bool canDecodeToGpuTexture(int w, int h) {
-    if (emuglConfig_get_current_renderer() == SELECTED_RENDERER_HOST) {
+    if (emuglConfig_get_current_renderer() == SELECTED_RENDERER_HOST||
+        (emuglConfig_get_current_renderer() == SELECTED_RENDERER_ANGLE_INDIRECT &&
+        android::base::System::getEnvironmentVariable("ANDROID_EMU_MEDIA_DECODER_VULKAN") == "1")) {
         int64_t ww = w;
         int64_t hh = h;
         constexpr int ONE_MILLION_PIXELS = 1000 * 1000;
@@ -150,11 +153,11 @@ void MediaHevcDecoderGeneric::initHevcContextInternal(unsigned int width,
                         " h %" PRIu32,
                         width, height);
         }
-#ifdef __x86_64__
+//#ifdef __x86_64__
         // b/210512774
         // texture copy breaks on Intel Monterey
         mUseGpuTexture = false;
-#endif
+//#endif
         MediaVideoToolBoxHevcVideoHelper::FrameStorageMode fMode =
                 (mParser.version() >= 200 && mUseGpuTexture)
                         ? MediaVideoToolBoxHevcVideoHelper::FrameStorageMode::
@@ -204,7 +207,7 @@ void MediaHevcDecoderGeneric::initHevcContextInternal(unsigned int width,
                 new MediaCudaVideoHelper(oMode, fMode, cudaVideoCodec_HEVC);
 
         if (mUseGpuTexture) {
-            HEVC_DPRINT("use gpu texture");
+            printf("use gpu texture");
             cudavid->resetTexturePool(mRenderer.getTexturePool());
         }
         mHwVideoHelper.reset(cudavid);
@@ -215,6 +218,7 @@ void MediaHevcDecoderGeneric::initHevcContextInternal(unsigned int width,
             HEVC_DPRINT("succeeded to init cuda decoder");
         }
     } else {
+        mUseGpuTexture = false;
         auto ffmpegHwAccel = new MediaFfmpegVideoHelper2(
                 265, mWidth, mHeight, mOutputWidth, mOutputHeight);
         mHwVideoHelper.reset(ffmpegHwAccel);
@@ -255,8 +259,8 @@ void MediaHevcDecoderGeneric::destroyHevcContext() {
         }
         if (mUseGpuTexture && pFrame->texture[0] > 0 &&
             pFrame->texture[1] > 0) {
-            mRenderer.putTextureFrame(
-                    TextureFrame{pFrame->texture[0], pFrame->texture[1]});
+            mRenderer.putTextureFrame(TextureFrame{pFrame->texture[0], pFrame->texture[1],pFrame->texture[2],
+                                pFrame->texture[3], pFrame->texture[4],pFrame->texture[5]});
         }
         mSnapshotHelper->discardFrontFrame();
     }
@@ -273,6 +277,7 @@ void MediaHevcDecoderGeneric::destroyHevcContext() {
 }
 
 void MediaHevcDecoderGeneric::decodeFrame(void* ptr) {
+ //   long long t1 = System::get()->getHighResTimeUs();
     DecodeFrameParam param{};
     mParser.parseDecodeFrameParams(ptr, param);
     const uint8_t* frame = param.pData;
@@ -293,6 +298,9 @@ void MediaHevcDecoderGeneric::decodeFrame(void* ptr) {
     *retErr = (int32_t)Err::NoErr;
 
     HEVC_DPRINT("done decoding this frame");
+ //   long long delta = (System::get()->getHighResTimeUs()) - t1;
+ //  printf("hevc decodeFrame time consumes: %ld us.\n", delta);
+
 }
 
 void MediaHevcDecoderGeneric::decodeFrameInternal(const uint8_t* data,
@@ -396,6 +404,7 @@ void MediaHevcDecoderGeneric::sendMetadata(void* ptr) {
 
 void MediaHevcDecoderGeneric::getImage(void* ptr) {
     HEVC_DPRINT("getImage %p", ptr);
+//    long long t1 = System::get()->getHighResTimeUs();
     GetImageParam param{};
     mParser.parseGetImageParams(ptr, param);
 
@@ -433,12 +442,13 @@ void MediaHevcDecoderGeneric::getImage(void* ptr) {
             pFrame->texture[1] > 0) {
             HEVC_DPRINT(
                     "calling rendering to host side color buffer with id %d "
-                    "tex %d tex %d",
+                    "tex %ld tex %ld",
                     param.hostColorBufferId, pFrame->texture[0],
                     pFrame->texture[1]);
             mRenderer.renderToHostColorBufferWithTextures(
                     param.hostColorBufferId, pFrame->width, pFrame->height,
-                    TextureFrame{pFrame->texture[0], pFrame->texture[1]},
+                    TextureFrame{pFrame->texture[0], pFrame->texture[1],
+                    pFrame->texture[2],pFrame->texture[3], pFrame->texture[4], pFrame->texture[5]},
                     mMetadataPtr.get());
         } else {
             HEVC_DPRINT(
@@ -470,6 +480,8 @@ void MediaHevcDecoderGeneric::getImage(void* ptr) {
     HEVC_DPRINT("Copying completed pts %lld w %d h %d ow %d oh %d",
                 (long long)*retPts, (int)*retWidth, (int)*retHeight,
                 (int)mOutputWidth, (int)mOutputHeight);
+  //  long long delta = (System::get()->getHighResTimeUs()) - t1;
+  //  printf(" hevc getimage consumes: %ld us \n", delta);
 }
 
 void MediaHevcDecoderGeneric::save(base::Stream* stream) const {

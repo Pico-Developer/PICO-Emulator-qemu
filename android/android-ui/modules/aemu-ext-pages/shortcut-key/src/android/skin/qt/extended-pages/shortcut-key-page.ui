@@ -734,13 +734,13 @@ background-color: #535455;
             </property>
             <property name="minimumSize">
              <size>
-              <width>32</width>
+              <width>66</width>
               <height>20</height>
              </size>
             </property>
             <property name="maximumSize">
              <size>
-              <width>32</width>
+              <width>66</width>
               <height>20</height>
              </size>
             </property>

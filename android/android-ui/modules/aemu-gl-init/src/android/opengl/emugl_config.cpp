@@ -19,6 +19,7 @@
 
 #include "aemu/base/files/PathUtils.h"
 #include "aemu/base/files/Stream.h"
+#include "aemu/base/system/System.h"
 #include "android/utils/path.h"
 
 #include "aemu/base/StringFormat.h"
@@ -30,7 +31,9 @@
 #include "android/opengl/gpuinfo.h"
 #include "android/skin/backend-defs.h"
 #include "android/cpu_accelerator.h"
+#include "host-common/FeatureControl.h"
 #include "host-common/crash-handler.h"
+#include "host-common/FeatureControl.h"
 #include "host-common/feature_control.h"
 #include "host-common/opengles.h"
 #include "vulkan/vulkan.h"
@@ -125,25 +128,25 @@ SelectedRenderer emuglConfig_get_renderer(const char* gpu_mode) {
         !strcmp(gpu_mode, "on")) {
         return SELECTED_RENDERER_HOST;
     } else if (!strcmp(gpu_mode, "off")) {
-        return SELECTED_RENDERER_OFF;
+        return SELECTED_RENDERER_OFF_DEPRECATED;
     } else if (!strcmp(gpu_mode, "guest")) {
-        return SELECTED_RENDERER_GUEST;
+        return SELECTED_RENDERER_GUEST_DEPRECATED;
     } else if (!strcmp(gpu_mode, "mesa")) {
-        return SELECTED_RENDERER_MESA;
+        return SELECTED_RENDERER_MESA_DEPRECATED;
     } else if (!strcmp(gpu_mode, "swiftshader")) {
-        return SELECTED_RENDERER_SWIFTSHADER;
+        return SELECTED_RENDERER_SWIFTSHADER_INDIRECT;
     } else if (!strcmp(gpu_mode, "angle")
             || !strcmp(gpu_mode, "swangle")) {
-        return SELECTED_RENDERER_ANGLE;
+        return SELECTED_RENDERER_ANGLE_INDIRECT;
     } else if (!strcmp(gpu_mode, "angle9")) {
-        return SELECTED_RENDERER_ANGLE9;
+        return SELECTED_RENDERER_ANGLE9_DEPRECATED;
     } else if (!strcmp(gpu_mode, "swiftshader_indirect")) {
         return SELECTED_RENDERER_SWIFTSHADER_INDIRECT;
     } else if (!strcmp(gpu_mode, "angle_indirect")
             || !strcmp(gpu_mode, "swangle_indirect")) {
         return SELECTED_RENDERER_ANGLE_INDIRECT;
     } else if (!strcmp(gpu_mode, "angle9_indirect")) {
-        return SELECTED_RENDERER_ANGLE9_INDIRECT;
+        return SELECTED_RENDERER_ANGLE9_INDIRECT_DEPRECATED;
     } else if (!strcmp(gpu_mode, "error")) {
         return SELECTED_RENDERER_ERROR;
     } else {
@@ -170,23 +173,19 @@ const char* emuglConfig_renderer_to_string(SelectedRenderer renderer) {
             return "(Unknown)";
         case SELECTED_RENDERER_HOST:
             return "Host";
-        case SELECTED_RENDERER_OFF:
+        case SELECTED_RENDERER_OFF_DEPRECATED:
             return "Off";
-        case SELECTED_RENDERER_GUEST:
+        case SELECTED_RENDERER_GUEST_DEPRECATED:
             return "Guest";
-        case SELECTED_RENDERER_MESA:
+        case SELECTED_RENDERER_MESA_DEPRECATED:
             return "Mesa";
-        case SELECTED_RENDERER_SWIFTSHADER:
-            return "Swiftshader";
-        case SELECTED_RENDERER_ANGLE:
-            return "Angle";
-        case SELECTED_RENDERER_ANGLE9:
+        case SELECTED_RENDERER_ANGLE9_DEPRECATED:
             return "Angle9";
         case SELECTED_RENDERER_SWIFTSHADER_INDIRECT:
             return "Swiftshader Indirect";
         case SELECTED_RENDERER_ANGLE_INDIRECT:
             return "Angle Indirect";
-        case SELECTED_RENDERER_ANGLE9_INDIRECT:
+        case SELECTED_RENDERER_ANGLE9_INDIRECT_DEPRECATED:
             return "Angle9 Indirect";
         case SELECTED_RENDERER_ERROR:
             return "(Error)";
@@ -196,12 +195,12 @@ const char* emuglConfig_renderer_to_string(SelectedRenderer renderer) {
 
 bool emuglConfig_current_renderer_supports_snapshot() {
     if (getConsoleAgents()->settings->hw()->hw_arc) {
-        return sCurrentRenderer == SELECTED_RENDERER_OFF ||
-               sCurrentRenderer == SELECTED_RENDERER_GUEST;
+        return sCurrentRenderer == SELECTED_RENDERER_OFF_DEPRECATED ||
+               sCurrentRenderer == SELECTED_RENDERER_GUEST_DEPRECATED;
     }
     return sCurrentRenderer == SELECTED_RENDERER_HOST ||
-           sCurrentRenderer == SELECTED_RENDERER_OFF ||
-           sCurrentRenderer == SELECTED_RENDERER_GUEST ||
+           sCurrentRenderer == SELECTED_RENDERER_OFF_DEPRECATED ||
+           sCurrentRenderer == SELECTED_RENDERER_GUEST_DEPRECATED ||
            sCurrentRenderer == SELECTED_RENDERER_ANGLE_INDIRECT ||
            sCurrentRenderer == SELECTED_RENDERER_SWIFTSHADER_INDIRECT;
 }
@@ -1072,7 +1071,7 @@ void emuglConfig_setupEnv(const EmuglConfig* config) {
 #ifndef __APPLE__
     // Default to swiftshader vk on mac
     if  (sCurrentRenderer == SELECTED_RENDERER_SWIFTSHADER_INDIRECT
-            || sCurrentRenderer == SELECTED_RENDERER_SWIFTSHADER
+            || sCurrentRenderer == SELECTED_RENDERER_SWIFTSHADER_INDIRECT
             || strstr(config->backend, "swangle"))
 #endif
     {

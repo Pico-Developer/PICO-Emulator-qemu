@@ -30,7 +30,7 @@ ssize_t MemStream::read(void* buffer, size_t size) {
     if (!buffer) {
         return 0;
     }
-    const auto sizeToRead = std::min<int>(size, readSize());
+    const auto sizeToRead = std::min<ssize_t>(size, readSize());
     memcpy(buffer, mData.data() + mReadPos, sizeToRead);
     mReadPos += sizeToRead;
     return sizeToRead;
@@ -44,15 +44,15 @@ ssize_t MemStream::write(const void* buffer, size_t size) {
     return size;
 }
 
-int MemStream::writtenSize() const {
-    return (int)mData.size();
+ssize_t MemStream::writtenSize() const {
+    return mData.size();
 }
 
-int MemStream::readPos() const {
+ssize_t MemStream::readPos() const {
     return mReadPos;
 }
 
-int MemStream::readSize() const {
+ssize_t MemStream::readSize() const {
     return mData.size() - mReadPos;
 }
 

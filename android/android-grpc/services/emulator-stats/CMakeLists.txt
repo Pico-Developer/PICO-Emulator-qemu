@@ -3,6 +3,8 @@ android_grpc_service_lib(
   SOURCES emulator_stats.proto)
 
 # Lets distribute the proto file
-install(FILES proto/emulator_stats.proto DESTINATION lib)
+if(OPTION_PACKAGE_PROTOCOL_FILES)
+  install(FILES proto/emulator_stats.proto DESTINATION lib)
+endif()
 
 add_subdirectory(server)

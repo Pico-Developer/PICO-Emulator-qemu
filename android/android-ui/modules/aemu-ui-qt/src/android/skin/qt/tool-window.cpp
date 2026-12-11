@@ -92,8 +92,8 @@
 #include "host-common/opengles.h"
 #include "host-common/screen-recorder.h"
 #include "host-common/window_agent.h"
-#include "snapshot/common.h"
-#include "snapshot/interface.h"
+#include "host-common/snapshot_common.h"
+#include "host-common/snapshot_interface.h"
 #include "studio_stats.pb.h"
 #include "ui_tools.h"
 
@@ -194,7 +194,6 @@ ToolWindow::ToolWindow(EmulatorQtWindow* window,
     }
     // Get the latest user selections from the user-config code.
     SettingsTheme theme = getSelectedTheme();
-    adjustAllButtonsForTheme(theme);
     updateTheme(Ui::stylesheetForTheme(theme));
 
     QString default_shortcuts =
@@ -450,24 +449,26 @@ ToolWindow::ToolWindow(EmulatorQtWindow* window,
     updateFoldableButtonVisibility();
     updateXrButtonsVisibility();
 
-    connect(mPostureSelectionDialog, SIGNAL(newPostureRequested(int)), this,
-            SLOT(on_new_posture_requested(int)));
-    connect(mPostureSelectionDialog, SIGNAL(finished(int)), this,
-            SLOT(on_dismiss_posture_selection_dialog()));
-    connect(mResizableDialog,
-            SIGNAL(newResizableRequested(PresetEmulatorSizeType)), this,
-            SLOT(on_new_resizable_requested(PresetEmulatorSizeType)));
-    connect(mResizableDialog, SIGNAL(finished(int)), this,
-            SLOT(on_dismiss_resizable_dialog()));
+    connect(mPostureSelectionDialog,
+            &PostureSelectionDialog::newPostureRequested, this,
+            &ToolWindow::slotNewPostureRequested);
+    connect(mPostureSelectionDialog, &QDialog::finished, this,
+            &ToolWindow::slotPostureSelectionDialogDismissed);
+    connect(mResizableDialog, &ResizableDialog::newResizableRequested, this,
+            &ToolWindow::slotNewResizableRequested);
+    connect(mResizableDialog, &QDialog::finished, this,
+            &ToolWindow::slotResizableDialogDismissed);
     if (android_is_xr_mode()) {
-        connect(mXrEnvironmentModeDialog, SIGNAL(onXrEnvironmentModeRequested(int)),
-                this, SLOT(on_xr_environment_mode_changed(int)));
-        connect(mXrEnvironmentModeDialog, SIGNAL(finished(int)),
-                this, SLOT(on_dismiss_xr_environment_mode_dialog()));
-        connect(mXrInputModeDialog, SIGNAL(onXrInputModeRequested(int)), this,
-                SLOT(on_xr_input_mode_changed(int)));
-        connect(mXrInputModeDialog, SIGNAL(finished(int)), this,
-                SLOT(on_dismiss_xr_input_mode_dialog()));
+        connect(mXrEnvironmentModeDialog,
+                &XrEnvironmentModeDialog::onXrEnvironmentModeRequested, this,
+                &ToolWindow::slotXrEnvironmentModeChanged);
+        connect(mXrEnvironmentModeDialog, &QDialog::finished, this,
+                &ToolWindow::slotXrEnvironmentModeDialogDismissed);
+        connect(mXrInputModeDialog,
+                &XrInputModeDialog::onXrInputModeRequested, this,
+                &ToolWindow::slotXrInputModeChanged);
+        connect(mXrInputModeDialog, &QDialog::finished, this,
+                &ToolWindow::slotXrInputModeDialogDismissed);
     }
 
     if (!resizableEnabled()) {
@@ -483,12 +484,15 @@ ToolWindow::ToolWindow(EmulatorQtWindow* window,
     installEventFilter(this);
 
     mSleepTimer.setSingleShot(true);
-    connect(&mSleepTimer, SIGNAL(timeout()), this, SLOT(on_sleep_timer_done()));
+    connect(&mSleepTimer, &QTimer::timeout, this,
+            &ToolWindow::slotSleepTimerDone);
     mUnfoldTimer.setSingleShot(true);
-    connect(&mUnfoldTimer, SIGNAL(timeout()), this, SLOT(on_unfold_timer_done()));
+    connect(&mUnfoldTimer, &QTimer::timeout, this,
+            &ToolWindow::slotUnfoldTimerDone);
 }
 
 ToolWindow::~ToolWindow() {
+    dinfo("ToolWindow::~ToolWindow()");
     mFoldableSyncToAndroid.enqueue({
             SEND_EXIT,
     });
@@ -501,13 +505,13 @@ void ToolWindow::startSleepTimer() {
 
 void ToolWindow::startUnfoldTimer(PresetEmulatorSizeType newSize) {
     mDesiredNewSize = newSize;
-    on_new_posture_requested(POSTURE_OPENED);
+    slotNewPostureRequested(POSTURE_OPENED);
     mUnfoldTimer.start(2000);
 }
 
-void ToolWindow::on_sleep_timer_done() {
-    if (emugl::shouldSkipDraw()) {
-        emugl::setShouldSkipDraw(false);
+void ToolWindow::slotSleepTimerDone() {
+    if (android_getShouldSkipDraw()) {
+        android_setShouldSkipDraw(false);
         android_redrawOpenglesWindow();
     }
     if (isResizableTransitionInProgress()) {
@@ -520,8 +524,8 @@ void ToolWindow::on_sleep_timer_done() {
     }
 }
 
-void ToolWindow::on_unfold_timer_done() {
-    on_new_resizable_requested(mDesiredNewSize);
+void ToolWindow::slotUnfoldTimerDone() {
+    slotNewResizableRequested(mDesiredNewSize);
 }
 
 void ToolWindow::updateFoldableButtonVisibility() {
@@ -639,6 +643,7 @@ void ToolWindow::hide() {
 }
 
 void ToolWindow::closeEvent(QCloseEvent* ce) {
+    dinfo("ToolWindow::closeEvent()");
     ce->ignore();
     on_close_button_clicked();
 }
@@ -1167,11 +1172,11 @@ void ToolWindow::presetSizeAdvance(PresetEmulatorSizeType newSize) {
         mLastRequestedFoldablePosture == POSTURE_CLOSED) {
         // Directly call posture change function without going through emit,
         // because we want it to be processed before the resizable event.
-        on_new_posture_requested(POSTURE_OPENED);
+        slotNewPostureRequested(POSTURE_OPENED);
     }
 
     setResizableTransitionInProgress(true);
-    emugl::setShouldSkipDraw(true);
+    android_setShouldSkipDraw(true);
     startSleepTimer();
     std::string updateMsg = "Updating device size\n";
     switch (info.type) {
@@ -1257,13 +1262,20 @@ void ToolWindow::forwardKeyToEmulator(uint32_t keycode, bool down) {
     mEmulatorWindow->queueSkinEvent(std::move(skin_event));
 }
 
-bool ToolWindow::handleQtKeyEvent(const QKeyEvent& event, QtKeyEventSource source) {
-    // See if this key is handled by the virtual scene control window first.
+bool ToolWindow::handleVirtualSceneKeyEvent(const QKeyEvent& event,
+                                            QtKeyEventSource source) {
     if (mVirtualSceneControlWindow.hasInstance() &&
         mVirtualSceneControlWindow.get()->isActive()) {
-        if (mVirtualSceneControlWindow.get()->handleQtKeyEvent(event, source)) {
-            return true;
-        }
+        return mVirtualSceneControlWindow.get()->handleQtKeyEvent(event, source);
+    }
+
+    return false;
+}
+
+bool ToolWindow::handleQtKeyEvent(const QKeyEvent& event, QtKeyEventSource source) {
+    // See if this key is handled by the virtual scene control window first.
+    if (handleVirtualSceneKeyEvent(event, source)) {
+        return true;
     }
 
     // We don't care about the keypad modifier for anything, and it gets added
@@ -1388,8 +1400,8 @@ void ToolWindow::onMainLoopStart() {
 
 void ToolWindow::setClipboardCallbacks(const UiEmuAgent* agPtr) {
     if (agPtr->clipboard) {
-        connect(this, SIGNAL(guestClipboardChanged(QString)), this,
-                SLOT(onGuestClipboardChanged(QString)), Qt::QueuedConnection);
+        connect(this, &ToolWindow::guestClipboardChanged, this,
+                &ToolWindow::onGuestClipboardChanged, Qt::QueuedConnection);
         agPtr->clipboard->registerGuestClipboardCallback(
                 [](void* context, const uint8_t* data, size_t size) {
                     LOG(DEBUG) << "Clipboard update, guest->host, value='"
@@ -1403,8 +1415,8 @@ void ToolWindow::setClipboardCallbacks(const UiEmuAgent* agPtr) {
                             QString::fromUtf8((const char*)data, size));
                 },
                 this);
-        connect(QApplication::clipboard(), SIGNAL(dataChanged()), this,
-                SLOT(onHostClipboardChanged()));
+        connect(QApplication::clipboard(), &QClipboard::dataChanged, this,
+                &ToolWindow::onHostClipboardChanged);
     }
 
     mClipboardSupported = agPtr->clipboard != nullptr;
@@ -1513,8 +1525,9 @@ bool ToolWindow::askWhetherToSaveSnapshot() {
 
     // ten seconds
     constexpr int timeout = 10000;
-    QTimer::singleShot(timeout, (msgBox.button(QMessageBox::Yes)),
-                       SLOT(animateClick()));
+    auto* yesButton = msgBox.button(QMessageBox::Yes);
+    QTimer::singleShot(timeout, yesButton,
+                       [yesButton] { yesButton->animateClick(); });
     int selection = msgBox.exec();
 
     int64_t endTime = get_uptime_ms();
@@ -1564,7 +1577,8 @@ bool ToolWindow::shouldClose() {
         return mShouldClose;
     }
 
-    mShouldClose = askWhetherToSaveSnapshot();
+    mShouldClose = true;
+    mAskedWhetherToSaveSnapshot = true;
 
     return mShouldClose;
 }
@@ -1573,6 +1587,10 @@ void ToolWindow::on_close_button_clicked() {
     mIsExiting = true;
     setEnabled(false);
     mCloseClicked = true;
+
+    // The close button of the tool window is the sole entry point for closing
+    // it, ensuring that synchronization is executed properly.
+    mEmulatorWindow->containerWindow()->runSystemSyncAndAwait();
     if (QGuiApplication::queryKeyboardModifiers().testFlag(Qt::ShiftModifier)) {
         // The user shift-clicked on the X
         // This counts as us asking and having the user say "don't save"
@@ -1581,7 +1599,6 @@ void ToolWindow::on_close_button_clicked() {
         getConsoleAgents()->settings->avdParams()->flags |=
                 AVDINFO_NO_SNAPSHOT_SAVE_ON_EXIT;
         mEmulatorWindow->requestClose();
-
         return;
     }
 
@@ -1644,11 +1661,11 @@ void ToolWindow::on_change_posture_button_clicked() {
             geoTool.top() + mToolsUi->change_posture_button->geometry().top());
 }
 
-void ToolWindow::on_dismiss_posture_selection_dialog() {
+void ToolWindow::slotPostureSelectionDialogDismissed() {
     mToolsUi->change_posture_button->setChecked(false);
 }
 
-void ToolWindow::on_dismiss_resizable_dialog() {
+void ToolWindow::slotResizableDialogDismissed() {
     mToolsUi->resizable_button->setChecked(false);
 }
 
@@ -1684,18 +1701,18 @@ void ToolWindow::on_xr_screen_recenter_button_clicked() {
     handleUICommand(QtUICommand::XR_SCREEN_RECENTER, true);
 }
 
-void ToolWindow::on_dismiss_xr_environment_mode_dialog() {
+void ToolWindow::slotXrEnvironmentModeDialogDismissed() {
     mToolsUi->xr_environment_mode_button->setChecked(false);
 }
 
-void ToolWindow::on_dismiss_xr_input_mode_dialog() {
+void ToolWindow::slotXrInputModeDialogDismissed() {
     updateXrNavigationButtonsChecked(mXrLastMouseKeyboardModeCommand);
 }
 
 void ToolWindow::on_xr_viewport_pan_button_clicked() {
     mEmulatorWindow->activateWindow();
     if (mXrLastMouseKeyboardModeCommand == QtUICommand::XR_VIEWPORT_CONTROL_MODE_PAN) {
-        on_xr_input_mode_changed(mLastInputModeRequested);
+        slotXrInputModeChanged(mLastInputModeRequested);
     } else {
         handleUICommand(QtUICommand::XR_VIEWPORT_CONTROL_MODE_PAN, true);
     }
@@ -1704,7 +1721,7 @@ void ToolWindow::on_xr_viewport_pan_button_clicked() {
 void ToolWindow::on_xr_viewport_dolly_button_clicked() {
     mEmulatorWindow->activateWindow();
     if (mXrLastMouseKeyboardModeCommand == QtUICommand::XR_VIEWPORT_CONTROL_MODE_DOLLY) {
-        on_xr_input_mode_changed(mLastInputModeRequested);
+        slotXrInputModeChanged(mLastInputModeRequested);
     } else {
         handleUICommand(QtUICommand::XR_VIEWPORT_CONTROL_MODE_DOLLY, true);
     }
@@ -1713,7 +1730,7 @@ void ToolWindow::on_xr_viewport_dolly_button_clicked() {
 void ToolWindow::on_xr_viewport_rotate_button_clicked() {
     mEmulatorWindow->activateWindow();
     if (mXrLastMouseKeyboardModeCommand == QtUICommand::XR_VIEWPORT_CONTROL_MODE_ROTATE) {
-        on_xr_input_mode_changed(mLastInputModeRequested);
+        slotXrInputModeChanged(mLastInputModeRequested);
     } else {
         handleUICommand(QtUICommand::XR_VIEWPORT_CONTROL_MODE_ROTATE, true);
     }
@@ -1769,7 +1786,7 @@ void ToolWindow::on_resizable_button_clicked() {
             geoTool.top() + mToolsUi->resizable_button->geometry().top());
 }
 
-void ToolWindow::on_new_resizable_requested(PresetEmulatorSizeType newSize) {
+void ToolWindow::slotNewResizableRequested(PresetEmulatorSizeType newSize) {
     mEmulatorWindow->activateWindow();
     presetSizeAdvance(newSize);
 }
@@ -2000,13 +2017,13 @@ void ToolWindow::applyFoldableQuirk(int newPosture) {
     mLastRequestedFoldablePosture = newPosture;
 }
 
-void ToolWindow::on_new_posture_requested(int newPosture) {
+void ToolWindow::slotNewPostureRequested(int newPosture) {
     mEmulatorWindow->activateWindow();
     applyFoldableQuirk(newPosture);
     handleUICommand(QtUICommand::CHANGE_FOLDABLE_POSTURE, true);
 }
 
-void ToolWindow::on_xr_environment_mode_changed(int mode) {
+void ToolWindow::slotXrEnvironmentModeChanged(int mode) {
     if (mode == /*XR_ENVIRONMENT_MODE_UNKNOWN*/ 0) {
         LOG(WARNING) << "Unknown XR environment mode requested: " << mode;
         return;
@@ -2017,7 +2034,7 @@ void ToolWindow::on_xr_environment_mode_changed(int mode) {
     handleUICommand(QtUICommand::CHANGE_XR_ENVIRONMENT_MODE, true);
 }
 
-void ToolWindow::on_xr_input_mode_changed(int mode) {
+void ToolWindow::slotXrInputModeChanged(int mode) {
     if (mode == /*XR_INPUT_MODE_MOUSE_UNKNOWN*/ 0) {
         LOG(WARNING) << "Unknown XR input mode requested: " << mode;
         return;

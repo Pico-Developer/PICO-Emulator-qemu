@@ -1272,6 +1272,8 @@ typedef struct CPUX86State {
     int64_t user_tsc_khz; /* for sanity check only */
     void *kvm_xsave_buf;
     void *aehd_xsave_buf;
+    void *whpx_xsave_buf;
+    uint32_t xsave_buf_len;
 
     uint64_t mcg_cap;
     uint64_t mcg_ctl;

@@ -13,15 +13,16 @@
 #include <stddef.h>
 #include <QString>
 #include <QWidget>
-#include <atomic>
 #include <memory>
 #include <string>
 #include <string_view>
 
+#include "aemu/base/async/RecurrentTask.h"
 #include "android/avd/BugreportInfo.h"
 #include "android/emulation/control/adb/AdbInterface.h"
-#include "android/skin/qt/QtLoopTask.h"
+#include "android/skin/qt/themed-widget.h"
 #include "host-common/qt_ui_defs.h"
+
 
 namespace android {
 namespace metrics {
@@ -29,23 +30,21 @@ class UiEventTracker;
 }  // namespace metrics
 }  // namespace android
 
-class DeviceDetailPage;
 using android::metrics::UiEventTracker;
-
+class DeviceDetailPage;
 namespace Ui {
 class BugreportPage;
 }  // namespace Ui
 
-class BugreportPage : public QWidget {
+class BugreportPage : public ThemedWidget {
     Q_OBJECT
 
 public:
     explicit BugreportPage(QWidget* parent = 0);
-    virtual ~BugreportPage() noexcept;
+    ~BugreportPage();
     void setAdbInterface(android::emulation::AdbInterface* adb);
     void showEvent(QShowEvent* event) override;
-    void updateTheme();
-    void updateThemeStyle(const QString& styleQss);
+    void updateTheme() override;
 
     struct SavingStates {
         std::string saveLocation;
@@ -57,48 +56,34 @@ public:
         bool bugreportSavedSucceed;
     };
 
-signals:
-    void start();
-
 private slots:
-    void on_bug_sendButton_clicked();
+    void on_bug_saveButton_clicked();
+    void on_bug_sendToGoogle_clicked();
     void on_bug_bugReportCheckBox_clicked();
-    void on_bug_reproStepsTextEdit_textChanged();
-    void on_updateTranslateText(const QString& language);
 
 private:
     void refreshContents();
     void loadAdbBugreport();
     void loadAdbLogcat();
+    void loadCircularSpinner(SettingsTheme theme);
     void loadScreenshotImage();
+    bool eventFilter(QObject* object, QEvent* event) override;
+    bool launchIssueTracker();
     void enableInput(bool enabled);
     void showSpinningWheelAnimation(bool enabled);
     bool saveBugReportTo(std::string_view location);
-    void savePicoFileToBugreport(const std::string& srcFilePath,
-                                 const std::string& dstDirPath);
     bool saveToFile(std::string_view filePath,
                     const char* content,
                     size_t length);
-    bool uploadFeedBackToFreshdesk(const std::string& logFileName,
-                                   const std::string& content,
-                                   bool needUploadFile);
-
     std::string generateUniqueBugreportName();
-    bool isValidEmail(const QString& email);
-    QString getEffectiveRomVersion(const QString& input);
-
-private:
+    android::emulation::AdbInterface* mAdb = nullptr;
+    std::unique_ptr<DeviceDetailPage> mDeviceDetail;
     std::unique_ptr<Ui::BugreportPage> mUi;
     std::shared_ptr<UiEventTracker> mBugTracker;
-
-    android::emulation::AdbInterface* mAdb = nullptr;
-    android::emulation::AdbCommandPtr mAdbBugreport;
-    android::emulation::AdbCommandPtr mAdbLogcat;
-
-    std::string mReproSteps;
-    std::string mUserContactInfo;
     SavingStates mSavingStates;
     android::avd::BugreportInfo mReportingFields;
-
-    pico::QtLoopTask mTask;
+    std::string mReproSteps;
+    android::emulation::AdbCommandPtr mAdbBugreport;
+    android::emulation::AdbCommandPtr mAdbLogcat;
+    android::base::RecurrentTask mTask;
 };

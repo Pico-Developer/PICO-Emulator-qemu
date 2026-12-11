@@ -2385,6 +2385,7 @@ static void help_use_debug_key(stralloc_t* out) {
 #define help_append_userspace_opt NULL
 #define help_no_nested_warnings NULL
 #define help_dump_audio NULL
+#define help_no_adjust_vsync NULL
 
 typedef struct {
     const char*  name;

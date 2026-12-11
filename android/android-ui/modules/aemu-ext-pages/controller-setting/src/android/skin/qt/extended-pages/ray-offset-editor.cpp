@@ -2,8 +2,9 @@
 #include <QPainter>
 #include <QProxyStyle>
 #include <QStyleOption>
+#include "android/skin/qt/PEToolTip.h"
+#include "android/skin/qt/PEventHandler.h"
 #include "android/skin/qt/language-manager.h"
-#include "android/skin/qt/qt-tooltip-delegate.h"
 #include "ui_ray-offset-editor.h"
 
 /** Remove cursor blinking */
@@ -25,7 +26,9 @@ static constexpr int kMaxNumberLimit = 5;
 
 /** Value of QSpinBox when first show if not change */
 static constexpr int kDefaultOffset = 4;
-static constexpr const char* TipInfoProp = "TipInfoProp";
+static constexpr const char* kTipNameProp = "TipInfoProp";
+static constexpr const char* kWindowClsName = "AngleOffsetFrame";
+static constexpr const char* kTipKeyWords = "Reset value";
 
 RayOffsetEditor::RayOffsetEditor(QWidget* parent)
     : QWidget(parent),
@@ -43,13 +46,20 @@ RayOffsetEditor::RayOffsetEditor(QWidget* parent)
     mUi->pushBtnReset->setVisible(false);
     mUi->pushBtnReset->setMouseTracking(true);
     mUi->pushBtnReset->setFocusPolicy(Qt::StrongFocus);
-
-    mUi->pushBtnReset->setToolTip("");
-    mUi->pushBtnReset->setProperty(TipInfoProp, "Reset value");
-    QtToolTipDelegate& filter = QtToolTipDelegate::instance();
-    filter.setToolTip(mUi->pushBtnReset,
-                      qApp->translate("AngleOffsetFrame", "Reset value"),
-                      QtToolTipDelegate::Right);
+    /** Note: The prompts saved in the attributes are always in English */
+    mUi->pushBtnReset->setToolTip(
+            qApp->translate(kWindowClsName, kTipKeyWords));
+    mUi->pushBtnReset->setProperty(kTipNameProp, kTipKeyWords);
+    PEventHandler::ref().add(
+            mUi->pushBtnReset, QEvent::ToolTip, [](QWidget* w, QEvent*) {
+                QPoint globalPos = w->mapToGlobal(QPoint(0, 0));
+                int x = globalPos.x() + w->width() + 8;
+                int y = globalPos.y() + (w->height() - 32) / 2;
+                PEToolTip::showText(QPoint(x, y), w->toolTip(), w,
+                                    w->geometry(), 0);
+            });
+    PEventHandler::ref().add(mUi->pushBtnReset, QEvent::Enter,
+                             [](QWidget* w, QEvent*) { w->activateWindow(); });
 
     connect(mUi->pushBtnReset, &QPushButton::clicked, this,
             &RayOffsetEditor::onPushBtnResetClicked);
@@ -157,12 +167,8 @@ void RayOffsetEditor::onPushBtnResetClicked() {
     emit resetValue();
 }
 
-void RayOffsetEditor::onUpdateTranslationText(const QString& language) {
-    Q_UNUSED(language)
-
-    QString tip = mUi->pushBtnReset->property(TipInfoProp).toString();
-    QtToolTipDelegate& filter = QtToolTipDelegate::instance();
-    filter.setToolTip(mUi->pushBtnReset,
-                      qApp->translate("AngleOffsetFrame", tip.toUtf8().data()),
-                      QtToolTipDelegate::Right);
+void RayOffsetEditor::onUpdateTranslationText(const QString&) {
+    QString tip = mUi->pushBtnReset->property(kTipNameProp).toString();
+    mUi->pushBtnReset->setToolTip(
+            qApp->translate(kWindowClsName, qPrintable(tip)));
 }

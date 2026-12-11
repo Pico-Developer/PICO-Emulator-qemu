@@ -121,7 +121,7 @@ void VideoInfo::initialize() {
     }
     // Managing Memory with Smart Pointers
     auto pVideoCodecCtx = android::base::makeCustomScopedPtr(
-            videoCodecCtx, [=](AVCodecContext* c) { avcodec_close(c); });
+            videoCodecCtx, [=](AVCodecContext* c) { avcodec_free_context(&c); });
     // Fill codec context based on the codec parameters
     if (avcodec_parameters_to_context(videoCodecCtx, avstream->codecpar) < 0) {
         derror("Unable to copy decoder parameters to input decoder context\n");

@@ -1,0 +1,15 @@
+{
+  "format": "hand-timeline-plan/1",
+  "title": "模板手型与锚点字段示例",
+  "description": "最小协议示例；坐标和时间仅用于说明字段，不代表应用目标、识别阈值或推荐参数。",
+  "tracks": [
+    {
+      "hand": "right",
+      "keyframes": [
+        {"atMs":0,"x":0.45,"y":0.5,"depthMeters":0.5,"gesture":"open"},
+        {"atMs":400,"x":0.55,"y":0.5,"depthMeters":0.5,"gesture":"open"},
+        {"atMs":800,"x":0.55,"y":0.5,"depthMeters":0.5,"gesture":"release"}
+      ]
+    }
+  ]
+}

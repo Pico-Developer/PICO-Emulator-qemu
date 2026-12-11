@@ -218,6 +218,7 @@ mach_msg_return_t MachMessageServer::Run(Interface* interface,
     mach_msg_header_t* request_header = request.Header();
     mach_msg_header_t* reply_header = reply.Header();
     bool destroy_complex_request = false;
+    printf("mach_message_server.cc::Run invoke MachMessageServerFunction\n");
     interface->MachMessageServerFunction(
         request_header, reply_header, &destroy_complex_request);
 

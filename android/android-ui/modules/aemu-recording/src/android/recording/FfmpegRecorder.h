@@ -98,10 +98,13 @@ public:
     //              producer.
     //   codec - The codec helper used to create the video codec and
     //                 rescaling contexts.
+    //   centerCrop - Center-crop each source frame to the output aspect ratio
+    //                before scaling.
     // returns:
     //   true if the video track was successfully added, false otherwise.
     virtual bool addVideoTrack(std::unique_ptr<Producer> producer,
-                               Codec<SwsContext*>* codec) = 0;
+                               Codec<SwsContext*>* codec,
+                               bool centerCrop = false) = 0;
 
     virtual ~FfmpegRecorder() {}
 

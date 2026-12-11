@@ -25,12 +25,15 @@ android_qt_lib(
       android/skin/qt/user-actions-counter.cpp
       android/skin/qt/wavefront-obj-parser.cpp
       android/skin/qt/language-manager.cpp
+      android/skin/qt/qt-combobox-style-helper.cpp
+      android/skin/qt/qt-combobox-style-helper.h
       android/skin/qt/qt-style-helper.cpp
       android/skin/qt/dpi-aware-window.cpp
       android/skin/qt/external-font-loader.cpp
       android/skin/qt/QtLoopTask.cpp
-      android/skin/qt/qt-tooltip-delegate.cpp
       android/skin/qt/pemessagebox.cpp
+      android/skin/qt/readonly-input-guard.cpp
+      android/skin/qt/readonly-input-guard.h
       android/skin/qt/pico-progress-dialog.h
       android/skin/qt/pico-progress-dialog.cpp
       android/skin/qt/pico-progress-dialog.ui
@@ -39,6 +42,8 @@ android_qt_lib(
       android/skin/qt/qframelesshelper.cpp
       android/skin/qt/qscrollareawindow.cpp
       android/skin/qt/PicoAlertDialog.cpp
+      android/skin/qt/PEToolTip.cpp
+      android/skin/qt/PEventHandler.cpp
   DEPS aemu-recording
        android-emu
        android-emu-base

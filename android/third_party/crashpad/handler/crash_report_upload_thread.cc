@@ -41,7 +41,6 @@
 #include "util/stdlib/map_insert.h"
 
 
-
 #if BUILDFLAG(IS_APPLE)
 #include "handler/mac/file_limit_annotation.h"
 #endif  // BUILDFLAG(IS_APPLE)
@@ -142,7 +141,6 @@ void CrashReportUploadThread::ProcessPendingReports() {
         CrashReportDatabase::Report report;
         if (database_->LookUpCrashReport(report_uuid, &report) !=
             CrashReportDatabase::kNoError) {
-            printf("Process_PendingReports report uuid:%s; error\n", report_uuid.ToString().c_str());
             continue;
         }
         ProcessPendingReport(report);
@@ -170,17 +168,6 @@ void CrashReportUploadThread::ProcessPendingReports() {
         return;
     }
 
-    std::vector<CrashReportDatabase::Report> completedReports;
-    std::vector<CrashReportDatabase::Report> needUplaodReports;
-    database_->GetCompletedReports(&completedReports);
-    for(const auto& report : completedReports) {
-        if(!report.uploaded) {
-            needUplaodReports.push_back(report);
-        }
-    }
-
-    reports.insert(reports.end(), needUplaodReports.begin(), needUplaodReports.end());
-
     for (const CrashReportDatabase::Report& report : reports) {
         if (std::find(known_report_uuids.begin(),
                       known_report_uuids.end(),
@@ -191,9 +178,6 @@ void CrashReportUploadThread::ProcessPendingReports() {
             continue;
         }
 
-                //Marks a crash report as explicitly requested to be uploaded by the
-                //user and moves it to 'pending' state.
-        database_->RequestUpload(report.uuid);
         ProcessPendingReport(report);
 
                 // Respect Stop() being called after at least one attempt to process a
@@ -218,7 +202,6 @@ void CrashReportUploadThread::ProcessPendingReport(
         // Don’t attempt an upload if there’s no URL to upload to. Allow upload if
         // it has been explicitly requested by the user, otherwise, respect the
         // upload-enabled state stored in the database’s settings.
-        printf("Process_PendingReport 11 uploads_enabled: %s\n", uploads_enabled? "true" : "false");
         database_->SkipReportUpload(report.uuid,
                                     Metrics::CrashSkippedReason::kUploadsDisabled);
         return;
@@ -300,7 +283,6 @@ void CrashReportUploadThread::ProcessPendingReport(
 CrashReportUploadThread::UploadResult CrashReportUploadThread::UploadReport(
         const CrashReportDatabase::UploadReport* report,
         std::string* response_body) {
-
     std::map<std::string, std::string> parameters;
     FileReader* reader = report->Reader();
     FileOffset start_offset = reader->SeekGet();

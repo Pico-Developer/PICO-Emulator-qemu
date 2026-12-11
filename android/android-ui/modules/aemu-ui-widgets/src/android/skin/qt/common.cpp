@@ -19,28 +19,19 @@
 #include <QApplication>      // for QApplication
 #include <QDir>              // for QDir
 #include <QFrame>            // for QFrame
-#include <QHash>             // for QHash
-#include <QList>             // for QList
-#include <QPixmap>           // for QPixmap
-#include <QPushButton>       // for QPushButton
-#include <QSettings>         // for QSettings
-#include <QStandardPaths>    // for QStandardPaths
-#include <QStringList>       // for QStringList
-#include <QTemporaryFile>    // for QTemporaryFile
-#include <QVariant>          // for QVariant
-#include <QWidget>           // for QWidget
-#include <QWidgetList>       // for QWidgetList
+#include <QList>        // for QList
+#include <QPixmap>      // for QPixmap
+#include <QPushButton>  // for QPushButton
+#include <QSettings>       // for QSettings
+#include <QStringList>     // for QStringList
+#include <QTemporaryFile>  // for QTemporaryFile
 
-#include "host-common/hw-config.h"
+#include "android/cmdline-option.h"  // for android_cmdLineOptions
 #include "android/console.h"
-#include "android/cmdline-option.h"       // for android_cmdLineOptions
-#include "android/skin/qt/qt-settings.h"  // for SAVE_PATH, SCREE...
+#include "android/skin/qt/qt-settings.h"             // for SAVE_PATH, SCREE...
 #include "android/skin/qt/raised-material-button.h"  // for RaisedMaterialBu...
 #include "android/skin/qt/stylesheet.h"              // for stylesheetValues
-
-class QFrame;
-class QPushButton;
-class QWidget;
+#include "host-common/hw-config.h"
 
 // Only used by embedded emulator because the value is not persisted.
 static SettingsTheme sCurrentTheme = SETTINGS_THEME_STUDIO_LIGHT;
@@ -72,7 +63,7 @@ void setButtonEnabled(QPushButton* button,
         button->setIcon(icon);
     } else if (!enabledPropStr.isNull()) {
         // Use the 'enabled' version of the icon
-        // (Let Qt grey the icon if it wants to)
+        // (Let Qt gray the icon if it wants to)
         resName += enabledPropStr;
         QIcon icon(resName);
         button->setIcon(icon);
@@ -179,25 +170,6 @@ void setSelectedTheme(SettingsTheme theme, bool persist) {
         settings.setValue(Ui::Settings::UI_THEME, (int)theme);
     } else {
         sCurrentTheme = theme;
-    }
-}
-
-void adjustAllButtonsForTheme(SettingsTheme theme) {
-    // Switch to the icon images that are appropriate for this theme.
-    // Examine every widget.
-    QWidgetList wList = QApplication::allWidgets();
-    for (QWidget* w : wList) {
-        if (QPushButton* pB = qobject_cast<QPushButton*>(w)) {
-            if (!pB->icon().isNull()) {
-                setButtonEnabled(pB, theme, pB->isEnabled());
-            }
-
-            // Adjust shadow color for material buttons depending on theme.
-            if (RaisedMaterialButton* material_btn =
-                        qobject_cast<RaisedMaterialButton*>(pB)) {
-                material_btn->setTheme(theme);
-            }
-        }
     }
 }
 

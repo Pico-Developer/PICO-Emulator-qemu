@@ -119,7 +119,7 @@ extern "C" {
 #include "host-common/crash-handler.h"
 #include "host-common/feature_control.h"
 #include "host-common/record_screen_agent.h"
-#include "snapshot/interface.h"
+#include "host-common/snapshot_interface.h"
 #include "snapshot_service.grpc.pb.h"
 #include "util/log.h"
 
@@ -315,6 +315,8 @@ bool qemu_android_emulation_early_setup() {
 
 static std::unique_ptr<EmulatorAdvertisement> advertiser;
 static std::unique_ptr<EmulatorControllerService> grpcService;
+// 当前禁用模拟器 gRPC 控制服务，包括自动启动和 console 按需启动。
+static constexpr bool kEnableGrpcService = false;
 
 bool qemu_android_ports_setup() {
     return android_ports_setup(getConsoleAgents(), true);
@@ -365,6 +367,10 @@ std::string get_display_name() {
 }
 
 int qemu_setup_grpc() {
+    if (!kEnableGrpcService) {
+        dinfo("Emulator gRPC control service is disabled.");
+        return -1;
+    }
     if (grpcService)
         return grpcService->port();
 

@@ -22,6 +22,9 @@
 #include "android/skin/qt/pico-hmd-simulator.h"
 
 #include "android/skin/qt/emulator-qt-window.h"
+#if ENABLE_HANDTRACKING
+#include "android/skin/qt/handtracking/HandRuntimeConfig.h"
+#endif
 #include "android/skin/qt/pico-controller-simulator.h"
 #include "android/skin/qt/pico-eyehand-simulator.h"
 #include "android/skin/qt/pico-ui-command-handle.h"
@@ -124,10 +127,30 @@ void PicoHMDSimulator::handleQtLeaveEvent(QEvent* event) {
 }
 
 void PicoHMDSimulator::handleQtMouseEvent(QMouseEvent* event) {
+    // Ignore mouse events that are not synthesized by the user
+    if (event->source() == Qt::MouseEventSynthesizedByApplication) {
+        return;
+    }
     // For mouse movement events, the return value of event->button() is always
     // Qt::NoButton. need to use event->buttons() to determine which buttons are
     // currently pressed
-    if (event->button() == Qt::LeftButton ||
+    if ((event->buttons() & Qt::LeftButton) &&
+        (event->buttons() & Qt::RightButton)) {
+        if (event->type() == QEvent::MouseButtonPress &&
+            event->button() == Qt::LeftButton) {
+            handleLeftMouseEvent(event);
+            mLastLeftMousePos = event->pos();
+            mLastRightMousePos = event->pos();
+        } else if (event->type() == QEvent::MouseButtonPress &&
+                   event->button() == Qt::RightButton) {
+            handleRightMouseEvent(event);
+            mLastLeftMousePos = event->pos();
+            mLastRightMousePos = event->pos();
+        } else if (event->type() == QEvent::MouseMove) {
+            mLastLeftMousePos = event->pos();
+            handleRightMouseEvent(event);
+        }
+    } else if (event->button() == Qt::LeftButton ||
         (event->type() == QEvent::MouseMove &&
          event->buttons() == Qt::LeftButton)) {
         handleLeftMouseEvent(event);
@@ -243,6 +266,18 @@ QVector3D PicoHMDSimulator::spatialPointFromMouse(const QPoint& mousePoint,
     return viewPlaneTarget;
 }
 
+void PicoHMDSimulator::setEyeOffset(const float offset){
+    mEyeOffset = offset;
+}
+
+void PicoHMDSimulator::setHorizontalFov(const float fov){
+    mHorizontalFov = fov;
+}
+
+void PicoHMDSimulator::setVerticalFov(const float fov){
+    mVerticalFov = fov;
+}
+
 void PicoHMDSimulator::setOperationMode(OperationMode newmode) {
     // 只有Tilt->Orbit 才需要重置Orbit的辅助方向变量
     if (mOperationMode == OperationMode::CAMERA_TILT &&
@@ -350,17 +385,23 @@ void PicoHMDSimulator::handleMiddleMouseEvent(QMouseEvent* event) {
 }
 
 void PicoHMDSimulator::handleRightMouseEvent(QMouseEvent* event) {
+    static bool rightButtonPressed = false;
     switch (event->type()) {
         case QEvent::MouseButtonPress: {
+            rightButtonPressed = true;
             mPreviousMode = mOperationMode;
             setOperationMode(OperationMode::CAMERA_TILT);
             break;
         }
         case QEvent::MouseMove: {
+            if (!rightButtonPressed) {
+                break;
+            }
             tiltCameraView(event->pos() - mLastRightMousePos);
             break;
         }
         case QEvent::MouseButtonRelease: {
+            rightButtonPressed = false;
             setOperationMode(mPreviousMode);
             break;
         }
@@ -488,14 +529,47 @@ void PicoHMDSimulator::resetHelperVariables() {
     mTiltPitchAngle = 0.f;
 }
 
-void PicoHMDSimulator::sendHmdPoseToGuest() {
+void PicoHMDSimulator::beginAutomatedPose() {
+    mMovementTimer->stop();
+    mPressedKeys.clear();
+    mPressedModifier = Qt::NoModifier;
+    mGestureSensitivity = 0.0;
+    mWheelSensitivity = 0.0;
+    mTouchpadInput = QVector2D();
+    mLastHmdState = XrDeviceState{};
+    resetHelperVariables();
+}
+
+bool PicoHMDSimulator::submitAutomatedPose(const QVector3D& position,
+                                          const QQuaternion& rotation,
+                                          bool stationary) {
+    if (!getConsoleAgents() || !getConsoleAgents()->picopipe ||
+        !std::isfinite(position.x()) || !std::isfinite(position.y()) ||
+        !std::isfinite(position.z()) || !std::isfinite(rotation.x()) ||
+        !std::isfinite(rotation.y()) || !std::isfinite(rotation.z()) ||
+        !std::isfinite(rotation.scalar()) || rotation.length() <= 1e-6f) {
+        return false;
+    }
+    mHmdPosition = position;
+    mHmdRotation = rotation.normalized();
+    updateDirectionVectors();
+    resetHelperVariables();
+    sendHmdPoseToGuest(true, false, stationary);
+    return true;
+}
+
+void PicoHMDSimulator::sendHmdPoseToGuest(bool force,
+                                        bool resetDependentPose,
+                                        bool stationary) {
     // Throttle data rate to config value
     const auto currentTimestamp =
             static_cast<std::int64_t>(QDateTime::currentMSecsSinceEpoch());
-    if (currentTimestamp - mLastHmdState.pose.timestamp < kMinFrameIntervalMs) {
+    if (!force &&
+        currentTimestamp - mLastHmdState.pose.timestamp < kMinFrameIntervalMs) {
         return;
     }
     // Update pose data
+    mHmdState = XrDeviceState{};
     mHmdState.pose = SixDof{
             .type = static_cast<std::int64_t>(XrDeviceType::HEADSET),
             .timestamp = currentTimestamp,
@@ -507,14 +581,28 @@ void PicoHMDSimulator::sendHmdPoseToGuest() {
             .ry = mHmdRotation.y(),
             .rz = mHmdRotation.z(),
     };
+#if ENABLE_HANDTRACKING
+    HandRuntimeConfig::setHmdPos(mHmdPosition.x(), mHmdPosition.y(), mHmdPosition.z());
+    HandRuntimeConfig::setHmdRot(mHmdRotation.scalar(), mHmdRotation.x(), mHmdRotation.y(), mHmdRotation.z());
+    if (resetDependentPose) {
+        HandRuntimeConfig::setPointerDepthLeft(0.5);
+        HandRuntimeConfig::setPointerDepthRight(0.5);
+    }
+#endif
     // Update Imu state
-    updateImuState();
+    if (!stationary && mLastHmdState.pose.timestamp > 0 &&
+        currentTimestamp > mLastHmdState.pose.timestamp) {
+        updateImuState();
+    }
     // Send Hmd state to guest
     getConsoleAgents()->picopipe->sendGuestPicoemuContents(
             "emusixdof", reinterpret_cast<const uint8_t*>(&mHmdState),
             sizeof(mHmdState));
     // record history state
     mLastHmdState = mHmdState;
+    if (!resetDependentPose) {
+        return;
+    }
     // 更新手柄或者眼睛位置
     if (mCommandHandle->trackingMode() == TrackingMode::CONTROLLER_TRACKING) {
         mCommandHandle->controllerSimulator()->resetControllerPose();

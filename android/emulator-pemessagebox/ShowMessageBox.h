@@ -26,6 +26,7 @@
 #pragma once
 
 #include <string>
+#include <vector>
 
 struct EmuMessageBox {
     enum class Icon {
@@ -51,12 +52,17 @@ struct EmuMessageBox {
      * @param text The message text to be displayed in the message box
      * @param title The title of the message box
      * @param icon The icon to be displayed in the message box
+     * @param textArgs Arguments used to replace placeholders in the message text
      * @return The result of the message box (e.g., user choice)
      */
     static Button show(std::string text,
                        std::string title = "Tip",
-                       Icon icon = Icon::NoIcon);
+                       Icon icon = Icon::NoIcon,
+                       std::vector<std::string> textArgs = {});
 
+    static void configureInteractiveErrorDialog(int argc,
+                                                char** argv,
+                                                bool noQt = false);
 
     /**
      * Displays a message box with the specified text and title

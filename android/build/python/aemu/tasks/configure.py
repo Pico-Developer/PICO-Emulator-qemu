@@ -53,11 +53,15 @@ class ConfigureTask(BuildTask):
         crash: str,
         configuration: str,
         build_number: str,
+        product_component: str,
+        pdm_build_number: str,
         webengine: bool,
         gfxstream: bool,
         gfxstream_only: bool,
         sanitizer: List[str],
         options: List[str],
+        package_qemu_system_aarch64_headless: bool,
+        package_netsim: bool,
         ccache: str,
         thread_safety: bool,
         dist: str,
@@ -87,6 +91,8 @@ class ConfigureTask(BuildTask):
         self.add_option(
             "CMAKE_TOOLCHAIN_FILE", self.toolchain.cmake_toolchain()
         ).add_option("OPTION_SDK_TOOLS_BUILD_NUMBER", build_number).add_option(
+            "OPTION_PRODUCT_COMPONENT", product_component
+        ).add_option("OPTION_PDM_BUILD_NUMBER", pdm_build_number).add_option(
             "Python_EXECUTABLE", sys.executable
         )
 
@@ -107,16 +113,24 @@ class ConfigureTask(BuildTask):
         if sanitizer:
             self.add_option("OPTION_ASAN", ",".join(sanitizer))
 
+        if package_qemu_system_aarch64_headless:
+            self.with_package_qemu_system_aarch64_headless()
+
+        if package_netsim:
+            self.with_package_netsim()
+
         if gfxstream_only:
             self.cmake_cmd.append(aosp / "hardware" / "google" / "gfxstream")
         else:
             self.cmake_cmd.append(aosp / "external" / "qemu")
 
-        self._add_sdk_revision(aosp)
-        self.env = get_default_environment(aosp, self.toolchain.visual_studio_version())
+        release_patch = self._add_sdk_revision(aosp)
+        logging.info(f"release_patch: {release_patch}")
+        self.env = get_default_environment(
+            aosp, self.toolchain.visual_studio_version(), release_patch
+        )
         self.log_dir = Path(dist or destination) / "testlogs"
         self.destination = Path(destination)
-
         self.add_option("OPTION_TEST_LOGS", self.log_dir.absolute())
 
         self.with_features(aosp, features)
@@ -149,8 +163,13 @@ class ConfigureTask(BuildTask):
                     revision = value.strip()
                 if key == "Pkg.IsRelease":
                     isRelease = value.strip()
+        custom_revision = os.environ.get("EMULAOTR_CUSTOM_VERSION")
+        if custom_revision:
+            logging.info("EMULAOTR_CUSTOM_VERSION: %s", custom_revision)
+            revision = custom_revision
         self.add_option("OPTION_SDK_TOOLS_REVISION", revision)
         self.add_option("OPTION_VERSION_IS_RELEASE_PATCH", isRelease)
+        return isRelease
 
     def _find_ccache(self, aosp: Path, cache: str()):
         """Locates the cache executable as a posix path"""
@@ -189,6 +208,12 @@ class ConfigureTask(BuildTask):
     def with_thread_safety(self):
         return self.add_option("OPTION_CLANG_THREAD_SAFETY_CHECKS", True)
 
+    def with_package_qemu_system_aarch64_headless(self):
+        return self.add_option("OPTION_PACKAGE_QEMU_SYSTEM_AARCH64_HEADLESS", True)
+
+    def with_package_netsim(self):
+        return self.add_option("OPTION_PACKAGE_NETSIM", True)
+
     def with_options(self, raw_options):
         if raw_options:
             self.cmake_cmd += [f"-D{x}" for x in raw_options]
@@ -214,6 +239,46 @@ class ConfigureTask(BuildTask):
             self.log_dir.mkdir(exist_ok=True, parents=True)
             logging.info("Copy %s --> %s", log_path, self.log_dir / log_path.name)
             shutil.copyfile(log_path.absolute(), self.log_dir / log_path.name)
+
+    def _get_config_signature(self) -> str:
+        """Get a signature of the current CMake configuration."""
+        if not self.cmake_cmd:
+            return ""
+        cmd_parts = [str(part) for part in self.cmake_cmd]
+        return "\n".join(cmd_parts)
+
+    def _get_rerun_dependencies(self) -> list:
+        """Get the list of files that trigger reconfiguration from build.ninja."""
+        build_ninja = self.destination / "build.ninja"
+        if not build_ninja.exists():
+            return []
+
+        dependencies = []
+        rerun_cmake_prefix = "build build.ninja: RERUN_CMAKE"
+        with open(build_ninja, "r", encoding="utf-8") as f:
+            for line in f:
+                if line.startswith(rerun_cmake_prefix):
+                    parts = line.split("|")
+                    if len(parts) >= 2:
+                        deps_part = parts[1]
+                        if "||" in deps_part:
+                            deps_str = deps_part.split("||")[0]
+                        else:
+                            deps_str = deps_part
+                        for dep in deps_str.split():
+                            dep = dep.strip()
+                            if not dep:
+                                continue
+                            try:
+                                dep_path = Path(dep)
+                                if not dep_path.is_absolute():
+                                    dep_path = self.destination / dep_path
+                                if dep_path.exists():
+                                    dependencies.append(dep_path)
+                            except (OSError, ValueError) as e:
+                                logging.warning(f"Invalid dependency path '{dep}': {e}")
+                    break
+        return dependencies
 
     def do_run(self):
         logging.info(

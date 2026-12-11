@@ -29,8 +29,19 @@ namespace crashpad {
 namespace {
 
 void CloseStdioStream(int desired_fd, int oflag) {
+  
+#if BUILDFLAG(IS_APPLE)
+  base::ScopedFD fd;
+  if(desired_fd == STDOUT_FILENO) {
+    fd.reset(HANDLE_EINTR(open("/tmp/pico-emulator-crashpad-handler", 
+            oflag | O_NOCTTY | O_CLOEXEC | O_CREAT | O_APPEND, 0644)));
+  } else {
+    fd.reset(HANDLE_EINTR(open(_PATH_DEVNULL, oflag | O_NOCTTY | O_CLOEXEC)));
+  }
+#else
   base::ScopedFD fd(
       HANDLE_EINTR(open(_PATH_DEVNULL, oflag | O_NOCTTY | O_CLOEXEC)));
+#endif
   if (fd == desired_fd) {
     // Weird, but play along.
     std::ignore = fd.release();

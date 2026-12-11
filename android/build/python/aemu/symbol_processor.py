@@ -55,7 +55,8 @@ def relocate_symbol_file(symbol_file, destination_directory, copy):
 
     destination = destination_directory / module.name / module.id
     destination.mkdir(exist_ok=True, parents=True)
-    destination_sym = (destination / module.name).with_suffix(".sym")
+    # Keep the full module name; with_suffix() would break both .so and .so.N names.
+    destination_sym = destination / f"{module.name}.sym"
 
     assert destination.exists(), f"Directory creation of {destination} did not succeed."
 

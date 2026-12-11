@@ -1,42 +1,116 @@
+/*
+ * QScrollAreaWindow implementation for custom container window layout, title
+ * bar, and rounded-corner behavior
+ *
+ * Copyright 2026 ByteDance Ltd. All rights reserved
+ *
+ * Permission is hereby granted, free of charge, to any person obtaining a copy
+ * of this software and associated documentation files (the "Software"), to deal
+ * in the Software without restriction, including without limitation the rights
+ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ * copies of the Software, and to permit persons to whom the Software is
+ * furnished to do so, subject to the following conditions:
+ *
+ * The above copyright notice and this permission notice shall be included in
+ * all copies or substantial portions of the Software.
+ *
+ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+ * THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+ * THE SOFTWARE.
+ */
+
 #include "qscrollareawindow.h"
 
 #include <QApplication>
-#include <QDebug>
 #include <QEvent>
+#include <QFontMetrics>
 #include <QScreen>
 #include <QStyle>
 #if QT_VERSION < 0x060000
 #include <QDesktopWidget>
 #endif
-
-static const char kWidgetMain[] = "WidgetMain";
-static const char kWidgetTitleBar[] = "WidgetTitleBar";
-static const char kBtnLogoIcon[] = "BtnLogoIcon";
-static const char kLabelTitle[] = "LabelTitle";
-static const char kVisibleProp[] = "IsVisible";
-static const char kStyleNameProp[] = "SawType";
-static const char kMaxBtnProp[] = "IsMaximum";
-#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
-static const QSize kDefaultSize(46, 32);
-static const char kWidgetMenu[] = "WinWidgetMenu";
-static const char kMinBtnName[] = "WinMinBtn";
-static const char kMaxBtnName[] = "WinMaxBtn";
-static const char kCloseBtnName[] = "WinCloseBtn";
-#elif defined(Q_OS_MAC)
-static const QSize kDefaultSize(17, 17);
-static const char kMenuHoverProp[] = "IsHovered";
-static const char kWidgetMenu[] = "MacWidgetMenu";
-static const char kMinBtnName[] = "MacMinBtn";
-static const char kMaxBtnName[] = "MacMaxBtn";
-static const char kCloseBtnName[] = "MacCloseBtn";
+#if defined(Q_OS_WIN)
+#ifndef NOMINMAX
+#define NOMINMAX
 #endif
+#include <windows.h>
+#endif
+
+namespace {
+void repolish(QWidget* widget) {
+    if (!widget) {
+        return;
+    }
+    widget->style()->unpolish(widget);
+    widget->style()->polish(widget);
+}
+
+#if defined(Q_OS_WIN)
+using DwmSetWindowAttributeFn = HRESULT(WINAPI*)(HWND, DWORD, LPCVOID, DWORD);
+constexpr DWORD kDwmwaWindowCornerPreference = 33;
+constexpr DWORD kDwmwcpDoNotRound = 1;
+constexpr DWORD kDwmwcpRound = 2;
+
+void setRoundedCornersWin(HWND hwnd, bool enabled) {
+    if (!hwnd) {
+        return;
+    }
+
+    static DwmSetWindowAttributeFn fn = []() -> DwmSetWindowAttributeFn {
+        HMODULE dwmApi = ::LoadLibraryW(L"dwmapi.dll");
+        if (!dwmApi) {
+            return nullptr;
+        }
+        return reinterpret_cast<DwmSetWindowAttributeFn>(
+                ::GetProcAddress(dwmApi, "DwmSetWindowAttribute"));
+    }();
+
+    if (!fn) {
+        return;
+    }
+
+    const DWORD pref = enabled ? kDwmwcpRound : kDwmwcpDoNotRound;
+    fn(hwnd, kDwmwaWindowCornerPreference, &pref, sizeof(pref));
+}
+#endif
+
+constexpr char kWidgetMain[] = "WidgetMain";
+constexpr char kWidgetTitleBar[] = "WidgetTitleBar";
+constexpr char kBtnLogoIcon[] = "BtnLogoIcon";
+constexpr char kLabelTitle[] = "LabelTitle";
+constexpr char kVisibleProp[] = "IsVisible";
+constexpr char kStyleNameProp[] = "SawType";
+constexpr char kMaxBtnProp[] = "IsMaximum";
+#if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
+const QSize kDefaultSize(46, 32);
+constexpr char kWidgetMenu[] = "WinWidgetMenu";
+constexpr char kMinBtnName[] = "WinMinBtn";
+constexpr char kMaxBtnName[] = "WinMaxBtn";
+constexpr char kCloseBtnName[] = "WinCloseBtn";
+#elif defined(Q_OS_MAC)
+const QSize kDefaultSize(17, 17);
+constexpr char kMenuHoverProp[] = "IsHovered";
+constexpr char kWidgetMenu[] = "MacWidgetMenu";
+constexpr char kMinBtnName[] = "MacMinBtn";
+constexpr char kMaxBtnName[] = "MacMaxBtn";
+constexpr char kCloseBtnName[] = "MacCloseBtn";
+#endif
+}  // namespace
 
 QScrollAreaWindow::QScrollAreaWindow(QWidget* parent) : QScrollArea(parent) {
     setWidgetResizable(true);
     setFrameShape(QFrame::NoFrame);
     setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    setAttribute(Qt::WA_StyledBackground, true);
 
+    // This widget acts as the "container window" for the UI. We keep the title
+    // bar as a normal widget so we can implement custom dragging/resizing and
+    // rounded corners consistently across platforms.
     init();
     setupLayout();
     setMinimumSize(10, 10);
@@ -45,7 +119,15 @@ QScrollAreaWindow::QScrollAreaWindow(QWidget* parent) : QScrollArea(parent) {
     installEventFilter(this);
     setWindowIcon(QIcon(":/pico-dark/window_icon"));
 
+    mUpdateCoalesceTimer.setSingleShot(true);
+    connect(&mUpdateCoalesceTimer, &QTimer::timeout, this,
+            &QScrollAreaWindow::performWindowUpdate);
+
+    // Installs frameless move/resize handling on this scroll area and its
+    // descendants. The helper is responsible for edge/corner resizing, title
+    // bar dragging, and maximize/restore toggling.
     mFramelessHelper = new QFramelessHelper(this, true, this);
+    mFramelessHelper->setPadding(8);
     mFramelessHelper->setTitleBar(mWidgetTitleBar);
     connect(mFramelessHelper, &QFramelessHelper::maximizedChanged, this,
             &QScrollAreaWindow::onMaximizedChanged);
@@ -67,11 +149,37 @@ QScrollAreaWindow::QScrollAreaWindow(const QString& title,
 }
 #endif
 
-QScrollAreaWindow::~QScrollAreaWindow() {}
+void QScrollAreaWindow::applyMaximizedStyle(bool maximized) {
+    if (mBtnMenuMax) {
+        mBtnMenuMax->setProperty(kMaxBtnProp, maximized);
+        repolish(mBtnMenuMax);
+    }
+
+    if (mBtnMenuClose) {
+        mBtnMenuClose->setProperty(kMaxBtnProp, maximized);
+        repolish(mBtnMenuClose);
+    }
+
+    if (mWidgetTitleBar) {
+        mWidgetTitleBar->setProperty(kMaxBtnProp, maximized);
+        repolish(mWidgetTitleBar);
+    }
+
+    if (mWidgetMain) {
+        mWidgetMain->setProperty(kMaxBtnProp, maximized);
+        repolish(mWidgetMain);
+    }
+
+    ensurePolished();
+    update();
+}
 
 void QScrollAreaWindow::setSizePolicy(QWidget* w,
                                       QSizePolicy::Policy h,
                                       QSizePolicy::Policy v) {
+    if (!w) {
+        return;
+    }
     QSizePolicy sizePolicy(h, v);
     sizePolicy.setHorizontalStretch(0);
     sizePolicy.setVerticalStretch(0);
@@ -135,12 +243,11 @@ void QScrollAreaWindow::setupMenuLayout() {
     mWidgetMenu->setObjectName(kWidgetMenu);
     mWidgetMenu->setProperty(kStyleNameProp, kWidgetMenu);
     mWidgetMenu->setMinimumSize(QSize(0, 0));
-    mWidgetMenu->setMaximumSize(QSize(16777215, 16777215));
+    mWidgetMenu->setMaximumSize(QSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX));
     mWidgetMenu->installEventFilter(this);
     setSizePolicy(mWidgetMenu, QSizePolicy::Preferred, QSizePolicy::Preferred);
 
-    QHBoxLayout* menuLayout = new QHBoxLayout;
-    mWidgetMenu->setLayout(menuLayout);
+    QHBoxLayout* menuLayout = new QHBoxLayout(mWidgetMenu);
 #if defined(Q_OS_WIN) || defined(Q_OS_LINUX)
     menuLayout->setSpacing(0);
     menuLayout->setContentsMargins(0, 0, 0, 0);
@@ -161,13 +268,12 @@ void QScrollAreaWindow::setupTitleBarLayout() {
     mWidgetTitleBar->setObjectName(kWidgetTitleBar);
     mWidgetTitleBar->setProperty(kStyleNameProp, kWidgetTitleBar);
     mWidgetTitleBar->setMinimumSize(QSize(0, 32));
-    mWidgetTitleBar->setMaximumSize(QSize(16777215, 32));
+    mWidgetTitleBar->setMaximumSize(QSize(QWIDGETSIZE_MAX, 32));
     setSizePolicy(mWidgetTitleBar, QSizePolicy::Preferred, QSizePolicy::Fixed);
 
-    QHBoxLayout* titleBarLayout = new QHBoxLayout;
+    QHBoxLayout* titleBarLayout = new QHBoxLayout(mWidgetTitleBar);
     titleBarLayout->setSpacing(10);
-    titleBarLayout->setContentsMargins(2, 0, 0, 2);
-    mWidgetTitleBar->setLayout(titleBarLayout);
+    titleBarLayout->setContentsMargins(2, 0, 2, 0);
 
 #if defined(Q_OS_WIN)
     titleBarLayout->addWidget(mBtnLogo);
@@ -195,17 +301,17 @@ void QScrollAreaWindow::setupMainLayout() {
     mWidgetMain = new QWidget;
     mWidgetMain->setObjectName(kWidgetMain);
     mWidgetMain->setProperty(kStyleNameProp, kWidgetMain);
+    mWidgetMain->setAttribute(Qt::WA_StyledBackground, true);
 
-    QVBoxLayout* mainLayout = new QVBoxLayout;
+    QVBoxLayout* mainLayout = new QVBoxLayout(mWidgetMain);
     mainLayout->setSpacing(0);
-    mainLayout->setContentsMargins(2, 2, 2, 2);
-    mainLayout->setStretch(0, 1);
-    mainLayout->setStretch(1, 1000);
-    mainLayout->addWidget(mWidgetTitleBar);
-    mWidgetCentral = new QWidget;  // Just placeholder
-    mainLayout->addWidget(mWidgetCentral);
-    mainLayout->addStretch();
-    mWidgetMain->setLayout(mainLayout);
+    mainLayout->setContentsMargins(0, 0, 0, 0);
+    mainLayout->addWidget(mWidgetTitleBar, 0);
+    mWidgetCentral = new QWidget;
+    setSizePolicy(mWidgetCentral, QSizePolicy::Expanding,
+                  QSizePolicy::Expanding);
+    mainLayout->addWidget(mWidgetCentral, 1);
+    mainLayout->addStretch(0);
 }
 
 void QScrollAreaWindow::setupLayout() {
@@ -218,11 +324,13 @@ void QScrollAreaWindow::setupLayout() {
 void QScrollAreaWindow::setQtStyleSheet() {
     QStringList qss;
     qss << "QScrollArea{background-color:#232426;}";
-    qss << "#WidgetMain{background-color:#232426;border-radius:8px;}";
+    qss << "QScrollArea QWidget#qt_scrollarea_viewport{background-color:"
+           "#232426;}";
+    qss << "#WidgetMain{background-color:#232426;border-radius:9px;}";
     qss << "#WidgetMain[IsMaximum=true]{border-radius:0px;}";
     qss << "#WidgetTitleBar{background-color:#232426;}";
-    qss << "#WidgetTitleBar{border-top-left-radius:8px;}";
-    qss << "#WidgetTitleBar{border-top-right-radius:8px;}";
+    qss << "#WidgetTitleBar{border-top-left-radius:9px;}";
+    qss << "#WidgetTitleBar{border-top-right-radius:9px;}";
     qss << "#WidgetTitleBar[IsMaximum=true]{border-radius:0px;}";
     qss << "#LabelTitle{font-size:13px;font-weight:500;color:#ffffff;}";
     qss << "QPushButton{background-color:#232426; border:0px;}";
@@ -270,31 +378,22 @@ void QScrollAreaWindow::onBtnMenuMaxClicked() {
 }
 
 void QScrollAreaWindow::onBtnMenuCloseClicked() {
-    this->close();
+    closeWindow();
 }
 
 void QScrollAreaWindow::onMaximizedChanged(bool max) {
+    // Capture the visual state first so style, geometry restore, and window
+    // corner updates all observe the same maximize flag.
+    syncMaximizedState(max);
     if (max) {
-        mWindowLastRect = this->geometry();
         this->showWindowMaximized();
     } else {
         this->showWindowNormal();
-        this->setGeometry(mWindowLastRect);
+        if (mWindowLastRect.isValid()) {
+            this->setGeometry(mWindowLastRect);
+        }
     }
-
-    mBtnMenuMax->setProperty(kMaxBtnProp, max);
-    mBtnMenuMax->style()->unpolish(mBtnMenuMax);
-    mBtnMenuMax->style()->polish(mBtnMenuMax);
-
-    mWidgetTitleBar->setProperty(kMaxBtnProp, max);
-    mWidgetTitleBar->style()->unpolish(mWidgetTitleBar);
-    mWidgetTitleBar->style()->polish(mWidgetTitleBar);
-
-    mWidgetMain->setProperty(kMaxBtnProp, max);
-    mWidgetMain->style()->unpolish(mWidgetMain);
-    mWidgetMain->style()->polish(mWidgetMain);
-    ensurePolished();
-    this->update();
+    requestWindowUpdate();
 }
 
 bool QScrollAreaWindow::eventFilter(QObject* watched, QEvent* event) {
@@ -321,13 +420,33 @@ bool QScrollAreaWindow::eventFilter(QObject* watched, QEvent* event) {
         polishButtons();
     }
 #elif defined(Q_OS_WIN)
-    if (QEvent::WindowIconChange == event->type()) {
+    if (watched == this && QEvent::WindowIconChange == event->type()) {
         updateWindowIcon(this->windowIcon());
     }
 #endif
-    if (QEvent::Resize == event->type() ||
-        QEvent::WindowTitleChange == event->type()) {
+    if (watched == this && QEvent::Show == event->type()) {
+        // Apply the initial corner preference before the first interactive
+        // updates so the window does not briefly appear with stale corners.
+        applyWindowCornerPreference();
+    }
+
+    if (watched == this &&
+        (QEvent::Move == event->type() || QEvent::Resize == event->type())) {
+        if (!mIsMaximized) {
+            mWindowLastRect = geometry();
+        }
+        if (isVisible()) {
+            requestWindowUpdate();
+        }
+    }
+
+    if (watched == this && (QEvent::Resize == event->type() ||
+                            QEvent::WindowTitleChange == event->type())) {
         updateWindowTitle(this->windowTitle());
+    }
+
+    if (watched == this && QEvent::MouseButtonRelease == event->type()) {
+        requestWindowUpdate();
     }
 
     return QScrollArea::eventFilter(watched, event);
@@ -349,16 +468,31 @@ void QScrollAreaWindow::updateWindowTitle(const QString& text) {
         return;
     }
 
-    int maxWidth = this->width() - 140;
+    const int maxWidth = std::max(0, width() - 140);
     QFontMetrics fm(mLabelTitle->font());
     QString newText = fm.elidedText(text, Qt::ElideRight, maxWidth);
     mLabelTitle->setText(newText);
 }
 
 void QScrollAreaWindow::setCentralWidget(QWidget* widget) {
-    auto layout = (QVBoxLayout*)mWidgetMain->layout();
-    layout->replaceWidget(mWidgetCentral, widget);
-    mWidgetCentral->hide();
+    if (!widget || widget == mWidgetCentral || !mWidgetMain) {
+        return;
+    }
+
+    QVBoxLayout* layout = qobject_cast<QVBoxLayout*>(mWidgetMain->layout());
+    if (!layout) {
+        return;
+    }
+
+    QWidget* oldCentral = mWidgetCentral;
+    if (oldCentral) {
+        layout->replaceWidget(oldCentral, widget);
+        oldCentral->hide();
+    } else {
+        layout->addWidget(widget);
+    }
+    layout->setStretchFactor(widget, 1);
+    widget->show();
     mWidgetCentral = widget;
 }
 
@@ -368,4 +502,50 @@ void QScrollAreaWindow::showWindowMaximized() {
 
 void QScrollAreaWindow::showWindowNormal() {
     this->showNormal();
+}
+
+void QScrollAreaWindow::closeWindow() {
+    this->close();
+}
+
+void QScrollAreaWindow::syncMaximizedState(bool maximized) {
+    if (maximized && !mIsMaximized) {
+        // Preserve the last normal geometry so a custom restore returns to the
+        // exact pre-maximize bounds instead of relying on the platform state.
+        mWindowLastRect = geometry();
+    }
+
+    mIsMaximized = maximized;
+    applyMaximizedStyle(maximized);
+}
+
+void QScrollAreaWindow::applyWindowCornerPreference() {
+#if defined(Q_OS_WIN)
+    // Use DWM window corner preference when available (Windows 11+). This
+    // avoids layered windows and plays well with native child surfaces.
+    const bool shouldRound = !mIsMaximized;
+    if (mHasAppliedCornerPreference && mAppliedRoundedCorners == shouldRound) {
+        return;
+    }
+    setRoundedCornersWin(reinterpret_cast<HWND>(winId()), shouldRound);
+    mHasAppliedCornerPreference = true;
+    mAppliedRoundedCorners = shouldRound;
+#endif
+}
+
+void QScrollAreaWindow::requestWindowUpdate() {
+    if (!mUpdateCoalesceTimer.isActive()) {
+        // Coalesce bursts of move/resize notifications into one repaint and
+        // one DWM corner-preference update on the next event-loop turn.
+        mUpdateCoalesceTimer.start(0);
+    }
+}
+
+void QScrollAreaWindow::performWindowUpdate() {
+    applyWindowCornerPreference();
+    if (QWidget* vp = viewport()) {
+        vp->update();
+    } else {
+        update();
+    }
 }

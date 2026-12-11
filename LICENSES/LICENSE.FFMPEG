@@ -1,4 +1,25 @@
 
+FFmpeg license scope
+===================
+
+The distributed FFmpeg library configurations enable GPL components and libx264.
+These linked builds must not be described as LGPL-only. GPL version 2 or later
+applies to the GPL-enabled FFmpeg builds; retain the original LGPL notices for
+the files that remain under LGPL version 2.1 or later.
+
+The full distribution material is in NOTICE.FFMPEG, GPL-2.0 and LGPL-2.1.
+Linked libx264 and libvpx have their own notices in NOTICE.X264 and
+LICENSE.VPX respectively.
+
+The common prebuilt repository's LICENSES/FFMPEG.md describes the per-platform
+version evidence and corresponding-source requirements. A single upstream
+archive is not the corresponding source for every platform. Distributors must
+provide the exact corresponding source, changes and build materials required
+by the applicable licenses.
+
+Original LGPL notice (for the LGPL-covered source files)
+-------------------------------------------------------
+
 This software uses libraries from the FFmpeg project under the LGPLv2.1
 ----
 Licensed under the GNU LIBRARY GENERAL PUBLIC LICENSE, Version 2.1 (the "License");

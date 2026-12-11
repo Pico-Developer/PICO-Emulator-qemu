@@ -80,16 +80,16 @@ EmulatorOverlay::EmulatorOverlay(EmulatorQtWindow* window,
     mFlashAnimation.setStartValue(250);
     mFlashAnimation.setEndValue(0);
     mFlashAnimation.setEasingCurve(QEasingCurve::Linear);
-    QObject::connect(&mFlashAnimation, SIGNAL(finished()), this,
-                     SLOT(slot_flashAnimationFinished()));
-    QObject::connect(&mFlashAnimation, SIGNAL(valueChanged(QVariant)), this,
-                     SLOT(slot_flashAnimationValueChanged(QVariant)));
+    QObject::connect(&mFlashAnimation, &QVariantAnimation::finished, this,
+                     &EmulatorOverlay::slot_flashAnimationFinished);
+    QObject::connect(&mFlashAnimation, &QVariantAnimation::valueChanged, this,
+                     &EmulatorOverlay::slot_flashAnimationValueChanged);
 
     mTouchPointAnimation.setStartValue(0);
     mTouchPointAnimation.setEndValue(250);
     mTouchPointAnimation.setEasingCurve(QEasingCurve::OutQuint);
-    QObject::connect(&mTouchPointAnimation, SIGNAL(valueChanged(QVariant)),
-                     this, SLOT(slot_animationValueChanged(QVariant)));
+    QObject::connect(&mTouchPointAnimation, &QVariantAnimation::valueChanged,
+                     this, &EmulatorOverlay::slot_animationValueChanged);
 }
 
 EmulatorOverlay::~EmulatorOverlay() {}

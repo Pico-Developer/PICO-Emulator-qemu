@@ -1,4 +1,5 @@
 prebuilt(FFMPEG)
+
 # This file defines android-emu library
 
 # This is a minimal emu-android library needed to start the emulator. - It has a
@@ -45,13 +46,6 @@ android_target_link_libraries(
 android_target_link_libraries(
   android-emu-launch windows PRIVATE emulator-libusb ole32::ole32
                                      setupapi::setupapi mfuuid::mfuuid)
-
-
-# include obfuscator.cmake
-include(./obfuscator.cmake)
-
-# setup string obfuscation
-setup_string_obfuscation()
 
 # This is the set of sources that are common in both the shared libary and the
 # archive. We currently have to split them up due to dependencies on external
@@ -245,6 +239,7 @@ target_link_libraries(
   android-emu
   PRIVATE android-emu-base-headers qemu-host-common-headers
   PUBLIC 
+         android-emu-messagebox
          FFMPEG::FFMPEG
          emulator-libext4_utils
          android-emu-avd
@@ -360,6 +355,13 @@ target_include_directories(
 target_compile_options(
   android-emu PRIVATE -Wno-invalid-constexpr -Wno-return-type-c-linkage
                       -fvisibility=default PUBLIC -Wno-return-type-c-linkage)
+
+if(DARWIN_AARCH64 AND OPTION_VERSION_IS_RELEASE_PATCH EQUAL 1)
+  target_compile_options(android-emu PRIVATE
+    -mllvm -byteguard-cfg=${CMAKE_CURRENT_SOURCE_DIR}/android/byteguard.cfg
+  )
+endif()
+
 
 android_target_compile_options(
   android-emu linux-x86_64 PRIVATE -idirafter
@@ -625,7 +627,6 @@ if(NOT LINUX_AARCH64)
       android/emulation/AdbHostServer_unittest.cpp
       android/emulation/AdbHub_unittest.cpp
       android/emulation/AdbMessageSniffer_unittest.cpp
-      android/emulation/address_space_graphics_unittests.cpp
       android/emulation/address_space_host_memory_allocator_unittests.cpp
       android/emulation/address_space_shared_slots_host_memory_allocator_unittests.cpp
       android/emulation/ComponentVersion_unittest.cpp

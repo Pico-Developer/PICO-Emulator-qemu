@@ -1,14 +1,3 @@
-// Copyright (C) 2017 The Android Open Source Project
-//
-// This software is licensed under the terms of the GNU General Public
-// License version 2, as published by the Free Software Foundation, and
-// may be copied, distributed, and modified under those terms.
-//
-// This program is distributed in the hope that it will be useful,
-// but WITHOUT ANY WARRANTY; without even the implied warranty of
-// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-// GNU General Public License for more details.
-
 #include "windows.h"
 #include <stdbool.h>
 
@@ -21,7 +10,7 @@ typedef int WINBOOL;
 #if !defined(NTDDI_WIN10_CO)
 
 #include "./whpx-headers/WinHvPlatformDefs.h"
-
+#if !defined(DOORBELL)
 typedef struct WHV_DOORBELL_MATCH_DATA {
     WHV_GUEST_PHYSICAL_ADDRESS GuestAddress;
     UINT64 Value;
@@ -30,13 +19,15 @@ typedef struct WHV_DOORBELL_MATCH_DATA {
     UINT32 MatchOnLength:1;
     UINT32 Reserved:30;
 } WHV_DOORBELL_MATCH_DATA;
-
+#define DOORBELL
+#endif
 #endif
 
 #include <WinHvPlatform.h>
 #include <WinHvEmulation.h>
 
-#define WHV_E_UNKNOWN_PROPERTY 0x80370302
+#define WHV_E_UNKNOWN_PROPERTY 0x80370302L
+#define WHV_E_INSUFFICIENT_BUFFER 0x80370301L
 
 #ifndef WHP_DISPATCH_H
 #define WHP_DISPATCH_H
@@ -58,6 +49,8 @@ typedef struct WHV_DOORBELL_MATCH_DATA {
   X(HRESULT, WHvCancelRunVirtualProcessor, (WHV_PARTITION_HANDLE Partition, UINT32 VpIndex, UINT32 Flags)) \
   X(HRESULT, WHvGetVirtualProcessorRegisters, (WHV_PARTITION_HANDLE Partition, UINT32 VpIndex, const WHV_REGISTER_NAME* RegisterNames, UINT32 RegisterCount, WHV_REGISTER_VALUE* RegisterValues)) \
   X(HRESULT, WHvSetVirtualProcessorRegisters, (WHV_PARTITION_HANDLE Partition, UINT32 VpIndex, const WHV_REGISTER_NAME* RegisterNames, UINT32 RegisterCount, const WHV_REGISTER_VALUE* RegisterValues)) \
+  X(HRESULT, WHvGetVirtualProcessorXsaveState, (WHV_PARTITION_HANDLE Partition, UINT32 VpIndex, VOID *Buffer, UINT32 BufferSizeInBytes, UINT32 *BytesWritten)) \
+  X(HRESULT, WHvSetVirtualProcessorXsaveState, (WHV_PARTITION_HANDLE Partition, UINT32 VpIndex, const VOID *Buffer, UINT32 BufferSizeInBytes)) \
 
 
 #define LIST_WINHVEMULATION_FUNCTIONS(X) \
@@ -72,7 +65,15 @@ typedef struct WHV_DOORBELL_MATCH_DATA {
  * on all versions and are not critical for basic functionality.
  */
  #define LIST_WINHVPLATFORM_FUNCTIONS_SUPPLEMENTAL(X) \
-  X(HRESULT, WHvSuspendPartitionTime, (WHV_PARTITION_HANDLE Partition))
+  X(HRESULT, WHvSuspendPartitionTime, (WHV_PARTITION_HANDLE Partition)) \
+  X(HRESULT, WHvRequestInterrupt, (WHV_PARTITION_HANDLE Partition, \
+        WHV_INTERRUPT_CONTROL* Interrupt, UINT32 InterruptControlSize)) \
+  X(HRESULT, WHvGetVirtualProcessorInterruptControllerState2, \
+        (WHV_PARTITION_HANDLE Partition, UINT32 VpIndex, PVOID State, \
+         UINT32 StateSize, UINT32* WrittenSize)) \
+  X(HRESULT, WHvSetVirtualProcessorInterruptControllerState2, \
+        (WHV_PARTITION_HANDLE Partition, UINT32 VpIndex, PVOID State, \
+         UINT32 StateSize)) \
 
 #define WHP_DEFINE_TYPE(return_type, function_name, signature) \
     typedef return_type (WINAPI *function_name ## _t) signature;

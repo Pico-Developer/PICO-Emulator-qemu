@@ -27,6 +27,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+// Define FOURCC values for libyuv
+#define FOURCC_NV12 0x3231564e  // 'NV12'
+
 #define  E(...)    derror(__VA_ARGS__)
 #define  W(...)    dwarning(__VA_ARGS__)
 #define  D(...)    VERBOSE_PRINT(camera,__VA_ARGS__)
@@ -1751,6 +1754,8 @@ static uint32_t pixel_format_to_libyuv(uint32_t pixel_format) {
         case V4L2_PIX_FMT_YUNV:
         case V4L2_PIX_FMT_V422:
             return V4L2_PIX_FMT_YUYV;
+        case V4L2_PIX_FMT_NV12:
+            return FOURCC_NV12;
     }
 
     return pixel_format;
@@ -1982,13 +1987,10 @@ int convert_to_i420(const void* src_frame,
         const uint32_t src_format = pixel_format_to_libyuv(pixel_format);
         int crop_width;
         int crop_height;
-        if (rotation == 90 || rotation == 270) {
-            crop_width = dst_height;
-            crop_height = dst_width;
-        } else {
-            crop_width = dst_width;
-            crop_height = dst_height;
-        }
+        // crop_width and crop_height should not exceed original source size
+        // regardless of rotation
+        crop_width = src_width;
+        crop_height = src_height;
 
         int result = ConvertToI420(src_frame,               // src_frame
                                    framebuffer_size,        // src_size
@@ -2033,26 +2035,13 @@ int convert_frame_fast(const void* src_frame,
         int rotated_width = 0;
         int rotated_height = 0;
         if (rotation == 1 || rotation == 3) {
-            // Require rotation and cropping.
-            // We want to crop as little as possible.
-            if (src_height * result_height > src_width * result_width) {
-                rotated_height = src_width;
-                rotated_width = rotated_height * result_width / result_height;
-            } else {
-                rotated_width = src_height;
-                rotated_height = rotated_width * result_height / result_width;
-            }
+            // Rotation by 90 or 270 degrees, so swap width and height.
+            rotated_width = src_height;
+            rotated_height = src_width;
         } else {
-            if (src_width * result_height > src_height * result_width) {
-                // Source aspect ratio is larger than result aspect ratio,
-                // thus crop the width.
-                rotated_height = src_height;
-                rotated_width = rotated_height * result_width / result_height;
-            } else {
-                // Otherwise, crop the height.
-                rotated_width = src_width;
-                rotated_height = rotated_width * result_height / result_width;
-            }
+            // No rotation, use original width and height.
+            rotated_width = src_width;
+            rotated_height = src_height;
         }
         YUVInfo rotated_info = get_yuv_info(rotated_width, rotated_height);
         size_t rotated_size =
@@ -2103,7 +2092,7 @@ int convert_frame_fast(const void* src_frame,
                                dest_v,                     // dst_v
                                result_info.u_or_v_stride,  // dst_stride_v
                                result_width,               // dst_width
-                               result_height,              // dst_v
+                               result_height,              // dst_height
                                kFilterNone);               // filtering
             if (result != 0) {
                 W("%s: Failed to resize camera frame.", __FUNCTION__);

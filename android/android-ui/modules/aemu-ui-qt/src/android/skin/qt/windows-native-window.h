@@ -16,3 +16,4 @@
 extern "C"
 #endif
 int numHeldMouseButtons();
+int getWindowObscurationState(void* hwnd);

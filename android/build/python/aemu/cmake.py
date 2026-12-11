@@ -58,16 +58,15 @@ def get_tasks(args) -> List[BuildTask]:
             crash=args.crash,
             configuration=args.config,
             build_number=args.sdk_build_number,
+            product_component=args.product_component,
+            pdm_build_number=args.pdm_build_number,
             sanitizer=args.sanitizer,
-            webengine=(
-                args.qtwebengine
-                or args.target == "darwin"
-                or args.target == "darwin_aarch64"
-                or args.target == "windows"
-            ),
+            webengine=args.qtwebengine,
             gfxstream=args.gfxstream,
             gfxstream_only=args.gfxstream_only,
             options=args.cmake_option,
+            package_qemu_system_aarch64_headless=args.package_qemu_system_aarch64_headless,
+            package_netsim=args.package_netsim,
             ccache=args.ccache,
             thread_safety=args.thread_safety,
             dist=args.dist,
@@ -171,6 +170,16 @@ def launch():
         help="The emulator sdk build number.",
     )
     parser.add_argument(
+        "--product_component",
+        default="",
+        help="Product component reported in Slardar crash context.",
+    )
+    parser.add_argument(
+        "--pdm_build_number",
+        default="",
+        help="PDM build number reported in Slardar crash context.",
+    )
+    parser.add_argument(
         "--config",
         default="release",
         choices=["debug", "release"],
@@ -226,6 +235,20 @@ def launch():
         action="append",
         help="Options that should be passed on directly to cmake. These will be passed on directly to the underlying cmake project. For example: "
         "--cmake_option WEBRTC=TRUE",
+    )
+    parser.add_argument(
+        "--package-qemu-system-aarch64-headless",
+        dest="package_qemu_system_aarch64_headless",
+        default=False,
+        action="store_true",
+        help="Build and package qemu-system-aarch64-headless.",
+    )
+    parser.add_argument(
+        "--package-netsim",
+        dest="package_netsim",
+        default=False,
+        action="store_true",
+        help="Package netsim binary.",
     )
     parser.add_argument(
         "--gfxstream",

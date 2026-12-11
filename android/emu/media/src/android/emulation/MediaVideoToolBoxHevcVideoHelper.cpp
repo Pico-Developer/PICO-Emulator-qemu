@@ -627,8 +627,8 @@ void MediaVideoToolBoxHevcVideoHelper::copyFrameToTextures() {
                 CVPixelBufferGetIOSurface(mDecodedFrame), mOutputWidth,
                 mOutputHeight};
         texFrame = mTexturePool->getTextureFrame(mOutputWidth, mOutputHeight);
-        VTB_DPRINT("ask videocore to copy to %d and %d", texFrame.Ytex,
-                   texFrame.UVtex);
+        VTB_DPRINT("ask videocore to copy to %lx and %lx", texFrame.Yimage,
+                   texFrame.UVimage);
         mTexturePool->saveDecodedFrameToTexture(
                 texFrame, &my_copy_context,
                 (void*)media_vtb_utils_nv12_updater);
@@ -641,7 +641,8 @@ void MediaVideoToolBoxHevcVideoHelper::copyFrameToTextures() {
     auto ptspair = std::make_pair(mOutputPts, mTotalFrames);
     mVtbBufferMap[ptspair] = MediaSnapshotState::FrameInfo{
             std::vector<uint8_t>(),
-            std::vector<uint32_t>{texFrame.Ytex, texFrame.UVtex},
+            std::vector<uint64_t>{texFrame.Yimage, texFrame.Yhandle, texFrame.Ysize,
+                                texFrame.UVimage, texFrame.UVhandle, texFrame.UVsize},
             (int)mOutputWidth,
             (int)mOutputHeight,
             (uint64_t)(mOutputPts),
@@ -724,7 +725,7 @@ void MediaVideoToolBoxHevcVideoHelper::copyFrameToCPU() {
 
     auto ptspair = std::make_pair(mOutputPts, mTotalFrames);
     mVtbBufferMap[ptspair] = MediaSnapshotState::FrameInfo{
-            std::vector<uint8_t>(), std::vector<uint32_t>{},
+            std::vector<uint8_t>(), std::vector<uint64_t>{},
             (int)mOutputWidth,      (int)mOutputHeight,
             (uint64_t)(mOutputPts), ColorAspects{mColorAspects}};
     mVtbBufferMap[ptspair].data.swap(mSavedDecodedFrame);

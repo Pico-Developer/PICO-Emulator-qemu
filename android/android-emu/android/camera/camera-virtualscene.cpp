@@ -20,7 +20,6 @@
 #include "android/camera/camera-format-converters.h"
 #include "android/camera/camera-virtualscene-utils.h"
 #include "android/virtualscene/VirtualSceneManager.h"
-#include "emugl/common/OpenGLDispatchLoader.h"
 
 #include <vector>
 
@@ -31,7 +30,7 @@
 
 #define VIRTUALSCENE_PIXEL_FORMAT V4L2_PIX_FMT_RGB32
 
-using namespace gfxstream::gl;
+using namespace gfxstream::host::gl;
 
 namespace android {
 namespace virtualscene {
@@ -79,7 +78,8 @@ uint32_t camera_virtualscene_preferred_format() {
 
 CameraDevice* camera_virtualscene_open(const char* name, int inp_channel) {
     RenderedCameraDevice* cd = new RenderedCameraDevice(
-        std::unique_ptr<VirtualSceneRenderer>(new VirtualSceneRenderer()));
+            std::unique_ptr<VirtualSceneRenderer>(new VirtualSceneRenderer()),
+            android::virtualscene::RenderedCameraDispatchSource::VirtualScene);
     return cd ? cd->getCameraDevice() : nullptr;
 }
 

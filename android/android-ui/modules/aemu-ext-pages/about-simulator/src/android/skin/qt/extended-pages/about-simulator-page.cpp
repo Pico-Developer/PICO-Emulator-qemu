@@ -11,6 +11,7 @@
 #include "android/console.h"
 #include "android/metrics/StudioConfig.h"           // for UpdateChannel
 #include "android/skin/qt/language-manager.h"       // for Language switch...
+#include "android/skin/qt/readonly-input-guard.h"
 #include "ui_about-simulator-page.h"
 
 AboutSimulatorPage::AboutSimulatorPage(QWidget* parent)
@@ -27,6 +28,13 @@ AboutSimulatorPage::~AboutSimulatorPage() {
 }
 
 void AboutSimulatorPage::initialize() {
+    // Strong mode to match desired UX: read-only editors should not trigger
+    // macOS IME UI.
+    installReadOnlyInputGuard(this, ReadOnlyInputGuardOptions{true, true});
+    mUi->leEmuVersionInfo->setFocusPolicy(Qt::NoFocus);
+    mUi->leAdbSnInfo->setFocusPolicy(Qt::NoFocus);
+    mUi->leOsVersionInfo->setFocusPolicy(Qt::NoFocus);
+
     auto curVersion = android::base::Version::getCurrentVersion();
     QString emuVersion = QString::fromStdString(curVersion.toString());
     emuVersion = curVersion.isValid() ? emuVersion : "Unknown";

@@ -205,6 +205,8 @@ class HandlerStarter final : public NotifyServer::DefaultInterface {
       return KERN_FAILURE;
     }
 
+    printf("DoMachNotifyPortDestroyed now common start, notify port is:%d rights is:%d\n",
+           notify, rights);
     // If CommonStart() fails, the receive right will die, and this will just
     // be called again for another try.
     CommonStart(handler_,
@@ -279,6 +281,9 @@ class HandlerStarter final : public NotifyServer::DefaultInterface {
                                          handler_restarter->notify_port_.get(),
                                          MACH_MSG_TYPE_MAKE_SEND_ONCE,
                                          &previous);
+      printf("qemu mach_port_request_notification return kr:%d, "
+              "previous port is:%d, receive_right is:%d, notify_port_ is:%d\n",
+               kr, previous, receive_right.get(), handler_restarter->notify_port_.get());
       if (kr != KERN_SUCCESS) {
         MACH_LOG(WARNING, kr) << "mach_port_request_notification";
 
@@ -420,12 +425,17 @@ class HandlerStarter final : public NotifyServer::DefaultInterface {
     NotifyServer notify_server(self);
     mach_msg_return_t mr;
     do {
+      printf("RestartThreadMain invoke run for monitor notify port:%d enter\n",
+             self->notify_port_.get());
       mr = MachMessageServer::Run(&notify_server,
                                   self->notify_port_.get(),
                                   0,
                                   MachMessageServer::kPersistent,
                                   MachMessageServer::kReceiveLargeError,
                                   kMachMessageTimeoutWaitIndefinitely);
+
+      printf("RestartThreadMain invoke run for monitor notify port:%d return mr:0x%x\n",
+             self->notify_port_.get(), mr);
       MACH_LOG_IF(ERROR, mr != MACH_MSG_SUCCESS, mr)
           << "MachMessageServer::Run";
     } while (self->notify_port_.is_valid() && mr == MACH_MSG_SUCCESS);
@@ -483,6 +493,7 @@ bool CrashpadClient::StartHandler(
     return false;
   }
 
+  printf("CrashpadClient::StartHandler set handler mach port for Monitoring crash\n");
   SetHandlerMachPort(std::move(exception_port));
   return true;
 }
@@ -545,6 +556,8 @@ void CrashpadClient::UseSystemDefaultHandler() {
   // Proceed even if SystemCrashReporterHandler() failed, setting MACH_PORT_NULL
   // to clear the current exception ports.
   if (!SetCrashExceptionPorts(system_crash_reporter_handler.get())) {
+    printf("CrashpadClient::UseSystemDefaultHandler invoke SetCrashExceptionPorts"
+           " fail set to MACH_PORT_NULL\n");
     SetCrashExceptionPorts(MACH_PORT_NULL);
   }
 }

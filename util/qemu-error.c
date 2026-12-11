@@ -187,7 +187,7 @@ static void print_loc(void)
     }
 }
 
-bool enable_timestamp_msg;
+bool enable_timestamp_msg = true;
 /*
  * Print a message to current monitor if we have one, else to stderr.
  * @report_type is the type of message: error, warning or informational.
@@ -199,13 +199,20 @@ bool enable_timestamp_msg;
 static void vreport(report_type type, const char *fmt, va_list ap)
 {
     GTimeVal tv;
+    GDateTime *datetime;
     gchar *timestr;
 
     if (enable_timestamp_msg && !cur_mon) {
         g_get_current_time(&tv);
-        timestr = g_time_val_to_iso8601(&tv);
-        error_printf("%s ", timestr);
-        g_free(timestr);
+        datetime = g_date_time_new_from_timeval_local(&tv);
+        if (datetime) {
+            timestr = g_date_time_format_iso8601(datetime);
+            if (timestr) {
+                error_printf("%s ", timestr);
+                g_free(timestr);
+            }
+            g_date_time_unref(datetime);
+        }
     }
 
     print_loc();

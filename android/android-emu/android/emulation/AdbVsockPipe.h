@@ -19,9 +19,9 @@
 #include "android/emulation/virtio_vsock_device.h"
 
 #include <atomic>
+#include <condition_variable>
 #include <memory>
 #include <mutex>
-#include <condition_variable>
 #include <queue>
 #include <thread>
 #include <vector>
@@ -103,32 +103,72 @@ public:
     };
 
 private:
+    struct CallbackState;
+    class CallbackScope;
+    struct WatcherContext;
+
     struct DataVsockCallbacks : public IVsockHostCallbacks {
-        explicit DataVsockCallbacks(AdbVsockPipe *p) : pipe(p) {}
+        explicit DataVsockCallbacks(std::shared_ptr<CallbackState> state);
         ~DataVsockCallbacks() override;
 
         void onConnect() override {}
+        void onReceive(const void* data, size_t size) override;
+        void onClose() override;
 
-        void onReceive(const void *data, size_t size) override {
-            pipe->onGuestSend(data, size);
-        }
-
-        void onClose() override {
-            pipe->onGuestClose();
-        }
-
-        bool isValid() const {
-            return streamKey;
-        }
-
-        void reset() {
-            streamKey = 0;
-        }
-
+        bool isValid() const;
+        uint64_t streamKey() const;
+        void setStreamKey(uint64_t key);
+        void reset();
         void close();
 
-        AdbVsockPipe *const pipe;
-        uint64_t streamKey = 0;
+    private:
+        std::shared_ptr<CallbackState> mState;
+        std::atomic<uint64_t> mStreamKey{0};
+    };
+
+    struct CallbackState {
+        explicit CallbackState(AdbVsockPipe* p) : pipe(p) {}
+
+        AdbVsockPipe* pipe;
+        std::mutex mutex;
+        std::condition_variable cv;
+        bool destroying = false;
+        int activeCallbacks = 0;
+    };
+
+    class CallbackScope {
+    public:
+        CallbackScope() = default;
+        CallbackScope(CallbackState* state, AdbVsockPipe* pipe);
+        ~CallbackScope();
+
+        CallbackScope(CallbackScope&& other) noexcept;
+        CallbackScope& operator=(CallbackScope&& other) noexcept;
+        CallbackScope(const CallbackScope&) = delete;
+        CallbackScope& operator=(const CallbackScope&) = delete;
+
+        explicit operator bool() const { return mPipe != nullptr; }
+        AdbVsockPipe* pipe() const { return mPipe; }
+
+    private:
+        void release();
+
+        CallbackState* mState = nullptr;
+        AdbVsockPipe* mPipe = nullptr;
+    };
+
+    struct WatcherContext {
+        explicit WatcherContext(std::shared_ptr<CallbackState> state)
+            : callbackState(std::move(state)) {}
+
+        std::atomic<android::base::Looper*> ownerLooper{nullptr};
+        std::shared_ptr<CallbackState> callbackState;
+        std::unique_ptr<android::base::Looper::FdWatch> watcher;
+        std::atomic<unsigned> desiredEvents{0};
+        std::atomic<bool> applyPosted{false};
+        std::atomic<bool> closed{false};
+        std::atomic<uint64_t> generation{0};
+        std::atomic<unsigned> appliedEvents{0};
     };
 
     friend Service;
@@ -137,8 +177,22 @@ private:
     void onHostSocketEvent(int hostFd, unsigned events);
     void onGuestSend(const void *data, size_t size);
     void onGuestClose();
+    static CallbackScope tryEnterCallback(
+            const std::shared_ptr<CallbackState>& state);
+    static bool bindWatcherOwner(
+            const std::shared_ptr<WatcherContext>& watcherContext,
+            android::base::Looper* ownerLooper);
+    static void postToWatcherOwner(
+            const std::shared_ptr<WatcherContext>& watcherContext,
+            std::function<void()> task);
+    static void applyWatcherState(
+            const std::shared_ptr<WatcherContext>& watcherContext,
+            uint64_t generation);
     void processProxyEventBits(Proxy::EventBits bits);
     void setSocket(android::base::ScopedSocket socket);
+    void updateWatcherEvents(unsigned setMask, unsigned clearMask);
+    void scheduleWatcherApply(
+            const std::shared_ptr<WatcherContext>& watcherContext);
 
     void save(base::Stream* stream) const;
     bool loadImpl(base::Stream* stream);
@@ -148,8 +202,9 @@ private:
     Service *const mService;
     android::base::ScopedSocket mSocket;
     std::unique_ptr<Proxy> mProxy;
-    std::unique_ptr<android::base::Looper::FdWatch> mSocketWatcher;
-    DataVsockCallbacks mVsockCallbacks;
+    std::shared_ptr<CallbackState> mCallbackState;
+    std::shared_ptr<WatcherContext> mWatcherContext;
+    std::shared_ptr<DataVsockCallbacks> mVsockCallbacks;
 };
 
 }  // namespace emulation

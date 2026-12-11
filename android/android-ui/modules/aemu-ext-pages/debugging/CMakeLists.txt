@@ -3,6 +3,7 @@ android_qt_lib(
   INCLUDES src
   SRC android/skin/qt/extended-pages/debugging-page.cpp
       android/skin/qt/extended-pages/debugging-page.ui
+      android/skin/qt/extended-pages/circle-tick-slider.cpp
   DEPS aemu-ui-qt-base
        android-emu
        qemu-host-common-headers

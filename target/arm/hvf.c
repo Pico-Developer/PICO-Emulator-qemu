@@ -27,11 +27,15 @@
 #include "exec/ram_addr.h"
 #include "exec/memory-remap.h"
 #include "hw/arm/virt.h"
+#include "hw/boards.h"
 #include "qemu/main-loop.h"
 #include "qemu/abort.h"
+#include "qemu/error-report.h"
 #include "strings.h"
 #include "sysemu/accel.h"
 #include "sysemu/sysemu.h"
+#include "aemu/base/logging/CLog.h"
+#include <os/object.h>
 
 #define SYSREG_OP0_SHIFT      20
 #define SYSREG_OP0_MASK       0x3
@@ -65,6 +69,9 @@
 #define SYSREG_OSLSR_EL1      SYSREG(2, 0, 1, 1, 4)
 #define SYSREG_OSDLR_EL1      SYSREG(2, 0, 1, 3, 4)
 #define SYSREG_CNTPCT_EL0     SYSREG(3, 3, 14, 0, 1)
+#define SYSREG_CNTP_TVAL_EL0  SYSREG(3, 3, 14, 2, 0)
+#define SYSREG_CNTP_CTL_EL0   SYSREG(3, 3, 14, 2, 1)
+#define SYSREG_CNTP_CVAL_EL0  SYSREG(3, 3, 14, 2, 2)
 #define SYSREG_PMCR_EL0       SYSREG(3, 3, 9, 12, 0)
 #define SYSREG_PMUSERENR_EL0  SYSREG(3, 3, 9, 14, 0)
 #define SYSREG_PMCNTENSET_EL0 SYSREG(3, 3, 9, 12, 1)
@@ -77,10 +84,11 @@
 #define SYSREG_PMCEID1_EL0    SYSREG(3, 3, 9, 12, 7)
 #define SYSREG_PMCCNTR_EL0    SYSREG(3, 3, 9, 13, 0)
 #define SYSREG_PMCCFILTR_EL0  SYSREG(3, 3, 14, 15, 7)
+/* EL2 registers */
+#define SYSREG_CNTHCTL_EL2    SYSREG(3, 4, 14, 1, 0)
+#define SYSREG_MDCCINT_EL1    SYSREG(2, 0, 0, 2, 0)
 
 static const char kHVFVcpuSyncFailed[] = "Failed to sync HVF vcpu context";
-
-#define derror(msg) do { fprintf(stderr, (msg)); } while (0)
 
 #define HVF_CHECKED_CALL(c) do { \
         int ret = c; \
@@ -93,7 +101,7 @@ static const char kHVFVcpuSyncFailed[] = "Failed to sync HVF vcpu context";
 
 #ifdef DEBUG_HVF
 #define DPRINTF(fmt, ...) \
-    do { fprintf(stdout, fmt, ## __VA_ARGS__); } while (0)
+    do { fprintf(stderr, fmt, ## __VA_ARGS__); } while (0)
 #else
 #define DPRINTF(fmt, ...) \
     do { } while (0)
@@ -113,6 +121,8 @@ void hvf_handle_io( uint16_t port, void* buffer, int direction, int size, int co
 struct hvf_state hvf_global;
 int ret_hvf_init = 0;
 static int hvf_disabled = 1;
+static bool hvf_kernel_irqchip;
+static bool hvf_nested_virt;
 
 #define HVF_MAX_SLOTS 512
 
@@ -138,6 +148,83 @@ struct hvf_accel_state {
     hvf_slot slots[HVF_MAX_SLOTS];
     int num_slots;
 };
+
+typedef enum HVFReclaimedRangeState {
+    HVF_RECLAIM_RANGE_RECLAIMING,
+    HVF_RECLAIM_RANGE_ACTIVE,
+    HVF_RECLAIM_RANGE_RESTORING,
+} HVFReclaimedRangeState;
+
+typedef struct hvf_reclaimed_range {
+    uint64_t gpa;
+    uint64_t size;
+    void *hva;
+    void *zero_hva;
+    HVFReclaimedRangeState state;
+} hvf_reclaimed_range;
+
+typedef struct hvf_restored_range {
+    uint64_t gpa;
+    uint64_t size;
+    uint64_t restore_epoch;
+} hvf_restored_range;
+
+typedef struct hvf_mapping_event {
+    const char *operation;
+    uint64_t sequence;
+    uint64_t gpa;
+    uint64_t size;
+    uint64_t hva;
+    uint64_t flags;
+    uint64_t mapping_epoch;
+    int result;
+} hvf_mapping_event;
+
+static GArray *hvf_reclaimed_ranges;
+static GArray *hvf_restored_ranges;
+static HVFReclaimStats hvf_reclaim_stats;
+#define HVF_RECLAIM_ENV "AEMU_HVF_RECLAIM"
+#define HVF_RESTORED_RANGE_LIMIT 4096
+#define HVF_VCPU_QUIESCENT_EPOCH UINT64_MAX
+#define HVF_MAPPING_EVENT_COUNT 64
+static uint64_t hvf_mapping_epoch = 1;
+static uint64_t hvf_stale_retry_count;
+static uint64_t hvf_tombstone_pressure_skip_count;
+static hvf_mapping_event hvf_mapping_events[HVF_MAPPING_EVENT_COUNT];
+static hvf_mapping_event hvf_last_external_protect;
+static uint64_t hvf_mapping_event_sequence;
+static uint64_t hvf_external_protect_count;
+static uint64_t hvf_external_protect_none_count;
+static unsigned int hvf_mapping_event_count;
+static unsigned int hvf_mapping_event_pos;
+
+static hvf_mapping_event *hvf_record_mapping_event_locked(
+        const char *operation,
+        void *hva,
+        uint64_t gpa,
+        uint64_t size,
+        uint64_t flags,
+        int result)
+{
+    hvf_mapping_event *event =
+        &hvf_mapping_events[hvf_mapping_event_pos];
+
+    *event = (hvf_mapping_event) {
+        .operation = operation,
+        .sequence = ++hvf_mapping_event_sequence,
+        .gpa = gpa,
+        .size = size,
+        .hva = (uint64_t)(uintptr_t)hva,
+        .flags = flags,
+        .mapping_epoch = atomic_load_acquire(&hvf_mapping_epoch),
+        .result = result,
+    };
+    hvf_mapping_event_pos =
+        (hvf_mapping_event_pos + 1) % HVF_MAPPING_EVENT_COUNT;
+    hvf_mapping_event_count =
+        MIN(hvf_mapping_event_count + 1, HVF_MAPPING_EVENT_COUNT);
+    return event;
+}
 
 struct hvf_migration_state {
     uint64_t ticks;
@@ -215,9 +302,12 @@ bool check_hvf_ok(int r) {
     return false;
 }
 
-void assert_hvf_ok(int r) {
-    if (check_hvf_ok(r)) return;
-
+void assert_hvf_ok_full(int r, const char *func, int line)
+{
+    if (check_hvf_ok(r)) {
+        return;
+    }
+    error_report("HVF fatal error at %s:%d (0x%x)", func, line, (unsigned)r);
     qemu_abort("HVF fatal error\n");
 }
 
@@ -414,6 +504,13 @@ int hvf_unmap_safe(uint64_t gpa, uint64_t size) {
 int hvf_protect_safe(uint64_t gpa, uint64_t size, uint64_t flags) {
     pthread_rwlock_wrlock(&mem_lock);
     int res = hv_vm_protect(gpa, size, flags);
+    hvf_last_external_protect =
+        *hvf_record_mapping_event_locked("safe_protect", NULL,
+                                         gpa, size, flags, res);
+    hvf_external_protect_count++;
+    if (!flags) {
+        hvf_external_protect_none_count++;
+    }
     pthread_rwlock_unlock(&mem_lock);
     return res;
 }
@@ -423,9 +520,634 @@ int hvf_remap_safe(void* hva, uint64_t gpa, uint64_t size, uint64_t flags) {
     int res = hv_vm_unmap(gpa, size);
     check_hvf_ok(res);
     res = hv_vm_map(hva, gpa, size, flags);
+    hvf_record_mapping_event_locked("safe_remap", hva,
+                                    gpa, size, flags, res);
     check_hvf_ok(res);
     pthread_rwlock_unlock(&mem_lock);
     return res;
+}
+
+#define HVF_RECLAIM_ALIGN 0x4000
+
+static bool hvf_reclaim_is_aligned(void *hva, uint64_t gpa, uint64_t size)
+{
+    return QEMU_IS_ALIGNED((uintptr_t)hva | gpa | size, HVF_RECLAIM_ALIGN);
+}
+
+static bool hvf_reclaim_matches_slot_locked(void *hva, uint64_t gpa,
+                                            uint64_t size)
+{
+    hvf_slot *slot;
+    uint64_t offset;
+
+    if (gpa > UINT64_MAX - size) {
+        return false;
+    }
+
+    slot = hvf_find_overlap_slot(gpa, gpa + size);
+    if (!slot || gpa < slot->start || size > slot->size) {
+        return false;
+    }
+
+    offset = gpa - slot->start;
+    if (offset > slot->size - size) {
+        return false;
+    }
+
+    return (uint8_t *)hva == (uint8_t *)slot->mem + offset;
+}
+
+static bool hvf_reclaim_enabled(void)
+{
+    static int enabled = -1;
+    const char *value;
+
+    if (enabled >= 0) {
+        return enabled;
+    }
+
+    value = getenv(HVF_RECLAIM_ENV);
+    enabled = !value || !value[0] ||
+        (!g_ascii_strcasecmp(value, "1") ||
+         !g_ascii_strcasecmp(value, "true") ||
+         !g_ascii_strcasecmp(value, "yes") ||
+         !g_ascii_strcasecmp(value, "on"));
+    return enabled;
+}
+
+static bool hvf_reclaim_ranges_overlap(uint64_t gpa, uint64_t size)
+{
+    guint i;
+
+    if (!hvf_reclaimed_ranges) {
+        return false;
+    }
+
+    for (i = 0; i < hvf_reclaimed_ranges->len; i++) {
+        hvf_reclaimed_range *range =
+            &g_array_index(hvf_reclaimed_ranges, hvf_reclaimed_range, i);
+
+        if (gpa < range->gpa + range->size && gpa + size > range->gpa) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static hvf_reclaimed_range *hvf_find_reclaimed_range(uint64_t gpa,
+                                                     guint *index)
+{
+    guint i;
+
+    if (!hvf_reclaimed_ranges) {
+        return NULL;
+    }
+
+    for (i = 0; i < hvf_reclaimed_ranges->len; i++) {
+        hvf_reclaimed_range *range =
+            &g_array_index(hvf_reclaimed_ranges, hvf_reclaimed_range, i);
+
+        if (gpa >= range->gpa && gpa < range->gpa + range->size) {
+            if (index) {
+                *index = i;
+            }
+            return range;
+        }
+    }
+    return NULL;
+}
+
+static uint64_t hvf_current_mapping_epoch(void)
+{
+    return atomic_load_acquire(&hvf_mapping_epoch);
+}
+
+static void hvf_vcpu_enter_run(CPUState *cpu)
+{
+    atomic_store_release(&cpu->hvf_reclaim_run_epoch,
+                         hvf_current_mapping_epoch());
+}
+
+static void hvf_vcpu_quiescent(CPUState *cpu)
+{
+    atomic_store_release(&cpu->hvf_reclaim_run_epoch,
+                         HVF_VCPU_QUIESCENT_EPOCH);
+}
+
+static void hvf_gc_restored_ranges_locked(void)
+{
+    uint64_t oldest_run_epoch = HVF_VCPU_QUIESCENT_EPOCH;
+    CPUState *cpu;
+    guint i;
+
+    if (!hvf_restored_ranges) {
+        return;
+    }
+
+    CPU_FOREACH(cpu) {
+        uint64_t run_epoch;
+
+        if (!cpu->created) {
+            continue;
+        }
+        run_epoch = atomic_load_acquire(&cpu->hvf_reclaim_run_epoch);
+        oldest_run_epoch = MIN(oldest_run_epoch, run_epoch);
+    }
+
+    for (i = hvf_restored_ranges->len; i > 0; i--) {
+        guint index = i - 1;
+        hvf_restored_range *range =
+            &g_array_index(hvf_restored_ranges, hvf_restored_range, index);
+
+        if (range->restore_epoch <= oldest_run_epoch) {
+            g_array_remove_index_fast(hvf_restored_ranges, index);
+        }
+    }
+}
+
+static bool hvf_find_stale_restored_range_locked(
+        uint64_t gpa,
+        uint64_t run_epoch,
+        hvf_restored_range *result)
+{
+    hvf_restored_range *best = NULL;
+    guint i;
+
+    if (!hvf_restored_ranges ||
+        run_epoch == HVF_VCPU_QUIESCENT_EPOCH) {
+        return false;
+    }
+
+    for (i = 0; i < hvf_restored_ranges->len; i++) {
+        hvf_restored_range *range =
+            &g_array_index(hvf_restored_ranges, hvf_restored_range, i);
+
+        if (gpa >= range->gpa &&
+            gpa < range->gpa + range->size &&
+            run_epoch < range->restore_epoch &&
+            (!best || range->restore_epoch > best->restore_epoch)) {
+            best = range;
+        }
+    }
+
+    if (!best) {
+        return false;
+    }
+    if (result) {
+        *result = *best;
+    }
+    return true;
+}
+
+static void hvf_remember_restored_range(const hvf_reclaimed_range *range)
+{
+    hvf_restored_range restored_range;
+
+    hvf_gc_restored_ranges_locked();
+    if (!hvf_restored_ranges) {
+        hvf_restored_ranges =
+            g_array_sized_new(false, false, sizeof(hvf_restored_range), 64);
+    }
+
+    restored_range.gpa = range->gpa;
+    restored_range.size = range->size;
+    restored_range.restore_epoch = hvf_current_mapping_epoch() + 1;
+    g_array_append_val(hvf_restored_ranges, restored_range);
+    atomic_store_release(&hvf_mapping_epoch, restored_range.restore_epoch);
+}
+
+bool hvf_reclaim_guest_pages(void *hva, uint64_t gpa, uint64_t size)
+{
+    hvf_reclaimed_range range;
+    guint range_index;
+    void *zero_hva;
+    int ret;
+
+    if (!hvf_reclaim_enabled() || !hvf_enabled() || !size) {
+        return false;
+    }
+    if (!hvf_reclaim_is_aligned(hva, gpa, size)) {
+        hvf_reclaim_stats.align_fail_count++;
+        return false;
+    }
+
+    zero_hva = mmap(NULL, size, PROT_READ | PROT_WRITE,
+                    MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (zero_hva == MAP_FAILED) {
+        hvf_reclaim_stats.mmap_fail_count++;
+        return false;
+    }
+
+    range = (hvf_reclaimed_range) {
+        .gpa = gpa,
+        .size = size,
+        .hva = hva,
+        .zero_hva = zero_hva,
+        .state = HVF_RECLAIM_RANGE_RECLAIMING,
+    };
+
+    pthread_rwlock_wrlock(&mem_lock);
+
+    hvf_gc_restored_ranges_locked();
+    if (hvf_restored_ranges &&
+        hvf_restored_ranges->len >= HVF_RESTORED_RANGE_LIMIT) {
+        hvf_tombstone_pressure_skip_count++;
+        pthread_rwlock_unlock(&mem_lock);
+        munmap(zero_hva, size);
+        return false;
+    }
+
+    if (!hvf_reclaim_matches_slot_locked(hva, gpa, size)) {
+        pthread_rwlock_unlock(&mem_lock);
+        munmap(zero_hva, size);
+        return false;
+    }
+
+    if (hvf_reclaim_ranges_overlap(gpa, size)) {
+        hvf_reclaim_stats.overlap_fail_count++;
+        pthread_rwlock_unlock(&mem_lock);
+        munmap(zero_hva, size);
+        return false;
+    }
+
+    if (!hvf_reclaimed_ranges) {
+        hvf_reclaimed_ranges =
+            g_array_new(false, false, sizeof(hvf_reclaimed_range));
+    }
+    range_index = hvf_reclaimed_ranges->len;
+    g_array_append_val(hvf_reclaimed_ranges, range);
+
+    ret = hv_vm_unmap(gpa, size);
+    if (ret != HV_SUCCESS) {
+        hvf_reclaim_stats.unmap_fail_count++;
+        g_array_remove_index_fast(hvf_reclaimed_ranges, range_index);
+        pthread_rwlock_unlock(&mem_lock);
+        munmap(zero_hva, size);
+        return false;
+    }
+
+    ret = hv_vm_map(zero_hva, gpa, size, HV_MEMORY_READ);
+    if (ret != HV_SUCCESS) {
+        int remap_ret;
+
+        hvf_reclaim_stats.zero_map_fail_count++;
+        remap_ret = hv_vm_map(hva, gpa, size,
+                              HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC);
+        if (remap_ret == HV_SUCCESS) {
+            g_array_remove_index_fast(hvf_reclaimed_ranges, range_index);
+            hvf_remember_restored_range(&range);
+        } else {
+            pthread_rwlock_unlock(&mem_lock);
+            munmap(zero_hva, size);
+            qemu_abort("%s: failed to rollback reclaim range gpa=0x%llx"
+                       " size=0x%llx ret=%d rollback_ret=%d\n",
+                       __func__, (unsigned long long)gpa,
+                       (unsigned long long)size, ret, remap_ret);
+        }
+        pthread_rwlock_unlock(&mem_lock);
+        munmap(zero_hva, size);
+        return false;
+    }
+
+    g_array_index(hvf_reclaimed_ranges, hvf_reclaimed_range,
+                  range_index).state = HVF_RECLAIM_RANGE_ACTIVE;
+    hvf_reclaim_stats.reclaim_count++;
+    hvf_reclaim_stats.reclaim_bytes += size;
+    hvf_reclaim_stats.active_bytes += size;
+
+    pthread_rwlock_unlock(&mem_lock);
+    return true;
+}
+
+bool hvf_restore_reclaimed_guest_page(uint64_t gpa)
+{
+    hvf_reclaimed_range range_copy;
+    hvf_reclaimed_range *range;
+    guint index;
+    int ret;
+
+    pthread_rwlock_wrlock(&mem_lock);
+
+    range = hvf_find_reclaimed_range(gpa, &index);
+    if (!range) {
+        pthread_rwlock_unlock(&mem_lock);
+        return false;
+    }
+    if (range->state != HVF_RECLAIM_RANGE_ACTIVE) {
+        pthread_rwlock_unlock(&mem_lock);
+        return false;
+    }
+
+    range->state = HVF_RECLAIM_RANGE_RESTORING;
+    range_copy = *range;
+    ret = hv_vm_unmap(range_copy.gpa, range_copy.size);
+    if (ret != HV_SUCCESS) {
+        hvf_reclaim_stats.restore_unmap_fail_count++;
+    } else {
+        ret = hv_vm_map(range_copy.hva, range_copy.gpa, range_copy.size,
+                        HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC);
+        hvf_record_mapping_event_locked(
+                "restore_map", range_copy.hva, range_copy.gpa,
+                range_copy.size,
+                HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC, ret);
+        if (ret != HV_SUCCESS) {
+            int rollback_ret;
+
+            hvf_reclaim_stats.restore_map_fail_count++;
+            rollback_ret = hv_vm_map(range_copy.zero_hva, range_copy.gpa,
+                                     range_copy.size, HV_MEMORY_READ);
+            if (rollback_ret != HV_SUCCESS) {
+                pthread_rwlock_unlock(&mem_lock);
+                qemu_abort("%s: failed to restore or rollback reclaimed range"
+                           " gpa=0x%llx size=0x%llx ret=%d rollback_ret=%d\n",
+                           __func__, (unsigned long long)range_copy.gpa,
+                           (unsigned long long)range_copy.size, ret,
+                           rollback_ret);
+            }
+        }
+    }
+    if (ret == HV_SUCCESS) {
+        g_array_remove_index_fast(hvf_reclaimed_ranges, index);
+        hvf_reclaim_stats.restore_count++;
+        hvf_reclaim_stats.restore_bytes += range_copy.size;
+        hvf_reclaim_stats.active_bytes -= range_copy.size;
+        hvf_remember_restored_range(&range_copy);
+    } else {
+        g_array_index(hvf_reclaimed_ranges, hvf_reclaimed_range,
+                      index).state = HVF_RECLAIM_RANGE_ACTIVE;
+    }
+
+    pthread_rwlock_unlock(&mem_lock);
+
+    if (ret == HV_SUCCESS) {
+        munmap(range_copy.zero_hva, range_copy.size);
+    }
+    return ret == HV_SUCCESS;
+}
+
+void hvf_reset_reclaimed_guest_pages(void)
+{
+    guint i;
+
+    if (!hvf_enabled()) {
+        return;
+    }
+
+    pthread_rwlock_wrlock(&mem_lock);
+    for (i = hvf_reclaimed_ranges ? hvf_reclaimed_ranges->len : 0; i > 0; i--) {
+        hvf_reclaimed_range range =
+            g_array_index(hvf_reclaimed_ranges, hvf_reclaimed_range, i - 1);
+        int ret = hv_vm_unmap(range.gpa, range.size);
+
+        if (ret != HV_SUCCESS) {
+            hvf_reclaim_stats.restore_unmap_fail_count++;
+            pthread_rwlock_unlock(&mem_lock);
+            qemu_abort("%s: failed to unmap reclaimed range during reset"
+                       " gpa=0x%llx size=0x%llx ret=%d\n",
+                       __func__, (unsigned long long)range.gpa,
+                       (unsigned long long)range.size, ret);
+        }
+
+        ret = hv_vm_map(range.hva, range.gpa, range.size,
+                        HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC);
+        hvf_record_mapping_event_locked(
+                "reset_restore_map", range.hva, range.gpa, range.size,
+                HV_MEMORY_READ | HV_MEMORY_WRITE | HV_MEMORY_EXEC, ret);
+        if (ret != HV_SUCCESS) {
+            int rollback_ret;
+
+            hvf_reclaim_stats.restore_map_fail_count++;
+            rollback_ret = hv_vm_map(range.zero_hva, range.gpa, range.size,
+                                     HV_MEMORY_READ);
+            hvf_record_mapping_event_locked(
+                    "reset_restore_rollback", range.zero_hva, range.gpa,
+                    range.size, HV_MEMORY_READ, rollback_ret);
+            pthread_rwlock_unlock(&mem_lock);
+            qemu_abort("%s: failed to restore reclaimed range during reset"
+                       " gpa=0x%llx size=0x%llx ret=%d rollback_ret=%d\n",
+                       __func__, (unsigned long long)range.gpa,
+                       (unsigned long long)range.size, ret, rollback_ret);
+        }
+
+        g_array_remove_index_fast(hvf_reclaimed_ranges, i - 1);
+        hvf_reclaim_stats.reset_restore_count++;
+        hvf_reclaim_stats.reset_restore_bytes += range.size;
+        munmap(range.zero_hva, range.size);
+    }
+    hvf_reclaim_stats.active_bytes = 0;
+
+    if (hvf_restored_ranges) {
+        g_array_set_size(hvf_restored_ranges, 0);
+    }
+    atomic_store_release(&hvf_mapping_epoch,
+                         hvf_current_mapping_epoch() + 1);
+    pthread_rwlock_unlock(&mem_lock);
+}
+
+void hvf_get_reclaim_stats(HVFReclaimStats *stats)
+{
+    pthread_rwlock_rdlock(&mem_lock);
+    *stats = hvf_reclaim_stats;
+    pthread_rwlock_unlock(&mem_lock);
+}
+
+static void hvf_log_fatal_guest_abort(CPUState *cpu, uint32_t ec)
+{
+    ARMCPU *armcpu = ARM_CPU(cpu);
+    CPUARMState *env = &armcpu->env;
+    HVFReclaimStats stats;
+    hvf_mapping_event mapping_events[HVF_MAPPING_EVENT_COUNT];
+    hvf_mapping_event last_external_protect = { 0 };
+    hvf_restored_range tombstone = { 0 };
+    hvf_reclaimed_range *range;
+    hvf_slot *slot;
+    CPUState *vcpu;
+    GString *vcpu_epochs = g_string_sized_new(128);
+    const char *range_state = "none";
+    uint64_t gpa = cpu->hvf_vcpu_exit_info->exception.physical_address;
+    uint64_t va = cpu->hvf_vcpu_exit_info->exception.virtual_address;
+    uint32_t esr = cpu->hvf_vcpu_exit_info->exception.syndrome;
+    uint32_t fault_status = esr & ESR_ELx_FSC_TYPE;
+    uint64_t slot_start = 0;
+    uint64_t slot_size = 0;
+    void *slot_hva = NULL;
+    uint64_t range_gpa = 0;
+    uint64_t range_size = 0;
+    void *range_hva = NULL;
+    void *zero_hva = NULL;
+    uint64_t run_epoch =
+        atomic_load_acquire(&cpu->hvf_reclaim_run_epoch);
+    uint64_t mapping_epoch = 0;
+    uint64_t stale_retry_count = 0;
+    uint64_t pressure_skip_count = 0;
+    uint64_t external_protect_count = 0;
+    uint64_t external_protect_none_count = 0;
+    guint tracked_ranges = 0;
+    guint tombstone_count = 0;
+    unsigned int mapping_event_count = 0;
+    guint i;
+    bool range_found = false;
+    bool tombstone_found = false;
+    bool slot_found = false;
+    bool is_iabt = ESR_ELx_EC_IABT_LOW == ec;
+    bool is_write = !is_iabt && (esr & ESR_ELx_WNR);
+    bool is_cm = esr & ESR_ELx_CM;
+
+    pthread_rwlock_rdlock(&mem_lock);
+
+    mapping_epoch = hvf_current_mapping_epoch();
+    slot = hvf_find_overlap_slot(gpa, gpa + 1);
+    if (slot) {
+        slot_found = true;
+        slot_start = slot->start;
+        slot_size = slot->size;
+        slot_hva = slot->mem;
+    }
+
+    range = hvf_find_reclaimed_range(gpa, NULL);
+    if (range) {
+        range_found = true;
+        range_gpa = range->gpa;
+        range_size = range->size;
+        range_hva = range->hva;
+        zero_hva = range->zero_hva;
+        switch (range->state) {
+        case HVF_RECLAIM_RANGE_RECLAIMING:
+            range_state = "reclaiming";
+            break;
+        case HVF_RECLAIM_RANGE_ACTIVE:
+            range_state = "active";
+            break;
+        case HVF_RECLAIM_RANGE_RESTORING:
+            range_state = "restoring";
+            break;
+        }
+    }
+
+    if (hvf_restored_ranges) {
+        tombstone_count = hvf_restored_ranges->len;
+        for (i = 0; i < hvf_restored_ranges->len; i++) {
+            hvf_restored_range *candidate =
+                &g_array_index(hvf_restored_ranges, hvf_restored_range, i);
+
+            if (gpa >= candidate->gpa &&
+                gpa < candidate->gpa + candidate->size &&
+                (!tombstone_found ||
+                 candidate->restore_epoch > tombstone.restore_epoch)) {
+                tombstone = *candidate;
+                tombstone_found = true;
+            }
+        }
+    }
+
+    stats = hvf_reclaim_stats;
+    stale_retry_count = hvf_stale_retry_count;
+    pressure_skip_count = hvf_tombstone_pressure_skip_count;
+    external_protect_count = hvf_external_protect_count;
+    external_protect_none_count = hvf_external_protect_none_count;
+    last_external_protect = hvf_last_external_protect;
+    if (hvf_reclaimed_ranges) {
+        tracked_ranges = hvf_reclaimed_ranges->len;
+    }
+
+    mapping_event_count = hvf_mapping_event_count;
+    for (i = 0; i < mapping_event_count; i++) {
+        unsigned int index =
+            (hvf_mapping_event_pos + HVF_MAPPING_EVENT_COUNT -
+             mapping_event_count + i) % HVF_MAPPING_EVENT_COUNT;
+
+        mapping_events[i] = hvf_mapping_events[index];
+    }
+
+    CPU_FOREACH(vcpu) {
+        uint64_t vcpu_epoch;
+
+        if (!vcpu->created) {
+            continue;
+        }
+        if (vcpu_epochs->len) {
+            g_string_append_c(vcpu_epochs, ',');
+        }
+        vcpu_epoch = atomic_load_acquire(&vcpu->hvf_reclaim_run_epoch);
+        if (vcpu_epoch == HVF_VCPU_QUIESCENT_EPOCH) {
+            g_string_append_printf(vcpu_epochs, "cpu%d=idle", vcpu->cpu_index);
+        } else {
+            g_string_append_printf(vcpu_epochs, "cpu%d=%" PRIu64,
+                                   vcpu->cpu_index, vcpu_epoch);
+        }
+    }
+
+    pthread_rwlock_unlock(&mem_lock);
+
+    dinfo("HVF fatal guest abort: cpu=%d ec=0x%x esr=0x%x fsc=0x%x"
+          " va=0x%" PRIx64 " gpa=0x%" PRIx64
+          " pc=0x%" PRIx64 " pstate=0x%x"
+          " iabt=%d write=%d cm=%d hvf_reclaim=%d"
+          " slot=%d slot_start=0x%" PRIx64
+          " slot_size=0x%" PRIx64 " slot_hva=%p"
+          " range=%d range_start=0x%" PRIx64
+          " range_size=0x%" PRIx64 " range_hva=%p zero_hva=%p"
+          " range_state=%s tombstone=%d"
+          " tombstone_start=0x%" PRIx64
+          " tombstone_size=0x%" PRIx64
+          " restore_epoch=%" PRIu64 " run_epoch=%" PRIu64
+          " mapping_epoch=%" PRIu64
+          " tracked_ranges=%u tombstone_count=%u"
+          " stale_retry_count=%" PRIu64
+          " pressure_skip_count=%" PRIu64
+          " external_protect_count=%" PRIu64
+          " external_protect_none_count=%" PRIu64
+          " last_protect_seq=%" PRIu64
+          " last_protect_gpa=0x%" PRIx64
+          " last_protect_size=0x%" PRIx64
+          " last_protect_flags=0x%" PRIx64
+          " last_protect_epoch=%" PRIu64
+          " last_protect_ret=%d"
+          " mapping_event_count=%u vcpu_epochs=%s"
+          " reclaim_count=%" PRIu64 " reclaim_bytes=%" PRIu64
+          " restore_count=%" PRIu64 " restore_bytes=%" PRIu64
+          " reset_restore_count=%" PRIu64
+          " reset_restore_bytes=%" PRIu64
+          " active_bytes=%" PRIu64
+          " align_fail=%" PRIu64 " overlap_fail=%" PRIu64
+          " mmap_fail=%" PRIu64 " unmap_fail=%" PRIu64
+          " zero_map_fail=%" PRIu64
+          " restore_unmap_fail=%" PRIu64
+          " restore_map_fail=%" PRIu64,
+          cpu->cpu_index, ec, esr, fault_status, va, gpa,
+          env->pc, pstate_read(env), is_iabt, is_write, is_cm,
+          hvf_reclaim_enabled(), slot_found, slot_start, slot_size,
+          slot_hva, range_found, range_gpa, range_size, range_hva,
+          zero_hva, range_state, tombstone_found, tombstone.gpa,
+          tombstone.size, tombstone.restore_epoch, run_epoch, mapping_epoch,
+          tracked_ranges, tombstone_count, stale_retry_count,
+          pressure_skip_count, external_protect_count,
+          external_protect_none_count, last_external_protect.sequence,
+          last_external_protect.gpa, last_external_protect.size,
+          last_external_protect.flags, last_external_protect.mapping_epoch,
+          last_external_protect.result, mapping_event_count, vcpu_epochs->str,
+          stats.reclaim_count, stats.reclaim_bytes, stats.restore_count,
+          stats.restore_bytes, stats.reset_restore_count,
+          stats.reset_restore_bytes, stats.active_bytes, stats.align_fail_count,
+          stats.overlap_fail_count, stats.mmap_fail_count,
+          stats.unmap_fail_count, stats.zero_map_fail_count,
+          stats.restore_unmap_fail_count, stats.restore_map_fail_count);
+
+    for (i = 0; i < mapping_event_count; i++) {
+        hvf_mapping_event *event = &mapping_events[i];
+        bool fault_match =
+            event->size && gpa >= event->gpa &&
+            gpa - event->gpa < event->size;
+
+        dinfo("HVF fatal mapping event: seq=%" PRIu64
+              " op=%s gpa=0x%" PRIx64 " size=0x%" PRIx64
+              " hva=0x%" PRIx64 " flags=0x%" PRIx64
+              " epoch=%" PRIu64 " ret=%d fault_match=%d",
+              event->sequence, event->operation,
+              event->gpa, event->size, event->hva, event->flags,
+              event->mapping_epoch, event->result, fault_match);
+    }
+    g_string_free(vcpu_epochs, true);
 }
 
 // API for adding and removing mappings of guest RAM and host addrs.
@@ -471,6 +1193,14 @@ int __hvf_set_memory_with_flags_locked(hvf_slot *slot, hv_memory_flags_t flags) 
                     (unsigned long long)macslot->gpa_start,
                     (unsigned long long)(macslot->gpa_start + macslot->size));
             int unmapres = hv_vm_unmap(macslot->gpa_start, macslot->size);
+            if (unmapres != HV_SUCCESS) {
+                fprintf(stderr,
+                        "%s:%d hv_vm_unmap(gpa=0x%llx size=0x%llx) err=0x%x\n",
+                        __func__, __LINE__,
+                        (unsigned long long)macslot->gpa_start,
+                        (unsigned long long)macslot->size,
+                        (unsigned)unmapres);
+            }
             assert_hvf_ok(unmapres);
         }
     }
@@ -488,6 +1218,16 @@ int __hvf_set_memory_with_flags_locked(hvf_slot *slot, hv_memory_flags_t flags) 
             (unsigned long long)macslot->gpa_start,
             (unsigned long long)(macslot->gpa_start + macslot->size));
     int mapres = (hv_vm_map(slot->mem, slot->start, slot->size, flags));
+    if (mapres != HV_SUCCESS) {
+        fprintf(stderr,
+                "%s:%d hv_vm_map(hva=%p gpa=0x%llx size=0x%llx flags=0x%llx) err=0x%x\n",
+                __func__, __LINE__,
+                slot->mem,
+                (unsigned long long)slot->start,
+                (unsigned long long)slot->size,
+                (unsigned long long)flags,
+                (unsigned)mapres);
+    }
     assert_hvf_ok(mapres);
     return 0;
 }
@@ -575,6 +1315,27 @@ void hvf_disable(int shouldDisable) {
     hvf_disabled = shouldDisable;
 }
 
+int hvf_irqchip_in_kernel(void)
+{
+    if (!HVF_HAVE_VGIC) {
+        return false;
+    }
+    if (__builtin_available(macOS 15.0, *)) {
+        return hvf_kernel_irqchip;
+    }
+    return false;
+}
+
+int hvf_nested_virt_enabled(void)
+{
+    return hvf_nested_virt;
+}
+
+void hvf_nested_virt_enable(bool nested_virt)
+{
+    hvf_nested_virt = nested_virt;
+}
+
 int hvf_init_vcpu(CPUState * cpu) {
     DPRINTF("%s: entry. cpu: %p\n", __func__, cpu);
 
@@ -596,6 +1357,11 @@ int hvf_init_vcpu(CPUState * cpu) {
 
     DPRINTF("%s: attempt hv_vcpu_create\n", __func__);
     r = hv_vcpu_create(&cpu->hvf_fd, &cpu->hvf_vcpu_exit_info, 0);
+    DPRINTF("%s: hv_vcpu_create ret=0x%x\n", __func__, (unsigned)r);
+
+    armcpu = ARM_CPU(cpu);
+    HVF_CHECKED_CALL(hv_vcpu_set_sys_reg(cpu->hvf_fd, HV_SYS_REG_MPIDR_EL1,
+                                         armcpu->mp_affinity));
 
     bool debugExceptionQuery;
     HVF_CHECKED_CALL(hv_vcpu_get_trap_debug_exceptions(cpu->hvf_fd, &debugExceptionQuery));
@@ -613,6 +1379,7 @@ int hvf_init_vcpu(CPUState * cpu) {
 
     cpu->hvf_irq_pending = false;
     cpu->hvf_fiq_pending = false;
+    hvf_vcpu_quiescent(cpu);
     return 0;
 }
 
@@ -625,6 +1392,7 @@ int hvf_vcpu_emulation_mode(CPUState* cpu) {
 
 int hvf_vcpu_destroy(CPUState* cpu) {
     DPRINTF("%s: call\n", __func__);
+    hvf_vcpu_quiescent(cpu);
     return 0;
 }
 
@@ -1311,6 +2079,9 @@ static void hvf_handle_sys_reg(CPUState* cpu) {
         case SYSREG_PMCNTENCLR_EL0:
         case SYSREG_PMINTENCLR_EL1:
         case SYSREG_PMOVSCLR_EL0:
+        case SYSREG_CNTP_CTL_EL0:
+        case SYSREG_CNTP_CVAL_EL0:
+        case SYSREG_CNTP_TVAL_EL0:
         // Apple hardware does not implement OS Lock, handle the system registers as RAZ/WI.
         case SYSREG_OSDLR_EL1:
         case SYSREG_OSLAR_EL1:
@@ -1318,6 +2089,34 @@ static void hvf_handle_sys_reg(CPUState* cpu) {
                 hvf_write_rt(cpu, rt, 0);
             }
             break;
+#if HVF_HAVE_VGIC
+        case SYSREG_CNTHCTL_EL2: {
+            if (__builtin_available(macOS 15.0, *)) {
+                if (is_write) {
+                    uint64_t val = hvf_read_rt(cpu, rt);
+                    assert_hvf_ok(hv_vcpu_set_sys_reg(cpu->hvf_fd, HV_SYS_REG_CNTHCTL_EL2, val));
+                } else {
+                    uint64_t val = 0;
+                    assert_hvf_ok(hv_vcpu_get_sys_reg(cpu->hvf_fd, HV_SYS_REG_CNTHCTL_EL2, &val));
+                    hvf_write_rt(cpu, rt, val);
+                }
+            } else if (!is_write) {
+                hvf_write_rt(cpu, rt, 0);
+            }
+            break;
+        }
+        case SYSREG_MDCCINT_EL1: {
+            if (is_write) {
+                uint64_t val = hvf_read_rt(cpu, rt);
+                assert_hvf_ok(hv_vcpu_set_sys_reg(cpu->hvf_fd, HV_SYS_REG_MDCCINT_EL1, val));
+            } else {
+                uint64_t val = 0;
+                assert_hvf_ok(hv_vcpu_get_sys_reg(cpu->hvf_fd, HV_SYS_REG_MDCCINT_EL1, &val));
+                hvf_write_rt(cpu, rt, val);
+            }
+            break;
+        }
+#endif
         default:
             if (!is_write && is_id_sysreg(sys)) {
                 /* ID system registers read as RES0 */
@@ -1448,6 +2247,7 @@ static void hvf_handle_mmio(CPUState* cpu) {
 }
 
 void hvf_handle_guest_abort(CPUState* cpu, uint32_t ec) {
+    hvf_restored_range restored_range;
     DPRINTF("%s: call (not implemented)\n", __func__);
     // TODO: 4K page guest on a 16K page host
     static const uint32_t k_page_shift = 12;
@@ -1461,6 +2261,31 @@ void hvf_handle_guest_abort(CPUState* cpu, uint32_t ec) {
     bool is_cm = esr & ESR_ELx_CM;
 
     DPRINTF("Fault gpa: 0x%llx\n", (unsigned long long)gpa);
+
+    if (slot && hvf_restore_reclaimed_guest_page(gpa)) {
+        DPRINTF("%s: restored reclaimed guest page at gpa=0x%llx\n",
+                __func__, (unsigned long long)gpa);
+        return;
+    }
+    if (slot) {
+        uint64_t run_epoch =
+            atomic_load_acquire(&cpu->hvf_reclaim_run_epoch);
+
+        pthread_rwlock_wrlock(&mem_lock);
+        hvf_gc_restored_ranges_locked();
+        if (hvf_find_stale_restored_range_locked(
+                gpa, run_epoch, &restored_range)) {
+            hvf_stale_retry_count++;
+            pthread_rwlock_unlock(&mem_lock);
+            DPRINTF("%s: retry stale restored page at gpa=0x%llx"
+                    " run_epoch=%llu restore_epoch=%llu\n",
+                    __func__, (unsigned long long)gpa,
+                    (unsigned long long)run_epoch,
+                    (unsigned long long)restored_range.restore_epoch);
+            return;
+        }
+        pthread_rwlock_unlock(&mem_lock);
+    }
 
     switch (fault_status) {
         case ESR_ELx_FSC_FAULT:
@@ -1481,6 +2306,7 @@ void hvf_handle_guest_abort(CPUState* cpu, uint32_t ec) {
 
     if (ESR_ELx_FSC_ACCESS == fault_status) {
         DPRINTF("%s: is access fault (not implemented)\n", __func__);
+        hvf_log_fatal_guest_abort(cpu, ec);
         abort();
     }
 
@@ -1513,6 +2339,7 @@ void hvf_handle_guest_abort(CPUState* cpu, uint32_t ec) {
     }
 
     DPRINTF("user_mem_abort\n");
+    hvf_log_fatal_guest_abort(cpu, ec);
     abort();
 }
 
@@ -1609,6 +2436,10 @@ void hvf_irq_deactivated(int cpunum, int irq) {
         abort();
     }
 
+    if (hvf_irqchip_in_kernel()) {
+        return;
+    }
+
     if (irq != 16 + ARCH_TIMER_VIRT_IRQ) {
         return;
     }
@@ -1620,7 +2451,6 @@ void hvf_irq_deactivated(int cpunum, int irq) {
 
 void hvf_exit_vcpu(CPUState *cpu) {
     hv_vcpus_exit(&cpu->hvf_fd, 1);
-    qemu_cpu_kick(cpu);
 }
 
 int hvf_vcpu_exec(CPUState* cpu) {
@@ -1630,6 +2460,7 @@ int hvf_vcpu_exec(CPUState* cpu) {
     cpu->halted = 0;
 
     if (hvf_process_events(armcpu)) {
+        hvf_vcpu_quiescent(cpu);
         qemu_mutex_unlock_iothread();
         pthread_yield_np();
         qemu_mutex_lock_iothread();
@@ -1648,9 +2479,11 @@ again:
         hvf_inject_interrupts(cpu);
 
         if (cpu->halted) {
+            hvf_vcpu_quiescent(cpu);
             return EXCP_HLT;
         }
 
+        hvf_vcpu_enter_run(cpu);
         qemu_mutex_unlock_iothread();
 
         int r  = hv_vcpu_run(cpu->hvf_fd);
@@ -1671,6 +2504,7 @@ again:
 
         switch (cpu->hvf_vcpu_exit_info->reason) {
             case HV_EXIT_REASON_CANCELED:
+                hvf_vcpu_quiescent(cpu);
                 return EXCP_INTERRUPT;
             case HV_EXIT_REASON_EXCEPTION:
                 DPRINTF("%s: handle exception\n", __func__);
@@ -1678,6 +2512,7 @@ again:
                 cpu->hvf_vcpu_dirty = true;
                 break;
             case HV_EXIT_REASON_VTIMER_ACTIVATED:
+                assert(!hvf_irqchip_in_kernel());
                 qemu_set_irq(armcpu->gt_timer_outputs[GTIMER_VIRT], 1);
                 break;
             default:
@@ -1685,6 +2520,7 @@ again:
                 abort();
                 qemu_system_reset_request(SHUTDOWN_CAUSE_GUEST_RESET);
         }
+        hvf_vcpu_quiescent(cpu);
     } while (true);
 
     return 0;
@@ -1712,7 +2548,25 @@ int hvf_smp_cpu_exec(CPUState * cpu)
 static int hvf_accel_init(MachineState *ms) {
     int x;
     DPRINTF("%s: call. hv vm create?\n", __func__);
+
+    if (machine_kernel_irqchip_split(ms)) {
+        error_report("HVF: split irqchip is not supported.");
+        return -EINVAL;
+    }
+
+    if (!machine_kernel_irqchip_allowed(ms)) {
+        hvf_kernel_irqchip = false;
+    } else if (machine_kernel_irqchip_required(ms)) {
+        hvf_kernel_irqchip = true;
+    } else if (object_dynamic_cast(OBJECT(ms), TYPE_VIRT_MACHINE)) {
+        hvf_kernel_irqchip = true;
+    } else {
+        hvf_kernel_irqchip = false;
+    }
+
     int r = hv_vm_create(0);
+    DPRINTF("%s: hv_vm_create ret=0x%x hvf_kernel_irqchip=%d\n", __func__,
+            (unsigned)r, hvf_kernel_irqchip);
 
     mig_state.ticks = 0;
 
@@ -1720,6 +2574,28 @@ static int hvf_accel_init(MachineState *ms) {
         hv_vm_destroy();
         return -EINVAL;
     }
+
+#if HVF_HAVE_VGIC
+    if (hvf_kernel_irqchip) {
+        if (__builtin_available(macOS 15.0, *)) {
+            hv_gic_config_t cfg = hv_gic_config_create();
+            hv_gic_config_set_distributor_base(cfg, 0x08000000);
+            hv_gic_config_set_redistributor_base(cfg, 0x080A0000);
+            hv_return_t ret = hv_gic_create(cfg);
+            DPRINTF("%s: hv_gic_create ret=0x%x\n", __func__, (unsigned)ret);
+            os_release(cfg);
+            if (ret != HV_SUCCESS) {
+                error_report("HVF: error creating platform vGIC");
+                hv_vm_destroy();
+                return -EINVAL;
+            }
+        } else {
+            hvf_kernel_irqchip = false;
+        }
+    }
+#else
+    hvf_kernel_irqchip = false;
+#endif
 
     struct hvf_accel_state* s =
         (struct hvf_accel_state*)g_malloc0(sizeof(struct hvf_accel_state));

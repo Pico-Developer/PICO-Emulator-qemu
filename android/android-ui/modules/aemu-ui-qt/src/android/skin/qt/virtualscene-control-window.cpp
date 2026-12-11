@@ -176,9 +176,10 @@ VirtualSceneControlWindow::VirtualSceneControlWindow(
 
     QApplication::instance()->installEventFilter(this);
 
-    connect(&mMousePoller, SIGNAL(timeout()), this, SLOT(slot_mousePoller()));
-    connect(&mMetricsAggregateTimer, SIGNAL(timeout()), this,
-            SLOT(slot_metricsAggregator()));
+    connect(&mMousePoller, &QTimer::timeout, this,
+            &VirtualSceneControlWindow::slot_mousePoller);
+    connect(&mMetricsAggregateTimer, &QTimer::timeout, this,
+            &VirtualSceneControlWindow::slot_metricsAggregator);
 
     QSettings settings;
     mShouldShowInfoDialog =
@@ -469,8 +470,9 @@ void VirtualSceneControlWindow::setActiveForCamera(bool active) {
             mEmulatorWindow->containerWindow()->showVirtualSceneInfoDialog();
 
             connect(mEmulatorWindow->containerWindow(),
-                    SIGNAL(hideVirtualSceneInfoDialog()), this,
-                    SLOT(slot_virtualSceneInfoDialogHasBeenSeen()));
+                    &EmulatorContainer::hideVirtualSceneInfoDialog, this,
+                    &VirtualSceneControlWindow::
+                            slot_virtualSceneInfoDialogHasBeenSeen);
         }
     } else {
         if (!mIsActiveRecording) {
@@ -483,8 +485,9 @@ void VirtualSceneControlWindow::setActiveForCamera(bool active) {
         // hidden event before hiding the window so that we don't unset the
         // mShouldShowInfoDialog flag when the window hides.
         disconnect(mEmulatorWindow->containerWindow(),
-                   SIGNAL(hideVirtualSceneInfoDialog()), this,
-                   SLOT(slot_virtualSceneInfoDialogHasBeenSeen()));
+                   &EmulatorContainer::hideVirtualSceneInfoDialog, this,
+                   &VirtualSceneControlWindow::
+                           slot_virtualSceneInfoDialogHasBeenSeen);
 
         mEmulatorWindow->containerWindow()->hideVirtualSceneInfoDialog();
     }

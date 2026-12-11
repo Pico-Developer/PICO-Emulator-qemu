@@ -34,6 +34,8 @@
 #include <sstream>
 #include <string>
 
+#include "android/recording/codecs/VideoColorProfile.h"
+
 using std::chrono::duration;
 using std::chrono::high_resolution_clock;
 using std::filesystem::path;
@@ -191,8 +193,7 @@ int writePcmData(AVCodecContext* codecCtx,
     return 0;
 }
 
-MediaTranscoder::MediaTranscoder(ProgressNotifier cb,
-                                 std::string_view inFilename,
+MediaTranscoder::MediaTranscoder(std::string_view inFilename,
                                  std::string_view outFilename,
                                  std::string_view videoSize,
                                  uint32_t frameRate) {
@@ -203,8 +204,6 @@ MediaTranscoder::MediaTranscoder(ProgressNotifier cb,
     }
 
     mTargetFrameRate = frameRate;
-    mProgressCallback = cb;
-
     auto extension = path(outFilename).extension().string();
     if (extension == ".mp4") {
         mTargetVideoCodecId = kMp4VideoCodecId;
@@ -219,6 +218,10 @@ MediaTranscoder::MediaTranscoder(ProgressNotifier cb,
 
 MediaTranscoder::~MediaTranscoder() {
     finalizeCleanup();
+}
+
+void MediaTranscoder::setProgressNotifier(ProgressNotifier cb) {
+    mProgressCallback = std::move(cb);
 }
 
 bool MediaTranscoder::initialize(std::string_view inFilename,
@@ -270,8 +273,28 @@ bool MediaTranscoder::initInputContext(const char* inFilename) {
 
     /** Additional User-Defined Filters */
     std::stringstream filterDesc;
-    filterDesc << "fps=" << mTargetFrameRate << ",scale=" << mTargetWidth << ":"
-               << mTargetHeigth << ",format=" << kVideoPixfmt;
+
+    // Build color-space parameters for the scale filter.
+    // Use the decoded stream's color properties as input so that swscale does
+    // not introduce an unwanted gamut / range conversion. The output is
+    // standardized to BT.709 for consistency with the recording pipeline.
+    const char* in_color_matrix = "bt709";
+    const char* in_range = "limited";
+    if (mVideoDecCtx->colorspace == AVCOL_SPC_BT470BG ||
+        mVideoDecCtx->colorspace == AVCOL_SPC_SMPTE170M) {
+        in_color_matrix = "bt601";
+    }
+    if (mVideoDecCtx->color_range == AVCOL_RANGE_JPEG) {
+        in_range = "full";
+    }
+
+    filterDesc << "fps=" << mTargetFrameRate
+               << ",scale=" << mTargetWidth << ":" << mTargetHeigth
+               << ":in_color_matrix=" << in_color_matrix
+               << ":out_color_matrix=bt709"
+               << ":in_range=" << in_range
+               << ":out_range=limited"
+               << ",format=" << kVideoPixfmt;
     if (!initFilters(filterDesc.str().c_str())) {
         av_log(nullptr, AV_LOG_ERROR, "Init filters failed\n");
         return false;
@@ -455,6 +478,9 @@ bool MediaTranscoder::openVideoEncoder(AVFormatContext* ofmtCtx,
     coderCtx->sample_aspect_ratio = AVRational{1, 1};
     coderCtx->thread_count = kCodecThreadNum;
     coderCtx->thread_type = FF_THREAD_FRAME;
+
+    // Set BT.709 color profile to ensure consistent color reproduction
+    ApplyVideoColorProfileToCodecContext(GetPlatformRecordingVideoColorProfile(), coderCtx);
 
     AVDictionary* opts = nullptr;
     av_dict_set(&opts, "preset", "slow", 0);
@@ -663,13 +689,13 @@ AVFrame* MediaTranscoder::allocVideoOutFrame(AVCodecContext* codecCtx) {
 
 SwsContext* MediaTranscoder::getSwsContext(const AVCodecContext* src,
                                            const AVCodecContext* dst) {
-    SwsContext* swsCtx = nullptr;
-    swsCtx = sws_getContext(src->width, src->height, src->pix_fmt, dst->width,
-                            dst->height, dst->pix_fmt, SWS_BICUBIC, nullptr,
-                            nullptr, nullptr);
+    SwsContext* swsCtx = sws_getContext(src->width, src->height, src->pix_fmt,
+                                        dst->width, dst->height, dst->pix_fmt,
+                                        SWS_BICUBIC, nullptr, nullptr, nullptr);
     if (!swsCtx) {
         av_log(nullptr, AV_LOG_ERROR,
                "Could not initialize the conversion context\n");
+        return nullptr;
     }
     return swsCtx;
 }
@@ -1053,7 +1079,7 @@ bool MediaTranscoder::run() {
     if (ret >= 0 && !mIsCancelled.load()) {
         mProgressCallback(100, true);
     }
-    return ret >= 0;
+    return ret >= 0 && !mIsCancelled.load();
 }
 
 void MediaTranscoder::stop() {

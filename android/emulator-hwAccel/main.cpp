@@ -15,6 +15,18 @@
 #include "hypervmanager.h"
 #include "aehdmanager.h"
 
+#if defined(_WIN32)
+int main(int argc, char *argv[]);
+
+int WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {
+    return main(__argc, __argv);
+}
+
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    return main(__argc, __argv);
+}
+#endif
+
 //log   C:\Users\Admin\AppData\Local\Temp\hypervOutput.txt
 //log   C:\Users\Admin\AppData\Local\Temp\aehdOutput.txt
 
@@ -96,7 +108,7 @@ static int doInstallAEHD(MainWindow* win, bool afterCloseHyperV = false) {
 
 static int doCloseHyperV(MainWindow* win) {
     dprint("enter do close hyperv");
-    if(HyperVManager::getInstance()->isHyperVClosed()) {
+    if(HyperVManager::getInstance()->isHyperVEnabled() == false) {
         dprint("do close hyperv: hyperv is closed, invoke do install aehd");
         doInstallAEHD(win, false);
         return 0;
@@ -143,10 +155,10 @@ static int doCloseHyperV(MainWindow* win) {
 }
 
 static int doSetupHyperV(MainWindow* win) {
-    dprint("enter do setup hyperv");
-    std::string tip;
-    bool whpxEnabled = HyperVManager::getInstance()->isWHPXEnabled(tip);
-    dprint("do setup hyperv whpxEnabled is:%d, tip is:%s\n", whpxEnabled, tip.c_str());
+    dprint("enter do setup hyperv =================");
+    bool whpxEnabled = HyperVManager::getInstance()->isHyperVEnabled();
+    AndroidCpuAcceleration status = HyperVManager::getInstance()->getCpuAcceleration();
+    dprint("do setup hyperv whpxEnabled is:%d, cpuAcceleration is:%d\n", whpxEnabled, status);
     if(whpxEnabled) {
         dprint("do setup hyperv: hyperv is running, return");
         win->setWindowType(MainWindow::RUN_FOR_TIP_HYPERV_INSTALLED);
@@ -156,10 +168,22 @@ static int doSetupHyperV(MainWindow* win) {
         return 0;
     }
 
-    if(!tip.empty()) {
+    if(status == ANDROID_CPU_ACCELERATION_WINDOWS_LOW) {
         //need tip user to update windows version
+        QString version = HyperVManager::getInstance()->getWindowsVersion();
         win->setWindowType(MainWindow::RUN_FOR_TIP_HYPERV_INSTALLED);
-        win->showTipForHyperVUpdateWindows(tip);
+        win->showTipForHyperVUpdateWindows(version);
+        win->show();
+        qApp->exec();
+        return 0;
+    }
+
+    if(status == ANDROID_CPU_ACCELERATION_NO_CPU_SUPPORT ||
+        status == ANDROID_CPU_ACCELERATION_BIOS_VTX_DISABLE) {
+        //need tip user to update windows version
+        QString version = HyperVManager::getInstance()->getWindowsVersion();
+        win->setWindowType(MainWindow::RUN_FOR_TIP_HYPERV_INSTALLED);
+        win->showTipForHyperVOpenBIOSVtxEnable();
         win->show();
         qApp->exec();
         return 0;
@@ -242,18 +266,9 @@ int main(int argc, char *argv[]) {
         return QString();
     };
 
-//for test ui
-//    {
-//        MainWindow w;
-//        w.beginDoAction();
-//        w.show();
-//        a.exec();
-//        return 0;
-//    }
-
     QString action = parsecmd();
-    QByteArray array = action.toUtf8();
-    dprint("action is:%s\n", array.data());
+    std::string parm = action.toStdString();
+    dprint("action ================ is:%s\n", parm.c_str());
 
     MainWindow w;
     if(action == "--help") {
@@ -312,10 +327,9 @@ int main(int argc, char *argv[]) {
     }
 
     if(action.toLower() == "checkhyperv" || action.toLower() == "checkhyper-v") {
+        dprint("actin is check hyperv");
         w.setWindowType(MainWindow::RUN_FOR_CHECK_HYPERV);
-        //bool closed = HyperVManager::getInstance()->isHyperVClosed();
-        std::string tip;
-        bool whpxEnabled = HyperVManager::getInstance()->isWHPXEnabled(tip);
+        bool whpxEnabled = HyperVManager::getInstance()->isHyperVEnabled();
         if(whpxEnabled) {
             dprint("win main whpx is enabled\n");
         } else {

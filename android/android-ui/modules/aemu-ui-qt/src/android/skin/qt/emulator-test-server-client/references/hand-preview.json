@@ -1,0 +1,13 @@
+{
+  "op": "project_hand_pose",
+  "poseId": "right-open",
+  "rootTransform": {"translationMeters": [0.1, 0, 0]},
+  "extraPoints": [[0.03, 0, -0.1]],
+  "context": {
+    "viewport": {"width": 1280, "height": 720},
+    "hmdOrientation": [0, 0, 0, 1],
+    "cameraPosition": [0, 0, 0],
+    "horizontalFov": 90,
+    "verticalFov": 60
+  }
+}

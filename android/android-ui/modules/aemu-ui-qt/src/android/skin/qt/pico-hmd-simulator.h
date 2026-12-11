@@ -71,9 +71,19 @@ public:
     inline float horizontalFov() const { return mHorizontalFov; }
     inline float verticalFov() const { return mVerticalFov; }
 
+    void setEyeOffset(const float offset);
+    void setHorizontalFov(const float fov);
+    void setVerticalFov(const float fov);
     void setOperationMode(OperationMode newmode);
     OperationMode currentOperationMode() { return mOperationMode; }
     void resetCameraPose();
+
+    // UI-thread automation entry points. Call begin only after request/busy
+    // validation; submissions preserve pointer depth and eye/controller state.
+    void beginAutomatedPose();
+    bool submitAutomatedPose(const QVector3D& position,
+                             const QQuaternion& rotation,
+                             bool stationary);
 
 private:
     void handleLeftMouseEvent(QMouseEvent* event);
@@ -87,7 +97,9 @@ private:
     void updateDirectionVectors();
     void resetHelperVariables();
 
-    void sendHmdPoseToGuest();
+    void sendHmdPoseToGuest(bool force = false,
+                            bool resetDependentPose = true,
+                            bool stationary = false);
     void updateImuState();
     void startMovementTimer();
     void checkStopMovementTimer();
@@ -119,8 +131,8 @@ private:
     /* 视角移动模式参数 */
     float mViewMoveSpeed = 0.015f;     // HMD movement speed
     float mViewRotationSpeed = 0.02f;  // HMD rotation speed
-    double mGestureSensitivity;
-    double mWheelSensitivity;
+    double mGestureSensitivity = 0.0;
+    double mWheelSensitivity = 0.0;
     QVector2D mTouchpadInput;
 
     /* 视角旋转模式参数 */
@@ -134,8 +146,8 @@ private:
     float mTiltPitchAngle = 0.f;
     QQuaternion mTiltBaseRotation;
 
-    XrDeviceState mHmdState;
-    XrDeviceState mLastHmdState;
+    XrDeviceState mHmdState{};
+    XrDeviceState mLastHmdState{};
 
     QPoint mLastLeftMousePos;
     QPoint mLastMiddleMousePos;

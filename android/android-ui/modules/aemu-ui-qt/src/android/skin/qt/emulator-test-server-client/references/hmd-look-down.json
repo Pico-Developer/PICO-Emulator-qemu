@@ -1,0 +1,7 @@
+{
+  "op": "move_hmd",
+  "rotationDegrees": [-8, 0, 0],
+  "space": "local",
+  "durationMs": 400,
+  "easing": "smoothstep"
+}

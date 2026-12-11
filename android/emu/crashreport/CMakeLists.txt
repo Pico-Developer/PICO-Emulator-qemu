@@ -6,6 +6,7 @@ android_add_library(
   SOURCE_DIR
   src
   SRC android/crashreport/CrashSytemInit.cpp
+      android/crashreport/CrashArtifactPipe.cpp
   DEPS android-emu-agents
        android-emu-base
        android-emu-base-headers
@@ -129,7 +130,8 @@ android_add_library(
   DEPS android-emu-crashreport crashpad_handler_handler crashpad_snapshot)
 
 android_add_executable(
-  TARGET crashreport INSTALL .
+  TARGET crashreport
+  NODISTRIBUTE
   LICENSE Apache-2.0 SOURCE_DIR
   src
   SRC android/crashreport/CrashUploadTool.cpp

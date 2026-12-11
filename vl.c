@@ -182,10 +182,11 @@ int main(int argc, char **argv)
 #include "host-common/hw-lcd.h"
 #include "host-common/opengles.h"
 #include "android/session_phase_reporter.h"
+#include "android/emulator-window.h"
 #include "android/skin/winsys.h"
 #include "android/snaphost-android.h"
 #include "android/snapshot.h"
-#include "snapshot/interface.h"
+#include "host-common/snapshot_interface.h"
 #include "android/telephony/modem_driver.h"
 #include "android_modem_v2.h"
 #include "android/ui-emu-agent.h"
@@ -1941,6 +1942,13 @@ void qemu_system_reset(ShutdownCause reason)
     mc = current_machine ? MACHINE_GET_CLASS(current_machine) : NULL;
 
     cpu_synchronize_all_states();
+#if defined(TARGET_AARCH64)
+    /*
+     * Reset reloads ROM blobs through RAM HVA; restore any FPR zero GPA
+     * mappings before those writes.
+     */
+    hvf_reset_reclaimed_guest_pages();
+#endif
 
     if (mc && mc->reset) {
         mc->reset();
@@ -3370,6 +3378,7 @@ static bool android_reporting_setup(void)
     android_check_for_updates();
 #endif
 
+    dinfo("BOOT_MILESTONE | phase=ANDROID_SESSION_PHASE_RUNNING | detail=Emulator is ready to start VM work");
     android_report_session_phase(ANDROID_SESSION_PHASE_RUNNING);
     return true;
 }
@@ -3475,6 +3484,7 @@ static int main_impl(int argc, char** argv, void (*on_main_loop_done)(void))
 
 #ifdef CONFIG_ANDROID
     if (getConsoleAgents()->settings->android_qemu_mode()) {
+        dinfo("BOOT_MILESTONE | phase=ANDROID_SESSION_PHASE_PARSEOPTIONS | detail=QEMU main started parsing backend command line arguments");
         android_report_session_phase(ANDROID_SESSION_PHASE_PARSEOPTIONS);
     }
     char* android_op_dns_server = NULL;
@@ -4643,6 +4653,7 @@ static int main_impl(int argc, char** argv, void (*on_main_loop_done)(void))
 
 #ifdef CONFIG_ANDROID
     if (getConsoleAgents()->settings->android_qemu_mode()) {
+        dinfo("BOOT_MILESTONE | phase=ANDROID_SESSION_PHASE_INITGENERAL | detail=QEMU main entered core machine and device initialization");
         android_report_session_phase(ANDROID_SESSION_PHASE_INITGENERAL);
     }
 #endif
@@ -4691,6 +4702,7 @@ static int main_impl(int argc, char** argv, void (*on_main_loop_done)(void))
             android_wear_agent_start(looper_getForThread());
         }
         android_registerMainLooper(looper_getForThread());
+        emulator_window_ensure_created(emulator_window_get());
     }
 
     if (getConsoleAgents()->settings->min_config_qemu_mode()) {
@@ -5684,8 +5696,12 @@ static int main_impl(int argc, char** argv, void (*on_main_loop_done)(void))
             androidSnapshot_setRamFile(mem_path, mem_file_shared);
         }
 
+        dinfo("BOOT_MILESTONE | phase=SNAPSHOT_LOAD_START | detail=Trying Quick Boot snapshot load");
         if (androidSnapshot_quickbootLoad(loadvm)) {
+            dinfo("BOOT_MILESTONE | phase=SNAPSHOT_LOAD_SUCCESS | detail=Quick Boot snapshot loaded");
             tryDefaultVmLoad = false;
+        } else {
+            dinfo("BOOT_MILESTONE | phase=SNAPSHOT_LOAD_SKIPPED | detail=Quick Boot snapshot was not loaded");
         }
     }
 #endif // CONFIG_ANDROID
@@ -5693,9 +5709,13 @@ static int main_impl(int argc, char** argv, void (*on_main_loop_done)(void))
         replay_vmstate_init();
     } else if (tryDefaultVmLoad && loadvm) {
         Error *local_err = NULL;
+        dinfo("BOOT_MILESTONE | phase=SNAPSHOT_LOAD_START | detail=Trying QEMU snapshot load");
         if (load_snapshot(loadvm, &local_err) < 0) {
             error_report_err(local_err);
+            dinfo("BOOT_MILESTONE | phase=SNAPSHOT_LOAD_FAILED | detail=QEMU snapshot load failed");
             autostart = 0;
+        } else {
+            dinfo("BOOT_MILESTONE | phase=SNAPSHOT_LOAD_SUCCESS | detail=QEMU snapshot loaded");
         }
     }
 
@@ -5714,6 +5734,7 @@ static int main_impl(int argc, char** argv, void (*on_main_loop_done)(void))
             return 1;
         }
     } else if (autostart) {
+        dinfo("BOOT_MILESTONE | phase=ANDROID_GUEST_VM_START | detail=Starting VM and guest CPU execution");
         vm_start();
     }
 
@@ -5726,6 +5747,7 @@ static int main_impl(int argc, char** argv, void (*on_main_loop_done)(void))
 
 #ifdef CONFIG_ANDROID
     if (getConsoleAgents()->settings->android_qemu_mode()) {
+        dinfo("BOOT_MILESTONE | phase=ANDROID_SESSION_PHASE_EXIT | detail=QEMU main loop exited");
         android_report_session_phase(ANDROID_SESSION_PHASE_EXIT);
         crashhandler_exitmode("after main_loop");
         socket_drainer_stop();

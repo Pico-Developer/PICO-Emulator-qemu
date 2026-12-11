@@ -4,6 +4,8 @@ android_grpc_service_lib(
 target_link_libraries(emulated-bluetooth-service PUBLIC android-grpc-endpoint)
 
 # Lets distribute the proto file
-install(FILES proto/emulated_bluetooth.proto
-              proto/emulated_bluetooth_device.proto DESTINATION lib)
+if(OPTION_PACKAGE_PROTOCOL_FILES)
+  install(FILES proto/emulated_bluetooth.proto
+                proto/emulated_bluetooth_device.proto DESTINATION lib)
+endif()
 add_subdirectory(server)

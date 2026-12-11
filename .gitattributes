@@ -1,2 +1,5 @@
 *.txt text eol=lf
 android/third_party/rust/crates/** text eol=lf
+# Preserve vendored static/import libraries byte for byte.
+android/third_party/rust/crates/**/*.a -text !eol
+android/third_party/rust/crates/**/*.lib -text !eol

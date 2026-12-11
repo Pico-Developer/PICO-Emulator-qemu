@@ -73,6 +73,10 @@ if(DARWIN_X86_64 OR DARWIN_AARCH64)
   target_link_libraries(abseil_dll PUBLIC "-framework CoreFoundation")
 endif()
 
+if(LINUX)
+  target_link_options(abseil_dll PRIVATE "LINKER:--build-id=sha1")
+endif()
+
 if(LINUX_AARCH64 OR LINUX_X86_64)
   target_link_libraries(abseil_dll PUBLIC "-pthread")
 endif()

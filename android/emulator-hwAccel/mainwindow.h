@@ -41,7 +41,8 @@ public:
     int getExitCode();
     void showTipForInstallHyperV();
     void showTipForHyperVInstalled();
-    void showTipForHyperVUpdateWindows(const std::string& tip);
+    void showTipForHyperVUpdateWindows(const QString& tip);
+    void showTipForHyperVOpenBIOSVtxEnable();
     void showTipForOpenWebsite();
 
 signals:

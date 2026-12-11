@@ -129,6 +129,10 @@ endfunction()
 # directory to locally store the symbols.
 #
 # The following are optional:
+# * DLL_FILE: The path to the DLL/EXE file (Windows only, preferred over PDB_FILE)
+# * PDB_FILE: The path to the PDB file
+# * API_KEY: The API key to use for uploading symbols.
+# * URI: The URI of the server to upload the symbols to.
 function(android_upload_symbols_for_dependency)
   if (OPTION_ASAN)
     message(STATUS "Santizer is enabled. Skipping symbol upload")
@@ -137,7 +141,7 @@ function(android_upload_symbols_for_dependency)
 
   # Parse arguments
   set(options)
-  set(oneValueArgs TARGET PDB_FILE API_KEY DIRECTORY URI)
+  set(oneValueArgs TARGET DLL_FILE PDB_FILE API_KEY DIRECTORY URI)
   cmake_parse_arguments(symbols "${options}" "${oneValueArgs}"
                         "${multiValueArgs}" ${ARGN})
 
@@ -145,6 +149,11 @@ function(android_upload_symbols_for_dependency)
     message(
       STATUS "No output specificied, not creating symbols for ${symbols_TARGET}"
     )
+    return()
+  endif()
+
+  if(NOT symbols_PDB_FILE AND NOT symbols_DLL_FILE)
+    message(WARNING "Neither PDB_FILE nor DLL_FILE provided for ${symbols_TARGET}, skipping symbol generation")
     return()
   endif()
 
@@ -165,7 +174,11 @@ function(android_upload_symbols_for_dependency)
                      symbols-cross-breakpad)
   endif()
 
-  get_filename_component(FILE_NAME "${symbols_PDB_FILE}" NAME)
+  if(symbols_PDB_FILE)
+    get_filename_component(FILE_NAME "${symbols_PDB_FILE}" NAME)
+  else()
+    get_filename_component(FILE_NAME "${symbols_DLL_FILE}" NAME)
+  endif()
   # Configure the upload executable, it works differently on all platforms
   set(DEST "${symbols_DIRECTORY}/${FILE_NAME}.sym")
 
@@ -190,24 +203,30 @@ function(android_upload_symbols_for_dependency)
       endif()
     ")
   else()
+    if(symbols_DLL_FILE)
+      set(DUMP_SYMS_INPUT "${symbols_DLL_FILE}")
+    else()
+      set(DUMP_SYMS_INPUT "${symbols_PDB_FILE}")
+    endif()
+
     install(CODE "
-    execute_process(
-        COMMAND ${CMAKE_BINARY_DIR}/dump_syms \"${symbols_PDB_FILE}\" 
-        OUTPUT_FILE \"${DEST}\"
-        ERROR_VARIABLE error_output
-    )
-    if (error_output)
-      message(WARNING \"Error running dump_syms: ${error_output}\")
-    endif()
-    execute_process(
-        COMMAND \"${Python_EXECUTABLE_FIXED}\"
-                \"${ANDROID_QEMU2_TOP_DIR}/android/build/python/aemu/symbol_processor.py\"
-                \"-o\" \"${symbols_DIRECTORY}\" \"${DEST}\"
-        ERROR_VARIABLE python_error_output
-    )
-    if (python_error_output)
-      message(WARNING \"Error running symbol_processor.py: ${python_error_output}\")
-    endif()
-  ")
+      execute_process(
+          COMMAND ${CMAKE_BINARY_DIR}/dump_syms \"${DUMP_SYMS_INPUT}\"
+          OUTPUT_FILE \"${DEST}\"
+          ERROR_VARIABLE error_output
+      )
+      if (error_output)
+        message(WARNING \"Error running dump_syms: ${error_output}\")
+      endif()
+      execute_process(
+          COMMAND \"${Python_EXECUTABLE_FIXED}\"
+                  \"${ANDROID_QEMU2_TOP_DIR}/android/build/python/aemu/symbol_processor.py\"
+                  \"-o\" \"${symbols_DIRECTORY}\" \"${DEST}\"
+          ERROR_VARIABLE python_error_output
+      )
+      if (python_error_output)
+        message(WARNING \"Error running symbol_processor.py: ${python_error_output}\")
+      endif()
+    ")
   endif()
 endfunction()

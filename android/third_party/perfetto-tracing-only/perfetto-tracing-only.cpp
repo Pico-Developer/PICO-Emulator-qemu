@@ -29,12 +29,30 @@
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <thread>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 #include <sstream>
+
+#include <string>
+#include <filesystem>
+#include <system_error>
+#include <iostream>
+
+#ifdef _WIN32
+#include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#include <pthread.h>
+#elif defined(__linux__)
+#include <unistd.h>
+#include <limits.h>
+#include <pthread.h>
+#include <sys/syscall.h>
+#endif
 
 namespace virtualdeviceperfetto {
 
@@ -169,8 +187,9 @@ public:
     static constexpr char kCounterNamePrefix[] = "-count-";
 
     void setThreadGuestTidAndName(int threadId, const char *name) {
-        mThreadId = threadId;
-        mThreadName = std::string(name);
+        mThreadId = static_cast<uint32_t>(threadId);
+        mThreadName = name ? std::string(name) : std::string();
+        mNeedToSetThreadId = true;
     }
     void beginTrace(const char* name) {
         if (CC_LIKELY(sTraceConfig.tracingDisabled)) return;
@@ -232,7 +251,12 @@ public:
             endPacket();
         }
         if (CC_UNLIKELY(mNeedToSetThreadId)) {
-            // mThreadId = __atomic_add_fetch(&sTraceConfig.currentThreadId, 1, __ATOMIC_RELAXED);
+            if (CC_UNLIKELY(mThreadId == 0)) {
+                mThreadId = getCurrentOsThreadId();
+            }
+            if (CC_UNLIKELY(mThreadName.empty())) {
+                mThreadName = getCurrentOsThreadName(mThreadId);
+            }
             mNeedToSetThreadId = false;
             fprintf(stderr, "%s: found thread id: %u\n", __func__, mThreadId);
             beginPacket();
@@ -455,6 +479,53 @@ private:
         return res;
     }
 
+    static uint32_t getCurrentOsThreadId() {
+#ifdef _WIN32
+        return static_cast<uint32_t>(::GetCurrentThreadId());
+#elif defined(__APPLE__)
+        return static_cast<uint32_t>(::pthread_mach_thread_np(::pthread_self()));
+#elif defined(__linux__)
+        return static_cast<uint32_t>(::syscall(SYS_gettid));
+#else
+        return static_cast<uint32_t>(std::hash<std::thread::id>{}(std::this_thread::get_id()));
+#endif
+    }
+
+    static std::string getCurrentOsThreadName(uint32_t tid) {
+#if defined(_WIN32)
+        using GetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
+        HMODULE kernel = ::GetModuleHandleW(L"Kernel32.dll");
+        if (kernel) {
+            auto fn = reinterpret_cast<GetThreadDescriptionFn>(
+                ::GetProcAddress(kernel, "GetThreadDescription"));
+            if (fn) {
+                PWSTR wname = nullptr;
+                if (SUCCEEDED(fn(::GetCurrentThread(), &wname)) && wname) {
+                    int len = ::WideCharToMultiByte(CP_UTF8, 0, wname, -1, nullptr, 0, nullptr, nullptr);
+                    std::string res;
+                    if (len > 0) {
+                        res.resize(static_cast<size_t>(len - 1));
+                        ::WideCharToMultiByte(CP_UTF8, 0, wname, -1, res.data(), len, nullptr, nullptr);
+                    }
+                    ::LocalFree(wname);
+                    if (!res.empty()) {
+                        return res;
+                    }
+                }
+            }
+        }
+#else
+        char buf[64];
+        buf[0] = '\0';
+        if (::pthread_getname_np(::pthread_self(), buf, sizeof(buf)) == 0 && buf[0] != '\0') {
+            return std::string(buf);
+        }
+#endif
+        std::stringstream ss;
+        ss << "qemu-thread-" << tid;
+        return ss.str();
+    }
+
     static std::string getTrackNameFromThreadId(uint32_t threadId) {
         std::stringstream ss;
         ss << kTrackNamePrefix << threadId;
@@ -564,6 +635,93 @@ void asyncTraceSaveFunc() {
     fprintf(stderr, "%s: Wrote combined trace (%s)\n", __func__, combinedFilename);
 }
 
+// 获取当前可执行文件的完整路径（跨平台实现）
+std::filesystem::path getExecutablePath() {
+    std::string path;
+    
+#ifdef _WIN32
+    char buffer[MAX_PATH];
+    GetModuleFileNameA(nullptr, buffer, MAX_PATH);
+    path = buffer;
+#elif defined(__APPLE__)
+    char buffer[PATH_MAX];
+    uint32_t size = sizeof(buffer);
+    if (_NSGetExecutablePath(buffer, &size) != 0) {
+        buffer[0] = '\0'; // 缓冲区太小，但PATH_MAX应该足够
+    }
+    path = buffer;
+#elif defined(__linux__)
+    char buffer[PATH_MAX];
+    ssize_t count = readlink("/proc/self/exe", buffer, PATH_MAX);
+    if (count != -1) {
+        path.assign(buffer, count);
+    }
+#endif
+
+    // 规范化路径并处理错误
+    std::error_code ec;
+    auto canonical_path = std::filesystem::canonical(path, ec);
+    if (!ec) {
+        return canonical_path;
+    }
+    
+    // 如果规范化失败，尝试基本路径处理
+    size_t last_sep = path.find_last_of("\\/");
+    if (last_sep != std::string::npos) {
+        return path.substr(0, last_sep);
+    }
+    
+    return path;
+}
+
+// 查找ADB路径
+std::filesystem::path findADBPath() {
+    std::error_code ec;
+    
+    // 1. 获取可执行文件路径
+    auto exe_path = getExecutablePath();
+    if (exe_path.empty()) {
+        return {};
+    }
+
+    // 2. 向上查找picoemulator目录
+    auto current_path = exe_path;
+    while (current_path.has_parent_path()) {
+        if (current_path.filename() == "picoemulator") {
+            break;
+        }
+        current_path = current_path.parent_path();
+    }
+
+    // 检查是否找到picoemulator目录
+    if (current_path.filename() != "picoemulator") {
+        return {};
+    }
+
+    // 3. 获取root_path（picoemulator的父目录）
+    auto root_path = current_path.parent_path();
+
+    // 4. 构建platform    // 4. 构建platform-tools路径
+    auto tools_path = root_path / "platform-tools";
+    if (!std::filesystem::exists(tools_path, ec)) {
+        return {};
+    }
+
+    // 5. 构建ADB路径（考虑平台差异）
+#ifdef _WIN32
+    auto adb_path = tools_path / "adb.exe";
+#else
+    auto adb_path = tools_path / "adb";
+#endif
+
+    // 6. 检查ADB是否存在
+    if (std::filesystem::is_regular_file(adb_path, ec)) {
+        return std::filesystem::absolute(adb_path);
+    }
+
+    return {};
+}
+
 void TraceStorage::saveTracesToDisk() {
     fprintf(stderr, "%s: Tracing ended================================================================================\n", __func__);
     fprintf(stderr, "%s: Saving trace to disk. Configuration:\n", __func__);
@@ -600,6 +758,25 @@ void TraceStorage::saveTracesToDisk() {
     mSavedTraces.clear();
 
     fprintf(stderr, "%s: Saving host trace first...(done)\n", __func__);
+
+    auto adb_path = findADBPath();
+    if (!adb_path.empty()) {
+        std::cout << "ADB found at: " << adb_path.string() << std::endl;
+    } else {
+        std::cerr << "Failed to locate ADB" << std::endl;
+    }
+
+    std::string adbCommand = adb_path.string() + " push host_trace.html /sdcard/Documents";
+    fprintf(stderr, "Executing: %s\n", adbCommand.c_str());
+
+    int result = std::system(adbCommand.c_str());
+
+    if (result != 0) {
+        fprintf(stderr, "Error executing adb command (exit code: %d)\n", result);
+        return;
+    }
+
+    fprintf(stderr, "File successfully pushed to /sdcard/Documents.\n");
 
     if (!sTraceConfig.guestFilename || !sTraceConfig.combinedFilename) {
         fprintf(stderr, "%s: skipping guest combined trace, "

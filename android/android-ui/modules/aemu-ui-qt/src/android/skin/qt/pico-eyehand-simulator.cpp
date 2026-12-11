@@ -26,6 +26,14 @@
 #include "android/skin/qt/emulator-qt-window.h"      // for EmulatorQtWindow
 #include "android/skin/qt/pico-hmd-simulator.h"      // for PicoHmdSimulator
 #include "android/skin/qt/pico-ui-command-handle.h"  // for PicoUiCommandHandle
+#if ENABLE_HANDTRACKING
+#include "android/skin/qt/handtracking/HandRuntimeConfig.h"
+#endif
+
+#include <QCursor>
+#include <QDateTime>
+#include <QGuiApplication>
+#include <QTimer>
 
 #ifndef DEBUG
 #define DEBUG 1
@@ -38,73 +46,223 @@
 #define D(...) ((void)0)
 #endif
 
+static bool isTwoHandGestureChordPressed(Qt::KeyboardModifiers modifiers) {
+#ifndef __APPLE__
+    constexpr auto controlModifier = Qt::ControlModifier;
+#else
+    constexpr auto controlModifier = Qt::MetaModifier;
+#endif
+    return modifiers.testFlag(controlModifier) &&
+           modifiers.testFlag(Qt::ShiftModifier);
+}
+
+static int twoHandGestureControlKey() {
+#ifndef __APPLE__
+    return Qt::Key_Control;
+#else
+    return Qt::Key_Meta;
+#endif
+}
+
 PicoEyeHandSimulator::PicoEyeHandSimulator(EmulatorQtWindow* emulatorWindow,
                                            PicoUiCommandHandle* commandHandle,
                                            QObject* parent)
     : QObject(parent),
       mEmulatorWindow(emulatorWindow),
-      mCommandHandle(commandHandle) {}
-
-PicoEyeHandSimulator::~PicoEyeHandSimulator() {}
-
-void PicoEyeHandSimulator::handleQtKeyEvent(QKeyEvent* event) {
-    // check if show pico overlay for tow-hands
-#ifdef __APPLE__
-    auto overlayModifiers = Qt::MetaModifier;
-#else
-    auto overlayModifiers = Qt::ControlModifier;
-#endif
-    if (event->type() == QEvent::KeyPress &&
-        event->modifiers() == (overlayModifiers | Qt::ShiftModifier) &&
-        ((event->modifiers() & overlayModifiers) &&
-         (event->modifiers() & Qt::ShiftModifier))) {
-        dinfo("%s: PICO Using default display for multi touch", __func__);
-        mShowOverlayPos = mLastMousePos;
-        mEmulatorWindow->getPicoOverlay().showForTwoHanded(
-                true, QPoint(mEmulatorWindow->width() / 2.0f,
-                             mEmulatorWindow->height() / 2.0f));
+      mCommandHandle(commandHandle) {
+    if (mEmulatorWindow) {
+        mLastMousePos = mEmulatorWindow->mapFromGlobal(QCursor::pos());
+        mTwoHandedCenterPos = resolveTwoHandedCenter(mLastMousePos);
     }
 }
 
-void PicoEyeHandSimulator::handleQtLeaveEvent(QEvent* event) {}
+PicoEyeHandSimulator::~PicoEyeHandSimulator() {}
+
+void PicoEyeHandSimulator::exitTwoHandGestureMode() {
+    if (!mIsTwoHandGestureMode) {
+        return;
+    }
+    mIsTwoHandGestureMode = false;
+    if (mEmulatorWindow) {
+        auto& overlay = mEmulatorWindow->getPicoOverlay();
+        if (overlay.isVisible()) {
+            overlay.hide();
+        }
+    }
+    onTwoHandedPinchGesture(mLastMousePos, false);
+}
+
+bool PicoEyeHandSimulator::isTwoHandGestureModeValid(
+        Qt::KeyboardModifiers modifiers) const {
+    return isTwoHandGestureChordPressed(modifiers) && mEmulatorWindow &&
+           mEmulatorWindow->getPicoOverlay().isVisible();
+}
+
+void PicoEyeHandSimulator::enterTwoHandGestureMode(const QPoint& mousePos) {
+    if (!mEmulatorWindow) {
+        return;
+    }
+    auto& overlay = mEmulatorWindow->getPicoOverlay();
+    if (overlay.isVisible()) {
+        return;
+    }
+    if (!mEmulatorWindow->rect().contains(mousePos)) {
+        return;
+    }
+
+    mLastMousePos = mousePos;
+    mTwoHandedCenterPos = resolveTwoHandedCenter(mousePos);
+    const QPoint overlayCenterPos = overlay.mapFromGlobal(
+            mEmulatorWindow->mapToGlobal(mTwoHandedCenterPos));
+    const bool centerTouches =
+            mTwoHandedCenterMode == TwoHandedCenterMode::ViewCenter;
+
+    D("%s: enter two-hand gesture mode", __func__);
+    overlay.showForTwoHanded(centerTouches, overlayCenterPos);
+    mIsTwoHandGestureMode = true;
+
+    if (mTwoHandedCenterMode == TwoHandedCenterMode::MousePosition) {
+        mLastMousePos = mEmulatorWindow->mapFromGlobal(QCursor::pos());
+    }
+}
+
+void PicoEyeHandSimulator::setTwoHandedCenterMode(
+        TwoHandedCenterMode mode) {
+    mTwoHandedCenterMode = mode;
+}
+
+PicoEyeHandSimulator::TwoHandedCenterMode
+PicoEyeHandSimulator::twoHandedCenterMode() const {
+    return mTwoHandedCenterMode;
+}
+
+QPoint PicoEyeHandSimulator::resolveTwoHandedCenter(
+        const QPoint& mousePos) const {
+    switch (mTwoHandedCenterMode) {
+        case TwoHandedCenterMode::MousePosition:
+            return mousePos;
+        case TwoHandedCenterMode::ViewCenter:
+        default:
+            if (!mEmulatorWindow) {
+                return mousePos;
+            }
+            return QPoint(mEmulatorWindow->width() / 2.0f,
+                          mEmulatorWindow->height() / 2.0f);
+    }
+}
+
+void PicoEyeHandSimulator::handleQtKeyEvent(QKeyEvent* event) {
+    // Show/hide pico overlay for two-hand gesture mode.
+    if (!mEmulatorWindow || !event) {
+        return;
+    }
+    if (mIsTwoHandGestureMode) {
+        if (!isTwoHandGestureChordPressed(event->modifiers())) {
+            D("%s: exit two-hand gesture mode", __func__);
+            exitTwoHandGestureMode();
+        }
+        return;
+    }
+
+    if (!isTwoHandGestureChordPressed(event->modifiers()) ||
+        event->type() != QEvent::KeyPress || event->isAutoRepeat()) {
+        return;
+    }
+
+    const auto mouseButtons = QGuiApplication::mouseButtons();
+    if (mouseButtons != Qt::NoButton && mouseButtons != Qt::LeftButton) {
+        return;
+    }
+
+    auto& overlay = mEmulatorWindow->getPicoOverlay();
+    if (overlay.isVisible()) {
+        return;
+    }
+
+    const int key = event->key();
+    if (key != Qt::Key_Shift && key != twoHandGestureControlKey()) {
+        return;
+    }
+
+    enterTwoHandGestureMode(mEmulatorWindow->mapFromGlobal(QCursor::pos()));
+}
+
+void PicoEyeHandSimulator::handleQtLeaveEvent(QEvent* event) {
+    Q_UNUSED(event);
+    if ((QGuiApplication::mouseButtons() & Qt::LeftButton) != Qt::LeftButton) {
+        mLeftRightDrag.clear();
+    }
+}
 
 void PicoEyeHandSimulator::handleQtMouseEvent(QMouseEvent* event) {
+    if (event->source() == Qt::MouseEventSynthesizedByApplication) {
+        return;
+    }
     mLastMousePos = event->pos();
 
-    // 当前不是眼手操作模式，不处理鼠标事件
-    auto operationMode = mCommandHandle->hmdSimulator()->currentOperationMode();
+    if (!mCommandHandle ||
+        mCommandHandle->trackingMode() != TrackingMode::EYE_HAND_TRACKING) {
+        return;
+    }
+
+    const auto operationMode =
+            mCommandHandle->hmdSimulator()->currentOperationMode();
     if (operationMode != OperationMode::EYE_HAND) {
         return;
     }
 
+    mLeftRightDrag.updateState(event->pos(), event->type(), event->button(),
+                               event->buttons(), mEmulatorWindow->width(),
+                               mEmulatorWindow->height());
+
+    if (mIsTwoHandGestureMode) {
+        const auto mouseButtons = QGuiApplication::mouseButtons();
+        if (mouseButtons != Qt::NoButton && mouseButtons != Qt::LeftButton) {
+            exitTwoHandGestureMode();
+            return;
+        }
+
+        // Defensive sync: key events may be swallowed when the overlay grabs
+        // focus/mouse. Exit when chord is released or the overlay is hidden.
+        if (!isTwoHandGestureModeValid(event->modifiers())) {
+            exitTwoHandGestureMode();
+            if (event->type() != QEvent::MouseMove) {
+                return;
+            }
+        }
+    }
+
     static qint64 mousePressTime = 0;
-    const bool isOverlayVisible = mEmulatorWindow->getPicoOverlay().isVisible();
     // 处理鼠标左键点击事件，模拟单手或双手捏合手势
     if (event->button() == Qt::LeftButton) {
         const auto currentTime = QDateTime::currentMSecsSinceEpoch();
-        const auto pos = event->pos();
-        if (event->type() == QEvent::MouseButtonPress) {
+        if (event->type() == QEvent::MouseButtonPress ||
+            event->type() == QEvent::MouseButtonDblClick) {
             mousePressTime = currentTime;
-            isOverlayVisible ? onTwoHandedPinchGesture(pos, true)
-                             : onHandPinchGesture(pos, true);
+            const QPoint pos = event->pos();
+            mIsTwoHandGestureMode ? onTwoHandedPinchGesture(pos, true)
+                                  : onHandPinchGesture(pos, true, false);
         } else if (event->type() == QEvent::MouseButtonRelease) {
+            const QPoint pos = mLeftRightDrag.resolvePos(event->pos());
             const qint64 duration = currentTime - mousePressTime;
-            auto triggerGesture = [this, isOverlayVisible, pos]() {
-                isOverlayVisible ? onTwoHandedPinchGesture(pos, false)
-                                 : onHandPinchGesture(pos, false);
+            auto triggerGesture = [this, pos]() {
+                mIsTwoHandGestureMode ? onTwoHandedPinchGesture(pos, false)
+                                      : onHandPinchGesture(pos, false, false);
             };
             // duration > 50 表示用户真实操作，触发手势
             // 否则，延迟 50ms 触发手势，避免系统自动合成的事件触发手势
             duration > 50 ? triggerGesture()
                           : QTimer::singleShot(50, this, triggerGesture);
+            mLeftRightDrag.clear();
         }
     }
 
     // 鼠标左键拖动时，模拟单手或双手的拖动手势
-    if (event->buttons() == Qt::LeftButton &&
+    if ((event->buttons() & Qt::LeftButton) &&
         event->type() == QEvent::MouseMove) {
-        isOverlayVisible ? onTwoHandedPinchGesture(event->pos(), true)
-                         : onHandPinchGesture(event->pos(), true);
+        const QPoint pos = mLeftRightDrag.resolvePos(event->pos());
+        mIsTwoHandGestureMode ? onTwoHandedPinchGesture(pos, true)
+                              : onHandPinchGesture(pos, true, false);
     }
 
     // 鼠标移动时，模拟眼动追踪数据
@@ -115,8 +273,18 @@ void PicoEyeHandSimulator::handleQtMouseEvent(QMouseEvent* event) {
 }
 
 void PicoEyeHandSimulator::resetEyePose() {
-    onGazeRotation(mLastMousePos);
+    onGazeRotation(mLeftRightDrag.resolvePos(mLastMousePos));
     return;
+}
+
+void PicoEyeHandSimulator::resetLocalTransform() {
+    HostCommand hostCmd{
+            HostCommandType::RECENTER_CAMERA_ETHT,
+            1,
+    };
+    getConsoleAgents()->picopipe->sendGuestPicoemuContents(
+            "emuqtcommand", reinterpret_cast<const uint8_t*>(&hostCmd),
+            sizeof(hostCmd));
 }
 
 void PicoEyeHandSimulator::forwardHomeEvent(bool down) {
@@ -128,7 +296,7 @@ void PicoEyeHandSimulator::forwardHomeEvent(bool down) {
     return;
 }
 
-void PicoEyeHandSimulator::onGazeRotation(const QPoint& pos) {
+void PicoEyeHandSimulator::onGazeRotation(const QPoint& pos, bool usePointerDepth, float upOffsetMeters, int handType) {
     // get HMD pose and eye parameter
     const QVector3D hmdPos = mCommandHandle->hmdSimulator()->hmdPosition();
     const QQuaternion hmdRot = mCommandHandle->hmdSimulator()->hmdOrientation();
@@ -138,9 +306,20 @@ void PicoEyeHandSimulator::onGazeRotation(const QPoint& pos) {
     const QVector3D rightEyePos =
             mCommandHandle->hmdSimulator()->rightEyePosition();
     // Calculate 3D Position From Mouse Coordinates
-    const float depth = 2.f;
+    const float depth = usePointerDepth ? 
+#if ENABLE_HANDTRACKING
+        (handType == 1 ? (float)HandRuntimeConfig::getPointerDepthRight() 
+                       : (float)HandRuntimeConfig::getPointerDepthLeft())
+#else
+        2.0f
+#endif
+        : 2.f;
     QVector3D spatialPosition =
             mCommandHandle->hmdSimulator()->spatialPointFromMouse(pos, depth);
+    if (upOffsetMeters != 0.0f) {
+        QVector3D upVec = hmdRot.rotatedVector(QVector3D(0.0f, 1.0f, 0.0f));
+        spatialPosition += upVec * upOffsetMeters;
+    }
 
     // 眼球追踪位姿
     mEyePose.leftEyeGazePoint[0] = -eyeOffset / 2.0f;
@@ -192,7 +371,8 @@ void PicoEyeHandSimulator::onGazeRotation(const QPoint& pos) {
 
 void PicoEyeHandSimulator::onHandPinchGesture(const QPoint& pos,
                                               bool down,
-                                              int64_t handType) {
+                                              int64_t handType,
+                                              bool isMediapipe) {
     mHandState.status = 1;        // 手部追踪状态为成功
     mHandState.HandScale = 1.0f;  // 手部缩放系数
     mHandState.SampleTimeStamp = static_cast<int64_t>(
@@ -214,8 +394,19 @@ void PicoEyeHandSimulator::onHandPinchGesture(const QPoint& pos,
     const QQuaternion hmdRot = mCommandHandle->hmdSimulator()->hmdOrientation();
 
     // 手的位姿为当前鼠标指针对应的位置前方0.5m处
+    float depth = 0.5f;
+    if (isMediapipe) {
+        // handType: 0 左手, 1 右手
+#if ENABLE_HANDTRACKING
+        depth = (mHandState.HandType == 1)
+                        ? (float)HandRuntimeConfig::getPointerDepthRight()
+                        : (float)HandRuntimeConfig::getPointerDepthLeft();
+#else
+        depth = 0.5f;
+#endif
+    }
     QVector3D handPos =
-            mCommandHandle->hmdSimulator()->spatialPointFromMouse(pos, 0.5f);
+            mCommandHandle->hmdSimulator()->spatialPointFromMouse(pos, depth);
     mHandState.PointerPose.Orientation.x = hmdRot.x();
     mHandState.PointerPose.Orientation.y = hmdRot.y();
     mHandState.PointerPose.Orientation.z = hmdRot.z();
@@ -252,13 +443,16 @@ void PicoEyeHandSimulator::onTwoHandedPinchGesture(const QPoint& pos,
     mHandState.PointerPose.Orientation.y = hmdRot.y();
     mHandState.PointerPose.Orientation.z = hmdRot.z();
     mHandState.PointerPose.Orientation.w = hmdRot.scalar();
+
+    const QPoint primaryPos = pos;
+    const QPoint secondaryPos = 2 * mTwoHandedCenterPos - primaryPos;
     {
         // 主手(右手)数据
         mHandState.HandType = 1;  // 1表示右手
         // 手的位姿为当前鼠标指针对应的位置前方0.6m处
         QVector3D handPos =
-                mCommandHandle->hmdSimulator()->spatialPointFromMouse(pos,
-                                                                      0.6f);
+                mCommandHandle->hmdSimulator()->spatialPointFromMouse(
+                        primaryPos, 0.6f);
         mHandState.PointerPose.Position.x = handPos.x();
         mHandState.PointerPose.Position.y = handPos.y();
         mHandState.PointerPose.Position.z = handPos.z();
@@ -275,9 +469,7 @@ void PicoEyeHandSimulator::onTwoHandedPinchGesture(const QPoint& pos,
         // 手的位姿为当前鼠标指针对应的位置前方0.6m处
         QVector3D handPos =
                 mCommandHandle->hmdSimulator()->spatialPointFromMouse(
-                        QPoint(mEmulatorWindow->width() - pos.x(),
-                               mEmulatorWindow->height() - pos.y()),
-                        0.6f);
+                        secondaryPos, 0.6f);
         mHandState.PointerPose.Position.x = handPos.x();
         mHandState.PointerPose.Position.y = handPos.y();
         mHandState.PointerPose.Position.z = handPos.z();

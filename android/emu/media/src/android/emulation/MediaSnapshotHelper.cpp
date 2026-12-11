@@ -13,13 +13,17 @@
 // limitations under the License.
 
 #include "host-common/MediaSnapshotHelper.h"
-#include "host-common/H264NaluParser.h"
 #include "android/emulation/HevcNaluParser.h"
+#include "android/emulation/MvHevcNaluParser.h"
+#include "host-common/H264NaluParser.h"
 #include "host-common/VpxFrameParser.h"
 
-#include "android/utils/debug.h"
+#include <algorithm>
+#include <cstdio>
 
+#ifndef MEDIA_SNAPSHOT_DEBUG
 #define MEDIA_SNAPSHOT_DEBUG 0
+#endif
 
 #if MEDIA_SNAPSHOT_DEBUG
 #define SNAPSHOT_DPRINT(fmt, ...)                                       \
@@ -32,148 +36,243 @@
 namespace android {
 namespace emulation {
 
-using PacketInfo = MediaSnapshotState::PacketInfo;
-using ColorAspects = MediaSnapshotState::ColorAspects;
+namespace {
+
+using CodecType = MediaSnapshotHelper::CodecType;
+
+constexpr int kSnapshotCodecTagVp8 = 8;
+constexpr int kSnapshotCodecTagVp9 = 9;
+constexpr int kSnapshotCodecTagH264 = 264;
+constexpr int kSnapshotCodecTagHevc = 265;
+constexpr int kSnapshotCodecTagMvHevc = 266;
+
+bool HasPacketPayload(const uint8_t* data, size_t size) {
+    return data != nullptr && size > 0;
+}
+
+std::vector<uint8_t> CopyPacket(const uint8_t* data, size_t size) {
+    return std::vector<uint8_t>(data, data + size);
+}
+
+std::optional<CodecType> CodecTypeFromSnapshotTag(int tag) {
+    switch (tag) {
+        case kSnapshotCodecTagH264:
+            return CodecType::H264;
+        case kSnapshotCodecTagHevc:
+            return CodecType::HEVC;
+        case kSnapshotCodecTagMvHevc:
+            return CodecType::MVHEVC;
+        case kSnapshotCodecTagVp8:
+            return CodecType::VP8;
+        case kSnapshotCodecTagVp9:
+            return CodecType::VP9;
+        default:
+            return std::nullopt;
+    }
+}
+
+int SnapshotTagFromCodecType(CodecType type) {
+    switch (type) {
+        case CodecType::H264:
+            return kSnapshotCodecTagH264;
+        case CodecType::HEVC:
+            return kSnapshotCodecTagHevc;
+        case CodecType::MVHEVC:
+            return kSnapshotCodecTagMvHevc;
+        case CodecType::VP8:
+            return kSnapshotCodecTagVp8;
+        case CodecType::VP9:
+            return kSnapshotCodecTagVp9;
+    }
+    // Unreachable: all CodecType enum values are handled above.
+    return kSnapshotCodecTagH264;
+}
+
+}  // namespace
 
 void MediaSnapshotHelper::savePacket(const uint8_t* frame,
                                      size_t szBytes,
                                      uint64_t inputPts) {
-    if (mType == CodecType::HEVC) {
-        return saveHEVCPacket(frame, szBytes, inputPts);
-    } else if (mType == CodecType::H264) {
-        return saveH264Packet(frame, szBytes, inputPts);
-    } else if (mType == CodecType::VP8 || mType == CodecType::VP9) {
-        return saveVPXPacket(frame, szBytes, inputPts);
-    } else {
-        derror("Unknown codec type %d, cannot save packet", (int)mType);
+    switch (mType) {
+        case CodecType::MVHEVC:
+            saveMvHevcPacketAndGetIndex(frame, szBytes, inputPts);
+            return;
+        case CodecType::HEVC:
+            saveHEVCPacket(frame, szBytes, inputPts);
+            return;
+        case CodecType::H264:
+            saveH264Packet(frame, szBytes, inputPts);
+            return;
+        case CodecType::VP8:
+        case CodecType::VP9:
+            saveVPXPacket(frame, szBytes, inputPts);
+            return;
     }
+}
+
+std::optional<size_t> MediaSnapshotHelper::saveMvHevcPacketAndGetIndex(
+        const uint8_t* frame,
+        size_t szBytes,
+        uint64_t inputPts) {
+    if (mType != CodecType::MVHEVC || !HasPacketPayload(frame, szBytes)) {
+        return std::nullopt;
+    }
+
+    std::vector<uint8_t> packet = CopyPacket(frame, szBytes);
+    if (MvHevcNaluParser::checkVpsFrame(frame, szBytes)) {
+        // A new VPS starts a fresh multiview configuration (CVS boundary).
+        // Keep decoded frames that are still visible to the guest, but
+        // restart the packet history used for fallback replay so the SW
+        // decoder does not see stale parameter sets from the previous CVS.
+        MediaSnapshotState newSnapshotState{};
+        std::swap(newSnapshotState.savedFrames, mSnapshotState.savedFrames);
+        std::swap(newSnapshotState, mSnapshotState);
+    }
+    if (!mSnapshotState.savePacketAllowDuplicatePts(std::move(packet),
+                                                    inputPts)) {
+        return std::nullopt;
+    }
+    return mSnapshotState.savedPackets.size() - 1;
 }
 
 void MediaSnapshotHelper::saveVPXPacket(const uint8_t* data,
                                         size_t len,
                                         uint64_t user_priv) {
-    const bool enableSnapshot = true;
-    if (enableSnapshot) {
-        VpxFrameParser fparser(mType == CodecType::VP8 ? 8 : 9, data,
-                               (size_t)len);
-        SNAPSHOT_DPRINT("found frame type: %s frame",
-                        fparser.isKeyFrame() ? "KEY" : "NON-KEY");
-        std::vector<uint8_t> v;
-        v.assign(data, data + len);
-        bool isIFrame = fparser.isKeyFrame();
-        if (isIFrame) {
-            mSnapshotState.savedPackets.clear();
-        }
-        const bool saveOK = mSnapshotState.savePacket(v, user_priv);
-        if (saveOK) {
-            SNAPSHOT_DPRINT("saving packet of isze %d; total is %d",
-                            (int)(v.size()),
-                            (int)(mSnapshotState.savedPackets.size()));
-        } else {
-            SNAPSHOT_DPRINT("saving packet; has duplicate, skip; total is %d",
-                            (int)(mSnapshotState.savedPackets.size()));
-        }
+    if (!HasPacketPayload(data, len)) {
+        return;
+    }
+    VpxFrameParser fparser(mType == CodecType::VP8 ? 8 : 9, data,
+                           static_cast<size_t>(len));
+    SNAPSHOT_DPRINT("found frame type: %s frame",
+                    fparser.isKeyFrame() ? "KEY" : "NON-KEY");
+    std::vector<uint8_t> packet = CopyPacket(data, len);
+    if (fparser.isKeyFrame()) {
+        mSnapshotState.savedPackets.clear();
+    }
+    const bool saveOk = mSnapshotState.savePacket(std::move(packet), user_priv);
+    if (saveOk) {
+        SNAPSHOT_DPRINT("saving packet of size %d; total is %d",
+                        static_cast<int>(len),
+                        static_cast<int>(mSnapshotState.savedPackets.size()));
+    } else {
+        SNAPSHOT_DPRINT("saving packet; has duplicate, skip; total is %d",
+                        static_cast<int>(mSnapshotState.savedPackets.size()));
     }
 }
 
 void MediaSnapshotHelper::saveH264Packet(const uint8_t* frame,
                                          size_t szBytes,
                                          uint64_t inputPts) {
-    const bool enableSnapshot = true;
-    if (enableSnapshot) {
-        std::vector<uint8_t> v;
-        v.assign(frame, frame + szBytes);
-        bool hasSps = H264NaluParser::checkSpsFrame(frame, szBytes);
-        if (hasSps) {
-            SNAPSHOT_DPRINT("create new snapshot state");
-            MediaSnapshotState newSnapshotState{};
-            // we need to keep the frames, the guest might not have retrieved
-            // them yet; otherwise, we might loose some frames
-            std::swap(newSnapshotState.savedFrames, mSnapshotState.savedFrames);
-            std::swap(newSnapshotState, mSnapshotState);
-            mSnapshotState.saveSps(v);
-        } else {
-            bool hasPps = H264NaluParser::checkPpsFrame(frame, szBytes);
-            if (hasPps) {
-                mSnapshotState.savePps(v);
-                mSnapshotState.savedPackets.clear();
-                mSnapshotState.savedDecodedFrame.data.clear();
-            } else {
-                bool isIFrame = H264NaluParser::checkIFrame(frame, szBytes);
-                if (isIFrame) {
-                    mSnapshotState.savedPackets.clear();
-                }
-                mSnapshotState.savePacket(std::move(v), inputPts);
-                SNAPSHOT_DPRINT("saving packet; total is %d",
-                                (int)(mSnapshotState.savedPackets.size()));
-            }
-        }
+    if (!HasPacketPayload(frame, szBytes)) {
+        return;
     }
+    std::vector<uint8_t> packet = CopyPacket(frame, szBytes);
+    if (H264NaluParser::checkSpsFrame(frame, szBytes)) {
+        SNAPSHOT_DPRINT("create new snapshot state");
+        MediaSnapshotState newSnapshotState{};
+        // Keep queued decoded frames visible to the guest while resetting the
+        // packet history for the new stream configuration.
+        std::swap(newSnapshotState.savedFrames, mSnapshotState.savedFrames);
+        std::swap(newSnapshotState, mSnapshotState);
+        mSnapshotState.saveSps(std::move(packet));
+        return;
+    }
+    if (H264NaluParser::checkPpsFrame(frame, szBytes)) {
+        mSnapshotState.savePps(std::move(packet));
+        mSnapshotState.savedPackets.clear();
+        return;
+    }
+    if (H264NaluParser::checkIFrame(frame, szBytes)) {
+        mSnapshotState.savedPackets.clear();
+    }
+    mSnapshotState.savePacket(std::move(packet), inputPts);
+    SNAPSHOT_DPRINT("saving packet; total is %d",
+                    static_cast<int>(mSnapshotState.savedPackets.size()));
 }
 
 void MediaSnapshotHelper::saveHEVCPacket(const uint8_t* frame,
                                          size_t szBytes,
                                          uint64_t inputPts) {
-    const bool enableSnapshot = true;
-    if (enableSnapshot) {
-        std::vector<uint8_t> v;
-        v.assign(frame, frame + szBytes);
-        bool hasVps = HevcNaluParser::checkVpsFrame(frame, szBytes);
-        if (hasVps) {
-            SNAPSHOT_DPRINT("create new snapshot state");
-            MediaSnapshotState newSnapshotState{};
-            // we need to keep the frames, the guest might not have retrieved
-            // them yet; otherwise, we might loose some frames
-            std::swap(newSnapshotState.savedFrames, mSnapshotState.savedFrames);
-            std::swap(newSnapshotState, mSnapshotState);
-            mSnapshotState.savedPackets.clear();
-        }
-
-        mSnapshotState.savePacket(std::move(v), inputPts);
-        SNAPSHOT_DPRINT("saving packet; total is %d",
-                        (int)(mSnapshotState.savedPackets.size()));
+    if (!HasPacketPayload(frame, szBytes)) {
+        return;
     }
+    std::vector<uint8_t> packet = CopyPacket(frame, szBytes);
+    if (HevcNaluParser::checkVpsFrame(frame, szBytes)) {
+        SNAPSHOT_DPRINT("create new snapshot state");
+        MediaSnapshotState newSnapshotState{};
+        // Keep queued decoded frames visible to the guest while resetting the
+        // packet history for the new stream configuration.
+        std::swap(newSnapshotState.savedFrames, mSnapshotState.savedFrames);
+        std::swap(newSnapshotState, mSnapshotState);
+    }
+
+    mSnapshotState.savePacket(std::move(packet), inputPts);
+    SNAPSHOT_DPRINT("saving packet; total is %d",
+                    static_cast<int>(mSnapshotState.savedPackets.size()));
 }
 
 void MediaSnapshotHelper::save(base::Stream* stream) const {
     SNAPSHOT_DPRINT("saving packets now %d",
                     (int)(mSnapshotState.savedPackets.size()));
-    if (mType == CodecType::HEVC) {
-        stream->putBe32(265);
-    } else if (mType == CodecType::H264) {
-        stream->putBe32(264);
-    } else if (mType == CodecType::VP8) {
-        stream->putBe32(8);
-    } else if (mType == CodecType::VP9) {
-        stream->putBe32(9);
-    }
-    mSnapshotState.save(stream);
+    stream->putBe32(SnapshotTagFromCodecType(mType));
+    mSnapshotState.save(stream, mType == CodecType::MVHEVC);
 }
 
 void MediaSnapshotHelper::replay(
         std::function<void(uint8_t* data, size_t len, uint64_t pts)>
                 oneShotDecode) {
+    // HEVC and VPx keep their decoder configuration in-band, so replay the
+    // saved packets exactly as they were captured. H264 still restores SPS/PPS
+    // out-of-band before replaying packet history.
+    if (mType == CodecType::HEVC || mType == CodecType::VP8 ||
+        mType == CodecType::VP9) {
+        for (auto& packet : mSnapshotState.savedPackets) {
+            oneShotDecode(packet.data.data(), packet.data.size(), packet.pts);
+        }
+        return;
+    }
+    if (mType != CodecType::H264) {
+        return;
+    }
+
     if (mSnapshotState.sps.size() > 0) {
         oneShotDecode(mSnapshotState.sps.data(), mSnapshotState.sps.size(), 0);
         if (mSnapshotState.pps.size() > 0) {
             oneShotDecode(mSnapshotState.pps.data(), mSnapshotState.pps.size(),
                           0);
-            for (int i = 0; i < mSnapshotState.savedPackets.size(); ++i) {
-                MediaSnapshotState::PacketInfo& pkt =
-                        mSnapshotState.savedPackets[i];
-                SNAPSHOT_DPRINT("reloading frame %d size %d", i,
-                                (int)pkt.data.size());
-                oneShotDecode(pkt.data.data(), pkt.data.size(), pkt.pts);
+            for (auto& packet : mSnapshotState.savedPackets) {
+                oneShotDecode(packet.data.data(), packet.data.size(),
+                              packet.pts);
             }
         }
-    } else {  // hevc, vpx, they dont have sps pps separated out
-        for (int i = 0; i < mSnapshotState.savedPackets.size(); ++i) {
-            MediaSnapshotState::PacketInfo& pkt =
-                    mSnapshotState.savedPackets[i];
-            SNAPSHOT_DPRINT("reloading frame %d size %d", i,
-                            (int)pkt.data.size());
-            oneShotDecode(pkt.data.data(), pkt.data.size(), pkt.pts);
+    }
+}
+
+void MediaSnapshotHelper::replayMvHevc(
+        std::function<bool(uint8_t* data,
+                           size_t len,
+                           uint64_t pts,
+                           size_t packetIndex)> oneShotDecode) {
+    for (size_t i = 0; i < mSnapshotState.savedPackets.size(); ++i) {
+        MediaSnapshotState::PacketInfo& packet = mSnapshotState.savedPackets[i];
+        if (!oneShotDecode(packet.data.data(), packet.data.size(), packet.pts,
+                           i)) {
+            return;
         }
+    }
+}
+
+void MediaSnapshotHelper::replayMvHevcBefore(
+        size_t packetIndex,
+        std::function<void(uint8_t* data,
+                           size_t len,
+                           uint64_t pts,
+                           size_t packetIndex)> oneShotDecode) {
+    const size_t end =
+            std::min(packetIndex, mSnapshotState.savedPackets.size());
+    for (size_t i = 0; i < end; ++i) {
+        auto& packet = mSnapshotState.savedPackets[i];
+        oneShotDecode(packet.data.data(), packet.data.size(), packet.pts, i);
     }
 }
 
@@ -181,25 +280,38 @@ void MediaSnapshotHelper::load(
         base::Stream* stream,
         std::function<void(uint8_t* data, size_t len, uint64_t pts)>
                 oneShotDecode) {
-    int type = stream->getBe32();
-    if (type == 265) {
-        mType = CodecType::HEVC;
-    } else if (type == 264) {
-        mType = CodecType::H264;
-    } else if (type == 8) {
-        mType = CodecType::VP8;
-    } else if (type == 9) {
-        mType = CodecType::VP9;
+    mSnapshotState = {};
+    const int snapshotTag = stream->getBe32();
+    const std::optional<CodecType> type = CodecTypeFromSnapshotTag(snapshotTag);
+    if (!type.has_value() || *type == CodecType::MVHEVC) {
+        SNAPSHOT_DPRINT(
+                "unexpected snapshot codec tag=%d in MediaSnapshotHelper::load",
+                snapshotTag);
+        return;
     }
-
+    mType = *type;
     mSnapshotState.load(stream);
-
-    SNAPSHOT_DPRINT("loaded packets %d, now restore decoder",
-                    (int)(mSnapshotState.savedPackets.size()));
-
     replay(oneShotDecode);
+}
 
-    SNAPSHOT_DPRINT("Done loading snapshots frames\n\n");
+bool MediaSnapshotHelper::loadMvHevc(
+        base::Stream* stream,
+        std::function<bool(uint8_t*, size_t, uint64_t, size_t)> oneShotDecode,
+        bool replayPackets) {
+    mSnapshotState = {};
+    if (stream->getBe32() != kSnapshotCodecTagMvHevc) {
+        return false;
+    }
+    mType = CodecType::MVHEVC;
+    mSnapshotState.load(stream, true);
+    if (!mSnapshotState.loadSucceeded()) {
+        SNAPSHOT_DPRINT("loadMvHevc failed replay_packets=%d", replayPackets);
+        return false;
+    }
+    if (replayPackets) {
+        replayMvHevc(oneShotDecode);
+    }
+    return true;
 }
 
 }  // namespace emulation

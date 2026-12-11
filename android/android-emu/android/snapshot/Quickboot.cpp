@@ -23,6 +23,7 @@
 #include "android/emulation/AutoDisplays.h"
 #include "android/metrics/MetricsReporter.h"
 #include "android/utils/path.h"
+#include "android/emulator-pemessagebox/ShowMessageBox.h"
 #include "host-common/FeatureControl.h"
 #include "host-common/hw-config.h"
 
@@ -38,7 +39,7 @@
 #include "android/snapshot/TextureSaver.h"
 #include "android/utils/debug.h"
 #include "host-common/opengl/emugl_config.h"
-#include "snapshot/interface.h"
+#include "host-common/snapshot_interface.h"
 
 #include <cassert>
 #include <fstream>
@@ -747,6 +748,32 @@ bool Quickboot::save(std::string_view name) {
 
     dprint("Saving state on exit with session uptime %d ms",
            int(sessionUptimeMs));
+
+    if (Snapshotter::get().isDiskSpaceCheckEnabled() &&
+        getConsoleAgents()->settings->avdInfo()) {
+        const char* contentPath = avdInfo_getContentPath(
+                getConsoleAgents()->settings->avdInfo());
+        android::base::System::FileSize freeDisk = 0;
+        if (System::isUnderDiskPressure(contentPath ? contentPath : "",
+                                        &freeDisk)) {
+            const long long freeDiskMb =
+                    static_cast<long long>(freeDisk / (1024LL * 1024LL));
+            const std::string msg = absl::StrFormat(
+                    "No enough disk space to save quickboot state. "
+                    "Please free up some space and try again next time. "
+                    "Current free disk space: %lld MB",
+                    freeDiskMb);
+
+            EmuMessageBox::showNoWait(msg.c_str(), "Failed to save quickboot state",
+                    EmuMessageBox::Icon::NoIcon);
+            derror("%s\n", msg.c_str());
+
+            reportFailedSave(proto::EmulatorQuickbootSave::EMULATOR_QUICKBOOT_SAVE_FAILED,
+                             FailureReason::OutOfDiskSpace);
+            return false;
+        }
+    }
+
     Stopwatch sw;
     auto res = Snapshotter::get().save(
             true /* is on exit (so loader can be interrupted) */, c_str(name));

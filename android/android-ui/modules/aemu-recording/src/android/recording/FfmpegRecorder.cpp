@@ -74,9 +74,11 @@ struct SwsContext;
 #include <stdio.h>                              // for vprintf, NULL
 #include <string.h>                             // for memcpy
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>                              // for uint8_t
 #include <functional>                           // for __base
+#include <numeric>
 #include <string>                               // for string, basic_string
 #include <string_view>
 #include <utility>                              // for move
@@ -95,6 +97,183 @@ using android::base::Lock;
 using android::base::PathUtils;
 
 namespace {
+
+static constexpr size_t kPackedRgbPixelSize = 4;
+static constexpr int kGreenChannelOffset = 1;
+static constexpr double kDisplayP3ToBt709[3][3] = {
+        {1.22494018, -0.22494018, 0.0},
+        {-0.04205695, 1.04205695, 0.0},
+        {-0.01963755, -0.07863605, 1.09827360},
+};
+
+// Keep frame-side color tags aligned with the codec context so the encoded
+// stream and muxed metadata describe the same BT.709 video signal.
+void CopyVideoColorProperties(const AVCodecContext* codec_context,
+                              AVFrame* frame) {
+    if (!codec_context || !frame) {
+        return;
+    }
+
+    frame->color_range = codec_context->color_range;
+    frame->color_primaries = codec_context->color_primaries;
+    frame->color_trc = codec_context->color_trc;
+    frame->colorspace = codec_context->colorspace;
+}
+
+#if defined(__APPLE__)
+// Treat the render readback as Display-P3 pixels and normalize them to BT.709
+// before swscale converts the frame to YUV. The gfxstream compositor keeps
+// the original Display-P3 primaries on macOS (both for the on-screen output
+// and the ColorBuffer content), but the recorded file is still expected to be
+// a standard BT.709 color-encoded container.
+//
+// On Windows and Linux, the compositor *already* applies a Display-P3 -> sRGB
+// gamut transform when the ColorBuffer is populated (see
+//   hardware/google/gfxstream/host/gl/glestranslator/GLcommon/GLEScontext.cpp
+// and
+//   hardware/google/gfxstream/host/vulkan/CompositorVk.cpp
+// ). The ColorBuffer bytes returned by the readback path are therefore
+// already in sRGB/BT.709 primaries and must NOT be normalized a second time,
+// otherwise colors become desaturated / too bright, mirroring the original
+// "screenshot is overexposed" user-visible problem in the PNG writer.
+// Pre-computed lookup table to decode 8-bit Display-P3 encoded values into
+// linear light. Computed once at first call; shared across all invocations.
+const std::array<double, 256>& GetDisplayP3DecodeLut() {
+    static const std::array<double, 256> kDecodeLut = [] {
+        std::array<double, 256> lut = {};
+        for (size_t i = 0; i < lut.size(); ++i) {
+            const double encoded = static_cast<double>(i) / 255.0;
+            lut[i] = encoded <= 0.04045
+                             ? encoded / 12.92
+                             : std::pow((encoded + 0.055) / 1.055, 2.4);
+        }
+        return lut;
+    }();
+    return kDecodeLut;
+}
+
+// Pre-computed BT.709 encoding lookup table (linear -> 8-bit encoded).
+// Avoids calling std::pow() per pixel in the hot path.
+const std::array<uint8_t, 1024>& GetBt709EncodeLut() {
+    static const std::array<uint8_t, 1024> kEncodeLut = [] {
+        std::array<uint8_t, 1024> lut = {};
+        for (size_t i = 0; i < lut.size(); ++i) {
+            const double value = std::clamp(static_cast<double>(i) / 1023.0, 0.0, 1.0);
+            const double encoded =
+                    value < 0.018 ? value * 4.5
+                                  : 1.099 * std::pow(value, 0.45) - 0.099;
+            lut[i] = static_cast<uint8_t>(
+                    std::lround(std::clamp(encoded, 0.0, 1.0) * 255.0));
+        }
+        return lut;
+    }();
+    return kEncodeLut;
+}
+
+// Convert a packed RGBA/BGRA buffer from Display-P3 primaries into BT.709
+// primaries. The conversion happens in linear light, then the result is
+// encoded back to the non-linear 8-bit domain expected by the recorder
+// pipeline.
+void ConvertDisplayP3BufferToBt709(uint8_t* buffer,
+                                   size_t buffer_size,
+                                   bool is_bgra) {
+    if (!buffer || buffer_size < kPackedRgbPixelSize) {
+        return;
+    }
+
+    const int red_idx = is_bgra ? 2 : 0;
+    const int blue_idx = is_bgra ? 0 : 2;
+    const std::array<double, 256>& decode_lut = GetDisplayP3DecodeLut();
+    const std::array<uint8_t, 1024>& encode_lut = GetBt709EncodeLut();
+
+    auto encode = [&encode_lut](double value) -> uint8_t {
+        const int idx = static_cast<int>(
+                std::lround(std::clamp(value, 0.0, 1.0) * 1023.0));
+        return encode_lut[static_cast<size_t>(idx)];
+    };
+
+    uint8_t* p = buffer;
+    const uint8_t* end = buffer + buffer_size - kPackedRgbPixelSize + 1;
+    for (; p < end; p += kPackedRgbPixelSize) {
+        const double r = decode_lut[p[red_idx]];
+        const double g = decode_lut[p[kGreenChannelOffset]];
+        const double b = decode_lut[p[blue_idx]];
+
+        p[red_idx] = encode(kDisplayP3ToBt709[0][0] * r +
+                            kDisplayP3ToBt709[0][1] * g +
+                            kDisplayP3ToBt709[0][2] * b);
+        p[kGreenChannelOffset] = encode(kDisplayP3ToBt709[1][0] * r +
+                                        kDisplayP3ToBt709[1][1] * g +
+                                        kDisplayP3ToBt709[1][2] * b);
+        p[blue_idx] = encode(kDisplayP3ToBt709[2][0] * r +
+                             kDisplayP3ToBt709[2][1] * g +
+                             kDisplayP3ToBt709[2][2] * b);
+    }
+}
+
+// Normalize the render readback RGB from Display-P3 to BT.709 on macOS.
+// The conversion happens in linear light on a scratch buffer; the original
+// buffer is left untouched.
+//
+// This path currently covers packed RGBA/BGRA readback only. Guest-mode
+// RGB565 frames bypass the normalization step and continue through the
+// existing encoding path unchanged.
+const uint8_t* NormalizeMacRecordingFrameToBt709(
+        const Frame* frame,
+        std::vector<uint8_t>* converted_buffer) {
+    if (!frame || !converted_buffer) {
+        return frame ? frame->dataVec.data() : nullptr;
+    }
+
+    const VideoFormat format = frame->format.videoFormat;
+    if (format != VideoFormat::RGBA8888 && format != VideoFormat::BGRA8888) {
+        return frame->dataVec.data();
+    }
+
+    const bool is_bgra = (format == VideoFormat::BGRA8888);
+    const uint8_t* src = frame->dataVec.data();
+
+    converted_buffer->resize(frame->dataVec.size());
+    memcpy(converted_buffer->data(), src, frame->dataVec.size());
+    ConvertDisplayP3BufferToBt709(converted_buffer->data(), converted_buffer->size(), is_bgra);
+
+    return converted_buffer->data();
+}
+#endif
+
+struct VideoCropRect {
+    int x = 0;
+    int y = 0;
+    int width = 0;
+    int height = 0;
+};
+
+VideoCropRect CenteredCropRect(int sourceWidth,
+                               int sourceHeight,
+                               int targetWidth,
+                               int targetHeight) {
+    VideoCropRect crop{0, 0, sourceWidth, sourceHeight};
+    if (sourceWidth <= 0 || sourceHeight <= 0 || targetWidth <= 0 ||
+        targetHeight <= 0) {
+        return crop;
+    }
+
+    // Fit the largest source rectangle with the exact reduced output ratio.
+    const int divisor = std::gcd(targetWidth, targetHeight);
+    const int aspectWidth = targetWidth / divisor;
+    const int aspectHeight = targetHeight / divisor;
+    const int aspectUnits =
+            std::min(sourceWidth / aspectWidth, sourceHeight / aspectHeight);
+    if (aspectUnits <= 0) {
+        return crop;
+    }
+
+    crop.width = aspectUnits * aspectWidth;
+    crop.height = aspectUnits * aspectHeight;
+    crop.x = (sourceWidth - crop.width) / 2;
+    crop.y = (sourceHeight - crop.height) / 2;
+    return crop;
+}
 
 // a wrapper around a single output AVStream
 struct VideoOutputStream {
@@ -143,12 +322,13 @@ public:
     virtual bool addAudioTrack(
             std::unique_ptr<Producer> producer,
             const Codec<SwrContext>* codec) override;
-    virtual bool addVideoTrack(
-            std::unique_ptr<Producer> producer,
-            Codec<SwsContext*>* codec) override;
+    virtual bool addVideoTrack(std::unique_ptr<Producer> producer,
+                               Codec<SwsContext*>* codec,
+                               bool centerCrop) override;
 
 private:
     void reInitWidthAndHeight(uint16_t w, uint16_t h);
+    bool updateVideoInputSize(uint16_t w, uint16_t h);
 
     // Initalizes the output context for the muxer. This call is required for
     // adding video/audio contexts and starting the recording.
@@ -231,6 +411,7 @@ private:
     bool mHasAudioTrack = false;
     bool mHasVideoTrack = false;
     bool mHasVideoFrames = false;
+    bool mCenterCrop = false;
     bool mStarted = false;
     bool mValid = false;
     uint64_t mStartTimeUs = 0ll;
@@ -239,6 +420,9 @@ private:
     uint8_t mTimeLimit = 0;
     std::unique_ptr<Producer> mAudioProducer;
     std::unique_ptr<Producer> mVideoProducer;
+#if defined(__APPLE__)
+    std::vector<uint8_t> mBt709VideoBuffer;
+#endif
 };
 
 FfmpegRecorderImpl::FfmpegRecorderImpl(uint16_t fbWidth,
@@ -283,6 +467,7 @@ void FfmpegRecorderImpl::reInitWidthAndHeight(uint16_t w, uint16_t h) {
             return;
         }
         mVideoStream.frame = makeAVScopedPtr(frame);
+        CopyVideoColorProperties(cctx, mVideoStream.frame.get());
 
         if (cctx->pix_fmt != AV_PIX_FMT_YUV420P) {
             auto tmpFrame =
@@ -292,6 +477,7 @@ void FfmpegRecorderImpl::reInitWidthAndHeight(uint16_t w, uint16_t h) {
                 return;
             }
             mVideoStream.tmpFrame = makeAVScopedPtr(tmpFrame);
+            CopyVideoColorProperties(cctx, mVideoStream.tmpFrame.get());
         }
 
         VideoOutputStream* ost = &mVideoStream;
@@ -304,6 +490,30 @@ void FfmpegRecorderImpl::reInitWidthAndHeight(uint16_t w, uint16_t h) {
         }
         ost->swsCtx = makeAVScopedPtr(swsCtx);
     }
+}
+
+bool FfmpegRecorderImpl::updateVideoInputSize(uint16_t w, uint16_t h) {
+    // Cropping changes only the swscale input size. The encoder output size
+    // remains fixed to the dimensions requested in RecordingInfo.
+    if (mFbWidth == w && mFbHeight == h) {
+        return true;
+    }
+
+    const uint16_t oldWidth = mFbWidth;
+    const uint16_t oldHeight = mFbHeight;
+    mCodec->updateFbWidthHeight(w, h);
+
+    SwsContext* swsContext = nullptr;
+    if (!mCodec->initSwxContext(mVideoStream.codecCtx.get(), &swsContext)) {
+        mCodec->updateFbWidthHeight(oldWidth, oldHeight);
+        LOG(ERROR) << "Unable to update the video input conversion context";
+        return false;
+    }
+
+    mFbWidth = w;
+    mFbHeight = h;
+    mVideoStream.swsCtx = makeAVScopedPtr(swsContext);
+    return true;
 }
 
 bool FfmpegRecorderImpl::initOutputContext(std::string_view filename,
@@ -673,9 +883,9 @@ bool FfmpegRecorderImpl::addAudioTrack(
     return true;
 }
 
-bool FfmpegRecorderImpl::addVideoTrack(
-        std::unique_ptr<Producer> producer,
-        Codec<SwsContext*>* codec) {
+bool FfmpegRecorderImpl::addVideoTrack(std::unique_ptr<Producer> producer,
+                                       Codec<SwsContext*>* codec,
+                                       bool centerCrop) {
     assert(mValid && codec != nullptr && producer != nullptr);
     if (mStarted) {
         LOG(ERROR) << "Muxer already started";
@@ -693,6 +903,7 @@ bool FfmpegRecorderImpl::addVideoTrack(
         return false;
     }
 
+    mCenterCrop = centerCrop;
     attachVideoProducer(std::move(producer));
 
     VideoOutputStream* ost = &mVideoStream;
@@ -746,6 +957,7 @@ bool FfmpegRecorderImpl::addVideoTrack(
         return false;
     }
     mVideoStream.frame = makeAVScopedPtr(frame);
+    CopyVideoColorProperties(c, mVideoStream.frame.get());
 
     // If the output format is not YUV420P, then a temporary YUV420P
     // picture is needed too. It is then converted to the required
@@ -758,6 +970,7 @@ bool FfmpegRecorderImpl::addVideoTrack(
             return false;
         }
         mVideoStream.tmpFrame = makeAVScopedPtr(tmpFrame);
+        CopyVideoColorProperties(c, mVideoStream.tmpFrame.get());
     }
 
     // Initialize the rescaling context
@@ -845,21 +1058,56 @@ bool FfmpegRecorderImpl::encodeVideoFrame(const Frame* frame) {
     if (!mHasVideoTrack) {
         return false;
     }
+    if (!frame) {
+        return false;
+    }
 
     VideoOutputStream* ost = &mVideoStream;
+    const int effectiveWidth = frame->width > 0 ? frame->width : mFbWidth;
+    const int effectiveHeight = frame->height > 0 ? frame->height : mFbHeight;
+    const int bytesPerPixel = getVideoFormatSize(frame->format.videoFormat);
+    if (mCenterCrop &&
+        (bytesPerPixel <= 0 ||
+         frame->dataVec.size() < static_cast<size_t>(effectiveWidth) *
+                                         effectiveHeight * bytesPerPixel)) {
+        LOG(ERROR) << "Invalid video frame buffer";
+        return false;
+    }
 
-    auto effectiveWidth = frame->width > 0 ? frame->width : mFbWidth;
-    auto effectiveHeight = frame->height > 0 ? frame->height: mFbHeight;
-    reInitWidthAndHeight(effectiveWidth, effectiveHeight);
+    const VideoCropRect crop =
+            mCenterCrop ? CenteredCropRect(effectiveWidth, effectiveHeight,
+                                           ost->codecCtx->width,
+                                           ost->codecCtx->height)
+                        : VideoCropRect{0, 0, effectiveWidth, effectiveHeight};
+    if (mCenterCrop) {
+        if (!updateVideoInputSize(crop.width, crop.height)) {
+            return false;
+        }
+    } else {
+        reInitWidthAndHeight(effectiveWidth, effectiveHeight);
+    }
 
-    const int linesize[1] = {getVideoFormatSize(frame->format.videoFormat) *
-                             effectiveWidth};
+    const int sourceStride = bytesPerPixel * effectiveWidth;
+    const int linesize[1] = {sourceStride};
 
     // To test the speed of sws_scale()
     auto startUs = android::base::System::get()->getHighResTimeUs();
-    auto data = frame->dataVec.data();
+    const uint8_t* data = frame->dataVec.data();
+#if defined(__APPLE__)
+    // On macOS, ColorBuffer contains Display-P3 pixels. Normalize to BT.709
+    // before encoding to ensure consistent video output across platforms.
+    data = NormalizeMacRecordingFrameToBt709(frame, &mBt709VideoBuffer);
+#else
+    // On Windows/Linux, the gfxstream compositor already converts Display-P3
+    // to sRGB/BT.709 when populating the ColorBuffer. No additional conversion
+    // is needed - applying it would cause double-gamut-transform artifacts.
+#endif
+    // Point swscale at the crop origin while retaining the full source-row
+    // stride, avoiding an intermediate cropped-frame copy.
+    data += static_cast<size_t>(crop.y) * sourceStride +
+            static_cast<size_t>(crop.x) * bytesPerPixel;
     sws_scale(ost->swsCtx.get(), (const uint8_t* const*)&data, linesize, 0,
-              effectiveHeight, ost->frame->data, ost->frame->linesize);
+              crop.height, ost->frame->data, ost->frame->linesize);
     VLOG(record)
             << "Time to sws_scale: ["
             << (long long)(android::base::System::get()->getHighResTimeUs() -

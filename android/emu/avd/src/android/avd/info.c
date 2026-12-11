@@ -716,7 +716,10 @@ static bool _avdInfo_getSearchPaths(AvdInfo* i) {
                "Try re-creating it.\n");
         return false;
     } else
-        DD("found a total of %d search paths for this AVD", i->numSearchPaths);
+        dinfo("info.c:%s; found a total of %d search paths for this AVD", __func__, i->numSearchPaths);
+        for (int nn = 0; nn < i->numSearchPaths; nn++) {
+            dinfo("info.c:%s; search path: %s", __func__, i->searchPaths[nn]);
+        }
     return true;
 }
 
@@ -860,8 +863,9 @@ static void _avdInfo_extractBuildProperties(AvdInfo* i) {
     i->isGoogleApis = propertyFile_isGoogleApis(i->buildProperties);
     i->isUserBuild = propertyFile_isUserBuild(i->buildProperties);
     i->isAtd = propertyFile_isAtd(i->buildProperties);
-    i->incrementalVersion = propertyFile_getInt(
-            i->buildProperties, "ro.build.version.incremental", -1, NULL);
+    i->incrementalVersion = propertyFile_getUInt64(
+            i->buildProperties, "ro.build.version.incremental", UINT64_MAX,
+            NULL);
 
     i->romVersion = propertyFile_getRomVersion(i->buildProperties);
 }
@@ -1810,7 +1814,7 @@ CIniFile* avdInfo_getConfigIni(const AvdInfo* i) {
     return i->configIni;
 }
 
-int avdInfo_getSysImgIncrementalVersion(const AvdInfo* i) {
+uint64_t avdInfo_getSysImgIncrementalVersion(const AvdInfo* i) {
     return i->incrementalVersion;
 }
 
@@ -1829,6 +1833,19 @@ const char* avdInfo_getTag(const AvdInfo* i) {
 const char* avdInfo_getSdCardSize(const AvdInfo* i) {
     return (i->configIni) ? iniFile_getString(i->configIni, SDCARD_SIZE, "")
                           : NULL;
+}
+
+int64_t avdInfo_getDataPartitionSize(const AvdInfo* i) {
+    static const char kDataPartitionSizeKey[] = "disk.dataPartition.size";
+    return (i && i->configIni)
+            ? iniFile_getDiskSize(i->configIni, kDataPartitionSizeKey, "0")
+            : 0;
+}
+
+int avdInfo_getRamSize(const AvdInfo* i) {
+    static const char kRamSizeKey[] = "hw.ramSize";
+    return (i && i->configIni) ? iniFile_getInteger(i->configIni, kRamSizeKey, 0)
+                               : 0;
 }
 
 // Guest rendering is deprecated in future API level.  This function controls
@@ -1870,20 +1887,108 @@ bool avdInfo_sysImgGuestRenderingBlacklisted(const AvdInfo* i) {
     }
 }
 
-void avdInfo_replaceDataPartitionSizeInConfigIni(AvdInfo* i,
-                                                 int64_t sizeBytes) {
+static void _avdInfo_replaceInt64InConfigIni(AvdInfo* i,
+                                             const char* key,
+                                             int64_t value) {
     if (!i || !i->configIni)
         return;
-    iniFile_setInt64(i->configIni, "disk.dataPartition.size", sizeBytes);
 
-    // don't change other config.ini values, just change the partition size
+    iniFile_setInt64(i->configIni, key, value);
+
     char* iniPath = _avdInfo_getContentFilePath(i, CORE_CONFIG_INI);
-    struct CIniFile* oldconfig = iniFile_newFromFile(iniPath);
-    iniFile_setInt64(oldconfig, "disk.dataPartition.size", sizeBytes);
+    if (!iniPath)
+        return;
 
-    iniFile_saveToFile(oldconfig, iniPath);
+    struct CIniFile* config = iniFile_newFromFile(iniPath);
+    if (config) {
+        iniFile_setInt64(config, key, value);
+        iniFile_saveToFile(config, iniPath);
+        iniFile_free(config);
+    }
+    AFREE(iniPath);
+}
 
-    iniFile_free(oldconfig);
+void avdInfo_replaceDataPartitionSizeInConfigIni(AvdInfo* i,
+                                                 int64_t sizeBytes) {
+    _avdInfo_replaceInt64InConfigIni(i, "disk.dataPartition.size", sizeBytes);
+}
+
+void avdInfo_replaceRamSizeInConfigIni(AvdInfo* i, int sizeMb) {
+    _avdInfo_replaceInt64InConfigIni(i, "hw.ramSize", sizeMb);
+}
+
+bool avdInfo_replaceForceColdBootInConfigIni(AvdInfo* i,
+                                             bool forceColdBoot) {
+    static const char kFastbootForceColdBootKey[] = "fastboot.forceColdBoot";
+    const char* targetValue = forceColdBoot ? "yes" : "no";
+
+    if (!i || !i->configIni) {
+        return false;
+    }
+
+    bool write = false;
+    char* currentValue =
+            iniFile_getString(i->configIni, kFastbootForceColdBootKey, NULL);
+    if (!currentValue || strcmp(currentValue, targetValue) != 0) {
+        iniFile_setString(i->configIni, kFastbootForceColdBootKey, targetValue);
+        write = true;
+    }
+    AFREE(currentValue);
+
+    char* iniPath = _avdInfo_getContentFilePath(i, CORE_CONFIG_INI);
+    if (!iniPath) {
+        return false;
+    }
+
+    const int saveResult = write ? iniFile_saveToFile(i->configIni, iniPath) : 0;
+    AFREE(iniPath);
+    return saveResult == 0;
+}
+
+void avdInfo_replaceResolutionInConfigIni(AvdInfo* i,
+                                          int width,
+                                          int height,
+                                          const char* skinName) {
+    static const char kHwLcdWidthKey[] = "hw.lcd.width";
+    static const char kHwLcdHeightKey[] = "hw.lcd.height";
+
+    if (!i || !i->configIni || !skinName || width <= 0 || height <= 0) {
+        return;
+    }
+
+    bool write = false;
+
+    if (iniFile_getInteger(i->configIni, kHwLcdWidthKey, 0) != width) {
+        iniFile_setInteger(i->configIni, kHwLcdWidthKey, width);
+        write = true;
+    }
+
+    if (iniFile_getInteger(i->configIni, kHwLcdHeightKey, 0) != height) {
+        iniFile_setInteger(i->configIni, kHwLcdHeightKey, height);
+        write = true;
+    }
+
+    char* currentSkinName = iniFile_getString(i->configIni, SKIN_NAME, NULL);
+    if (!currentSkinName || strcmp(currentSkinName, skinName) != 0) {
+        iniFile_setString(i->configIni, SKIN_NAME, skinName);
+        write = true;
+    }
+    AFREE(currentSkinName);
+
+    char* currentSkinPath = iniFile_getString(i->configIni, SKIN_PATH, NULL);
+    if (!currentSkinPath || strcmp(currentSkinPath, skinName) != 0) {
+        iniFile_setString(i->configIni, SKIN_PATH, skinName);
+        write = true;
+    }
+    AFREE(currentSkinPath);
+
+    char* iniPath = _avdInfo_getContentFilePath(i, CORE_CONFIG_INI);
+    if (iniPath && write) {
+        iniFile_saveToFile(i->configIni, iniPath);
+    }
+    if (iniPath) {
+        AFREE(iniPath);
+    }
 }
 
 bool avdInfo_isMarshmallowOrHigher(AvdInfo* i) {

@@ -18,6 +18,7 @@
 #include "android/console.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <future>
 #include <numeric>
@@ -53,6 +54,7 @@ const virtio_vsock_device_ops_t empty_ops = {
 const virtio_vsock_device_ops_t *g_vsock_ops = &empty_ops;
 
 android::emulation::AdbVsockPipe::Service *g_service = nullptr;
+
 }  // namespace
 
 const virtio_vsock_device_ops_t *
@@ -83,20 +85,30 @@ struct VsockAdbProxy : public AdbVsockPipe::Proxy {
 
         if (events & FdWatch::kEventRead) {
             while (true) {
-                const size_t received = android::base::socketRecv(hostFd, buf, sizeof(buf));
-                if (!received) {
+                const ssize_t received =
+                        android::base::socketRecv(hostFd, buf, sizeof(buf));
+                if (received == 0) {
                     result |= EventBits::HostClosed;
                     break;
                 }
 
-                if (received > sizeof(buf)) {
-                    break; // retry later
+                if (received < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                        break;
+                    }
+                    result |= EventBits::HostClosed;
+                    break;
                 }
 
-                logToAdbSniffer(mReceivedMesg.get(), buf, received);
+                const size_t receivedSize = static_cast<size_t>(received);
+                logToAdbSniffer(mReceivedMesg.get(), buf, receivedSize);
 
-                const size_t sent = (*g_vsock_ops->send)(guestKey, buf, received);
-                if (sent != received) {
+                const size_t sent =
+                        (*g_vsock_ops->send)(guestKey, buf, receivedSize);
+                if (sent != receivedSize) {
                     result |= EventBits::GuestClosed;
                     break;
                 }
@@ -120,15 +132,27 @@ struct VsockAdbProxy : public AdbVsockPipe::Proxy {
                     }
                 }
 
-                const size_t sent = android::base::socketSend(hostFd, buf, sz);
-                if (!sent || (sent > sz)) {
+                const ssize_t sent = android::base::socketSend(hostFd, buf, sz);
+                if (sent == 0) {
+                    result |= EventBits::HostClosed;
+                    break;
+                }
+                if (sent < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                        break;
+                    }
+                    result |= EventBits::HostClosed;
                     break;
                 }
 
-                logToAdbSniffer(mSendingMesg.get(), buf, sent);
+                const size_t sentSize = static_cast<size_t>(sent);
+                logToAdbSniffer(mSendingMesg.get(), buf, sentSize);
 
                 std::lock_guard<std::mutex> guard(mGuestToHostMutex);
-                mGuestToHost.consume(sent);
+                mGuestToHost.consume(sentSize);
             }
         }
 
@@ -464,8 +488,8 @@ IVsockHostCallbacks* AdbVsockPipe::Service::getHostCallbacksImpl(uint64_t key) c
     std::lock_guard<std::mutex> guard(mPipesMtx);
 
     for (const auto& p : mPipes) {
-        if (p->mVsockCallbacks.streamKey == key) {
-            return &p->mVsockCallbacks;
+        if (p->mVsockCallbacks && p->mVsockCallbacks->streamKey() == key) {
+            return p->mVsockCallbacks.get();
         }
     }
     return nullptr;
@@ -483,19 +507,162 @@ IVsockHostCallbacks* AdbVsockPipe::Service::getHostCallbacks(uint64_t key) {
     return g_service->getHostCallbacksImpl(key);
 }
 
-AdbVsockPipe::AdbVsockPipe(Service *service)
-        : mService(service)
-        , mVsockCallbacks(this) {}
+AdbVsockPipe::DataVsockCallbacks::DataVsockCallbacks(
+        std::shared_ptr<CallbackState> state)
+    : mState(std::move(state)) {}
 
-AdbVsockPipe::AdbVsockPipe(AdbVsockPipe::Service *service,
+void AdbVsockPipe::DataVsockCallbacks::onReceive(const void* data,
+                                                 size_t size) {
+    auto scope = AdbVsockPipe::tryEnterCallback(mState);
+    if (!scope) {
+        return;
+    }
+    scope.pipe()->onGuestSend(data, size);
+}
+
+void AdbVsockPipe::DataVsockCallbacks::onClose() {
+    reset();
+    auto scope = AdbVsockPipe::tryEnterCallback(mState);
+    if (!scope) {
+        return;
+    }
+    scope.pipe()->onGuestClose();
+}
+
+bool AdbVsockPipe::DataVsockCallbacks::isValid() const {
+    return mStreamKey.load(std::memory_order_acquire) != 0;
+}
+
+uint64_t AdbVsockPipe::DataVsockCallbacks::streamKey() const {
+    return mStreamKey.load(std::memory_order_acquire);
+}
+
+void AdbVsockPipe::DataVsockCallbacks::setStreamKey(uint64_t key) {
+    mStreamKey.store(key, std::memory_order_release);
+}
+
+void AdbVsockPipe::DataVsockCallbacks::reset() {
+    mStreamKey.store(0, std::memory_order_release);
+}
+
+void AdbVsockPipe::DataVsockCallbacks::close() {
+    const uint64_t key = mStreamKey.exchange(0, std::memory_order_acq_rel);
+    if (key) {
+        (*g_vsock_ops->close)(key);
+    }
+}
+
+AdbVsockPipe::DataVsockCallbacks::~DataVsockCallbacks() {
+    close();
+}
+
+AdbVsockPipe::CallbackScope::CallbackScope(CallbackState* state,
+                                           AdbVsockPipe* pipe)
+    : mState(state), mPipe(pipe) {}
+
+AdbVsockPipe::CallbackScope::~CallbackScope() {
+    release();
+}
+
+AdbVsockPipe::CallbackScope::CallbackScope(CallbackScope&& other) noexcept
+    : mState(other.mState), mPipe(other.mPipe) {
+    other.mState = nullptr;
+    other.mPipe = nullptr;
+}
+
+AdbVsockPipe::CallbackScope& AdbVsockPipe::CallbackScope::operator=(
+        CallbackScope&& other) noexcept {
+    if (this != &other) {
+        release();
+        mState = other.mState;
+        mPipe = other.mPipe;
+        other.mState = nullptr;
+        other.mPipe = nullptr;
+    }
+    return *this;
+}
+
+void AdbVsockPipe::CallbackScope::release() {
+    if (!mState) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(mState->mutex);
+    if (--mState->activeCallbacks == 0 && mState->destroying) {
+        mState->cv.notify_one();
+    }
+    mState = nullptr;
+    mPipe = nullptr;
+}
+
+AdbVsockPipe::CallbackScope AdbVsockPipe::tryEnterCallback(
+        const std::shared_ptr<CallbackState>& state) {
+    if (!state) {
+        return {};
+    }
+
+    std::lock_guard<std::mutex> lock(state->mutex);
+    if (state->destroying || !state->pipe) {
+        return {};
+    }
+
+    ++state->activeCallbacks;
+    return CallbackScope(state.get(), state->pipe);
+}
+
+bool AdbVsockPipe::bindWatcherOwner(
+        const std::shared_ptr<WatcherContext>& watcherContext,
+        android::base::Looper* ownerLooper) {
+    if (!watcherContext || !ownerLooper) {
+        return false;
+    }
+
+    auto* expectedOwner = static_cast<android::base::Looper*>(nullptr);
+    watcherContext->ownerLooper.compare_exchange_strong(
+            expectedOwner, ownerLooper, std::memory_order_acq_rel,
+            std::memory_order_acquire);
+
+    return watcherContext->ownerLooper.load(std::memory_order_acquire) ==
+           ownerLooper;
+}
+
+void AdbVsockPipe::postToWatcherOwner(
+        const std::shared_ptr<WatcherContext>& watcherContext,
+        std::function<void()> task) {
+    auto* ownerLooper = watcherContext ? watcherContext->ownerLooper.load(
+                                                 std::memory_order_acquire)
+                                       : nullptr;
+    if (!watcherContext || !ownerLooper) {
+        return;
+    }
+
+    if (ownerLooper->onLooperThread()) {
+        task();
+        return;
+    }
+
+    ownerLooper->scheduleCallback(std::move(task));
+}
+
+AdbVsockPipe::AdbVsockPipe(Service* service)
+    : mService(service),
+      mCallbackState(std::make_shared<CallbackState>(this)),
+      mWatcherContext(std::make_shared<WatcherContext>(mCallbackState)),
+      mVsockCallbacks(std::make_shared<DataVsockCallbacks>(mCallbackState)) {}
+
+AdbVsockPipe::AdbVsockPipe(AdbVsockPipe::Service* service,
                            android::base::ScopedSocket socket,
                            const AdbPortType portType)
-        : mService(service)
-        , mVsockCallbacks(this) {
-    mVsockCallbacks.streamKey = (*g_vsock_ops->open)(kGuestAdbdPort, &mVsockCallbacks);
-    if (!mVsockCallbacks.streamKey) {
+    : mService(service),
+      mCallbackState(std::make_shared<CallbackState>(this)),
+      mWatcherContext(std::make_shared<WatcherContext>(mCallbackState)),
+      mVsockCallbacks(std::make_shared<DataVsockCallbacks>(mCallbackState)) {
+    const uint64_t streamKey =
+            (*g_vsock_ops->open)(kGuestAdbdPort, mVsockCallbacks.get());
+    if (!streamKey) {
         ::crashhandler_die("%s:%d: streamKey==0", __func__, __LINE__);
     }
+    mVsockCallbacks->setStreamKey(streamKey);
 
     switch (portType) {
     case AdbPortType::RegularAdb:
@@ -515,10 +682,38 @@ AdbVsockPipe::AdbVsockPipe(AdbVsockPipe::Service *service,
 }
 
 AdbVsockPipe::~AdbVsockPipe() {
-    if (mSocketWatcher) {
-        mSocketWatcher->dontWantWrite();
-        mSocketWatcher->dontWantRead();
+    auto callbackState = std::move(mCallbackState);
+    auto watcherContext = std::move(mWatcherContext);
+    auto vsockCallbacks = std::move(mVsockCallbacks);
+
+    if (callbackState) {
+        std::unique_lock<std::mutex> lock(callbackState->mutex);
+        callbackState->destroying = true;
+        callbackState->pipe = nullptr;
+        callbackState->cv.wait(lock, [&callbackState]() {
+            return callbackState->activeCallbacks == 0;
+        });
     }
+
+    if (vsockCallbacks) {
+        vsockCallbacks->close();
+    }
+
+    if (watcherContext) {
+        watcherContext->closed.store(true, std::memory_order_release);
+        watcherContext->generation.fetch_add(1, std::memory_order_acq_rel);
+    }
+
+    auto socket =
+            std::make_shared<android::base::ScopedSocket>(std::move(mSocket));
+    postToWatcherOwner(watcherContext, [watcherContext, socket]() mutable {
+        if (watcherContext) {
+            watcherContext->desiredEvents.store(0, std::memory_order_release);
+            watcherContext->applyPosted.store(false, std::memory_order_release);
+            watcherContext->watcher.reset();
+            watcherContext->callbackState.reset();
+        }
+    });
 }
 
 std::unique_ptr<AdbVsockPipe> AdbVsockPipe::create(AdbVsockPipe::Service *service,
@@ -531,12 +726,12 @@ std::unique_ptr<AdbVsockPipe> AdbVsockPipe::create(AdbVsockPipe::Service *servic
 }
 
 void AdbVsockPipe::onHostSocketEvent(int hostFd, unsigned events) {
-    processProxyEventBits(mProxy->onHostSocketEvent(hostFd,
-                                                    mVsockCallbacks.streamKey,
-                                                    events));
+    processProxyEventBits(mProxy->onHostSocketEvent(
+            hostFd, mVsockCallbacks ? mVsockCallbacks->streamKey() : 0,
+            events));
 }
 
-void AdbVsockPipe::onGuestSend(const void *data, size_t size) {
+void AdbVsockPipe::onGuestSend(const void* data, size_t size) {
     processProxyEventBits(mProxy->onGuestSend(data, size));
 }
 
@@ -544,49 +739,195 @@ void AdbVsockPipe::onGuestClose() {
     processProxyEventBits(Proxy::EventBits::GuestClosed);
 }
 
+void AdbVsockPipe::applyWatcherState(
+        const std::shared_ptr<WatcherContext>& watcherContext,
+        uint64_t generation) {
+    if (!watcherContext) {
+        return;
+    }
+
+    if (watcherContext->closed.load(std::memory_order_acquire) ||
+        watcherContext->generation.load(std::memory_order_acquire) !=
+                generation) {
+        watcherContext->applyPosted.store(false, std::memory_order_release);
+        return;
+    }
+
+    watcherContext->applyPosted.store(false, std::memory_order_release);
+
+    auto* watcher = watcherContext->watcher.get();
+    if (!watcher) {
+        return;
+    }
+
+    const unsigned desired =
+            watcherContext->desiredEvents.load(std::memory_order_acquire);
+    const unsigned applied =
+            watcherContext->appliedEvents.load(std::memory_order_acquire);
+    const unsigned changed = applied ^ desired;
+    if (!changed) {
+        watcherContext->appliedEvents.store(desired, std::memory_order_release);
+        return;
+    }
+
+    if (changed & FdWatch::kEventRead) {
+        if (desired & FdWatch::kEventRead) {
+            watcher->wantRead();
+        } else {
+            watcher->dontWantRead();
+        }
+    }
+
+    if (changed & FdWatch::kEventWrite) {
+        if (desired & FdWatch::kEventWrite) {
+            watcher->wantWrite();
+        } else {
+            watcher->dontWantWrite();
+        }
+    }
+
+    watcherContext->appliedEvents.store(desired, std::memory_order_release);
+    if (watcherContext->desiredEvents.load(std::memory_order_acquire) !=
+                watcherContext->appliedEvents.load(std::memory_order_acquire) &&
+        !watcherContext->applyPosted.exchange(true,
+                                              std::memory_order_acq_rel)) {
+        postToWatcherOwner(watcherContext, [watcherContext, generation]() {
+            AdbVsockPipe::applyWatcherState(watcherContext, generation);
+        });
+    }
+}
+
+void AdbVsockPipe::scheduleWatcherApply(
+        const std::shared_ptr<WatcherContext>& watcherContext) {
+    if (!watcherContext) {
+        return;
+    }
+
+    if (watcherContext->closed.load(std::memory_order_acquire)) {
+        return;
+    }
+
+    const uint64_t generation =
+            watcherContext->generation.load(std::memory_order_acquire);
+    if (watcherContext->desiredEvents.load(std::memory_order_acquire) ==
+        watcherContext->appliedEvents.load(std::memory_order_acquire)) {
+        return;
+    }
+    if (!watcherContext->applyPosted.exchange(true,
+                                              std::memory_order_acq_rel)) {
+        postToWatcherOwner(watcherContext, [watcherContext, generation]() {
+            AdbVsockPipe::applyWatcherState(watcherContext, generation);
+        });
+    }
+}
+
+void AdbVsockPipe::updateWatcherEvents(unsigned setMask, unsigned clearMask) {
+    auto watcherContext = mWatcherContext;
+    if (!watcherContext) {
+        return;
+    }
+
+    unsigned current =
+            watcherContext->desiredEvents.load(std::memory_order_acquire);
+    unsigned desired;
+    do {
+        desired = (current | setMask) & ~clearMask;
+    } while (!watcherContext->desiredEvents.compare_exchange_weak(
+            current, desired, std::memory_order_acq_rel,
+            std::memory_order_acquire));
+
+    if (desired == current) {
+        return;
+    }
+
+    scheduleWatcherApply(watcherContext);
+}
+
 void AdbVsockPipe::processProxyEventBits(const Proxy::EventBits bits) {
+    unsigned setMask = 0;
+    unsigned clearMask = 0;
+
     if (nonzero(bits & (Proxy::EventBits::HostClosed | Proxy::EventBits::GuestClosed))) {
         if (nonzero(bits & Proxy::EventBits::GuestClosed)) {
-            mVsockCallbacks.reset();
+            if (mVsockCallbacks) {
+                mVsockCallbacks->reset();
+            }
         }
 
-        if (nonzero(bits & Proxy::EventBits::HostClosed)) {
-            mSocketWatcher->dontWantWrite();
-            mSocketWatcher->dontWantRead();
-        }
-
+        clearMask |= FdWatch::kEventRead | FdWatch::kEventWrite;
+        updateWatcherEvents(setMask, clearMask);
         mService->destroyPipe(this);
-    } else if (mSocketWatcher) {
+    } else {
         if (nonzero(bits & Proxy::EventBits::WantWrite)) {
-            mSocketWatcher->wantWrite();
+            setMask |= FdWatch::kEventWrite;
         }
         if (nonzero(bits & Proxy::EventBits::DontWantWrite)) {
-            mSocketWatcher->dontWantWrite();
+            clearMask |= FdWatch::kEventWrite;
         }
         if (nonzero(bits & Proxy::EventBits::WantRead)) {
-            mSocketWatcher->wantRead();
+            setMask |= FdWatch::kEventRead;
         }
         if (nonzero(bits & Proxy::EventBits::DontWantRead)) {
-            mSocketWatcher->dontWantRead();
+            clearMask |= FdWatch::kEventRead;
         }
+        updateWatcherEvents(setMask, clearMask);
     }
 }
 
 void AdbVsockPipe::setSocket(android::base::ScopedSocket socket) {
     mSocket = std::move(socket);
 
-    mSocketWatcher.reset(android::base::ThreadLooper::get()->createFdWatch(
-        mSocket.get(),
-        [](void* opaque, int fd, unsigned events) {
-            static_cast<AdbVsockPipe*>(opaque)->onHostSocketEvent(fd, events);
-        },
-        this));
+    auto watcherContext = mWatcherContext;
+    if (!watcherContext) {
+        return;
+    }
 
-    mSocketWatcher->wantRead();
+    auto* ownerLooper = android::base::ThreadLooper::get();
+    if (!bindWatcherOwner(watcherContext, ownerLooper)) {
+        ::crashhandler_die("%s:%d: watcher owner looper changed", __func__,
+                           __LINE__);
+    }
+
+    watcherContext->closed.store(false, std::memory_order_release);
+    const uint64_t generation =
+            watcherContext->generation.fetch_add(1, std::memory_order_acq_rel) +
+            1;
+
+    const int socketFd = mSocket.get();
+    postToWatcherOwner(watcherContext, [watcherContext, socketFd,
+                                        generation]() {
+        auto* ownerLooper =
+                watcherContext->ownerLooper.load(std::memory_order_acquire);
+        if (watcherContext->closed.load(std::memory_order_acquire) ||
+            watcherContext->generation.load(std::memory_order_acquire) !=
+                    generation) {
+            return;
+        }
+
+        watcherContext->watcher.reset(ownerLooper->createFdWatch(
+                socketFd,
+                [](void* opaque, int fd, unsigned events) {
+                    auto* context = static_cast<WatcherContext*>(opaque);
+                    if (!context) {
+                        return;
+                    }
+                    auto scope = AdbVsockPipe::tryEnterCallback(
+                            context->callbackState);
+                    if (!scope) {
+                        return;
+                    }
+                    scope.pipe()->onHostSocketEvent(fd, events);
+                },
+                watcherContext.get()));
+        watcherContext->appliedEvents.store(0, std::memory_order_release);
+        AdbVsockPipe::applyWatcherState(watcherContext, generation);
+    });
+
+    updateWatcherEvents(FdWatch::kEventRead, 0);
 }
 
 void AdbVsockPipe::save(base::Stream* stream) const {
-    stream->putBe64(mVsockCallbacks.streamKey);
+    stream->putBe64(mVsockCallbacks ? mVsockCallbacks->streamKey() : 0);
     if (mProxy) {
         stream->putByte(1);
         stream->putByte(static_cast<uint8_t>(mProxy->portType()));
@@ -597,7 +938,11 @@ void AdbVsockPipe::save(base::Stream* stream) const {
 }
 
 bool AdbVsockPipe::loadImpl(base::Stream* stream) {
-    mVsockCallbacks.streamKey = stream->getBe64();
+    if (mVsockCallbacks) {
+        mVsockCallbacks->setStreamKey(stream->getBe64());
+    } else {
+        (void)stream->getBe64();
+    }
 
     if (1 == stream->getByte()) {
         switch (static_cast<AdbPortType>(stream->getByte())) {
@@ -614,7 +959,7 @@ bool AdbVsockPipe::loadImpl(base::Stream* stream) {
         }
     }
 
-    return mVsockCallbacks.isValid();
+    return mProxy && mVsockCallbacks && mVsockCallbacks->isValid();
 }
 
 std::unique_ptr<AdbVsockPipe> AdbVsockPipe::load(AdbVsockPipe::Service* service,
@@ -624,19 +969,6 @@ std::unique_ptr<AdbVsockPipe> AdbVsockPipe::load(AdbVsockPipe::Service* service,
         return pipe;
     } else {
         return nullptr;
-    }
-}
-
-void AdbVsockPipe::DataVsockCallbacks::close() {
-    if (streamKey) {
-        (*g_vsock_ops->close)(streamKey);
-        reset();
-    }
-}
-
-AdbVsockPipe::DataVsockCallbacks::~DataVsockCallbacks() {
-    if (streamKey) {
-        (*g_vsock_ops->close)(streamKey);
     }
 }
 

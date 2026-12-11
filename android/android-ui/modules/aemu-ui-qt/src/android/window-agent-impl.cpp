@@ -491,7 +491,7 @@ static void sendUIEventToWindow(const char* command) {
             // "PicoEnableControllerMode"
             window->runOnUiThread([window]() {
                 window->picoUiCommandHandle()->handleUICommand(
-                        QtUICommand::TOOL_CONTROLLER, true, std::string("On"));
+                        QtUICommand::TOOL_CONTROLLER, std::string("On"));
             });
             break;
         }
@@ -499,7 +499,7 @@ static void sendUIEventToWindow(const char* command) {
             // "PicoDisableControllerMode"
             window->runOnUiThread([window]() {
                 window->picoUiCommandHandle()->handleUICommand(
-                        QtUICommand::TOOL_CONTROLLER, true, std::string("Off"));
+                        QtUICommand::TOOL_CONTROLLER, std::string("Off"));
             });
             break;
         }
@@ -507,7 +507,7 @@ static void sendUIEventToWindow(const char* command) {
             // "PicoEnableKeyboardMode"
             window->runOnUiThread([window]() {
                 window->picoUiCommandHandle()->handleUICommand(
-                        QtUICommand::TOOL_KEYBOARD, true, std::string("On"));
+                        QtUICommand::TOOL_KEYBOARD, std::string("On"));
             });
             break;
         }
@@ -515,7 +515,7 @@ static void sendUIEventToWindow(const char* command) {
             // "PicoDisableKeyboardMode"
             window->runOnUiThread([window]() {
                 window->picoUiCommandHandle()->handleUICommand(
-                        QtUICommand::TOOL_KEYBOARD, true, std::string("Off"));
+                        QtUICommand::TOOL_KEYBOARD, std::string("Off"));
             });
             break;
         }
@@ -523,7 +523,6 @@ static void sendUIEventToWindow(const char* command) {
             // "PicoTackScreenshot"
             window->runOnUiThread([window]() {
                 window->leftToolWindow()->on_take_screenshot_button_pressed();
-                window->leftToolWindow()->on_take_screenshot_button_released();
             });
             break;
         }
@@ -544,7 +543,7 @@ static void sendUIEventToWindow(const char* command) {
         case 10: {
             // "PicoHelp"
             window->runOnUiThread([window]() {
-                window->leftToolWindow()->on_help_button_clicked();
+                window->leftToolWindow()->slotHelpButtonClicked();
             });
             break;
         }
@@ -665,12 +664,29 @@ static const QAndroidEmulatorWindowAgent sQAndroidEmulatorWindowAgent = {
                             getBuildPropValue("ro.build.type");
                     return buildPropValue.find("debug") != std::string::npos;
                 },
+        .getProductName =
+                [](void* name) {
+                    static std::string buildPropValue =
+                            getBuildPropValue("ro.product.name");
+                    if (name)
+                        *((std::string*)name) = buildPropValue;
+                    return true;
+                },
         .getHoudiniExpireDate =
                 [](void* date) {
                     static std::string buildPropValue =
                             getBuildPropValue("houdini.time");
                     if (date)
                         *((std::string*)date) = buildPropValue;
+                    return true;
+                },
+        .getVersionSdk =
+                [](int* date) {
+                    static std::string buildPropValue =
+                            getBuildPropValue("ro.system.build.version.sdk");
+                    if (date) {
+                        *date = std::stoi(buildPropValue);
+                    }
                     return true;
                 },
 
@@ -1021,8 +1037,8 @@ static const QAndroidEmulatorWindowAgent sQAndroidEmulatorWindowAgent = {
         .sendXrHeadRotationEvent = [](float x, float y, float z) -> bool {
             return android_xr_set_head_rotation(x, y, z);
         },
-        .sendXrHeadMovementEvent = [](float delta_x, float delta_y,
-                                     float delta_z) -> bool {
+        .sendXrHeadMovementEvent =
+                [](float delta_x, float delta_y, float delta_z) -> bool {
             return android_xr_set_head_movement(delta_x, delta_y, delta_z);
         },
         .sendXrHeadAngularVelocityEvent =
@@ -1030,8 +1046,7 @@ static const QAndroidEmulatorWindowAgent sQAndroidEmulatorWindowAgent = {
             return android_xr_set_head_angular_velocity(
                     omega_x, omega_y, omega_z);
         },
-        .sendXrHeadVelocityEvent =
-                [](float x, float y, float z) -> bool {
+        .sendXrHeadVelocityEvent = [](float x, float y, float z) -> bool {
             return android_xr_set_head_velocity(x, y, z);
         },
         .setXrOptions = [](int environment,

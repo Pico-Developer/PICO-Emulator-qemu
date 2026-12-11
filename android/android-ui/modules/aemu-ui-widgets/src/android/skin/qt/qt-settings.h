@@ -134,6 +134,8 @@ constexpr char SAVE_SNAPSHOT_ON_EXIT[] = "perAvd/set/saveSnapshotOnExit";
 enum class SaveSnapshotOnExit { Always, Never, Ask };
 // Order of the items on the GUI for save snapshot on exit
 enum class SaveSnapshotOnExitUiOrder { Always, Never, Ask };
+constexpr char SNAPSHOT_TYPE[] = "perAvd/set/snapshotType";
+enum class SnapshotType { None, Base, Runtime };
 
 constexpr char PER_AVD_ALTITUDE[] = "perAvd/loc/altitude";
 constexpr char PER_AVD_HEADING[] = "perAvd/loc/heading";

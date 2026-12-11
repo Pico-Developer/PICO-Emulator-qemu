@@ -111,26 +111,48 @@ void MediaHostRenderer::renderToHostColorBufferWithTextures(
         mTexturePool.putTextureFrame(frame);
         return;
     }
-    if (frame.Ytex <= 0 || frame.UVtex <= 0) {
-        H264_DPRINT("ERROR: invalid tex ids: Ytex %d UVtex %d", (int)frame.Ytex,
-                    (int)frame.UVtex);
+    if (frame.Yimage <= 0 || frame.UVimage <= 0 || frame.Ysize <=0 || frame.UVsize <=0) {
+        H264_DPRINT("ERROR: invalid tex ids: Ytex %ld UVtex %ld", (int)frame.Yimage,
+                    (int)frame.UVimage);
         return;
     }
     if (mVirtioGpuOps) {
-        uint32_t textures[2] = {frame.Ytex, frame.UVtex};
+        uint64_t textures[6] = {frame.Yimage, frame.Yhandle, frame.Ysize,
+                                frame.UVimage, frame.UVhandle, frame.UVsize};
         mVirtioGpuOps->swap_textures_and_update_color_buffer(
                 hostColorBufferId, 0, 0, outputWidth, outputHeight, kGL_RGBA,
                 kGlUnsignedByte, kFRAMEWORK_FORMAT_NV12, textures, metadata);
-        if (textures[0] > 0 && textures[1] > 0) {
-            frame.Ytex = textures[0];
-            frame.UVtex = textures[1];
-            H264_DPRINT("return textures to pool %d %d", frame.Ytex,
-                        frame.UVtex);
+        if (textures[0] > 0 && textures[3] > 0 && textures[2] > 0) {
+            frame.Yimage = textures[0];
+            frame.Yhandle = textures[1];
+            frame.Ysize = textures[2];
+            frame.UVimage = textures[3];
+            frame.UVhandle = textures[4];
+            frame.UVsize = textures[5];
+            H264_DPRINT("return textures to pool %d %d", frame.Yimage,
+                        frame.UVimage);
             mTexturePool.putTextureFrame(frame);
         }
     } else {
         H264_DPRINT("ERROR: there is no virtio Gpu Ops is not setup");
     }
+}
+
+bool MediaHostRenderer::renderMvHevcToHostColorBuffer(int hostColorBufferId,
+                                                      unsigned int outputWidth,
+                                                      unsigned int outputHeight,
+                                                      uint8_t* decodedFrame,
+                                                      void* metadata) {
+    if (hostColorBufferId <= 0 || decodedFrame == nullptr || outputWidth == 0 ||
+        outputHeight == 0 || mVirtioGpuOps == nullptr) {
+        return false;
+    }
+
+    mVirtioGpuOps->update_color_buffer_from_framework_format(
+            hostColorBufferId, 0, 0, outputWidth, outputHeight,
+            kFrameworkFormatYuv420888, kGL_RGBA, kGlUnsignedByte, decodedFrame,
+            metadata);
+    return true;
 }
 
 }  // namespace emulation

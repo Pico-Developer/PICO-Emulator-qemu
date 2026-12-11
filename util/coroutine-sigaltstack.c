@@ -54,6 +54,11 @@ typedef struct {
 } CoroutineThreadState;
 
 static pthread_key_t thread_state_key;
+static pthread_mutex_t sigusr2_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+#ifdef __APPLE__
+#define COROUTINE_PSELECT_TIMEOUT_NS 100000000L
+#endif
 
 static CoroutineThreadState *coroutine_get_thread_state(void)
 {
@@ -153,6 +158,12 @@ Coroutine *qemu_coroutine_new(void)
     sigset_t sigs;
     sigset_t osigs;
     sigjmp_buf old_env;
+#ifdef __APPLE__
+    struct timespec suspend_timeout;
+    int suspend_ret;
+    int suspend_errno;
+    unsigned int pselect_attempts;
+#endif
 
     /* The way to manipulate stack is with the sigaltstack function. We
      * prepare a stack, with it delivering a signal to ourselves and then
@@ -182,6 +193,7 @@ Coroutine *qemu_coroutine_new(void)
     sa.sa_handler = coroutine_trampoline;
     sigfillset(&sa.sa_mask);
     sa.sa_flags = SA_ONSTACK;
+    pthread_mutex_lock(&sigusr2_mutex);
     if (sigaction(SIGUSR2, &sa, &osa) != 0) {
         abort();
     }
@@ -207,9 +219,30 @@ Coroutine *qemu_coroutine_new(void)
     pthread_kill(pthread_self(), SIGUSR2);
     sigfillset(&sigs);
     sigdelset(&sigs, SIGUSR2);
+#ifdef __APPLE__
+    pselect_attempts = 0;
+    while (!coTS->tr_called) {
+        pselect_attempts++;
+        suspend_timeout.tv_sec = 0;
+        suspend_timeout.tv_nsec = COROUTINE_PSELECT_TIMEOUT_NS;
+        suspend_ret = pselect(0, NULL, NULL, NULL, &suspend_timeout, &sigs);
+        if (!coTS->tr_called) {
+            suspend_errno = suspend_ret == 0 ? 0 : errno;
+            fprintf(stderr,
+                    "[coroutine-sigaltstack] stage=pselect_signal_wait_return "
+                    "attempt=%u%s ret=%d errno=%d tr_called=%d\n",
+                    pselect_attempts,
+                    suspend_ret == 0 ? " timeout" : "",
+                    suspend_ret,
+                    suspend_errno,
+                    coTS->tr_called);
+        }
+    }
+#else
     while (!coTS->tr_called) {
         sigsuspend(&sigs);
     }
+#endif
 
     /*
      * Inform the system that we are back off the signal stack by
@@ -230,6 +263,7 @@ Coroutine *qemu_coroutine_new(void)
      * Restore the old SIGUSR2 signal handler and mask
      */
     sigaction(SIGUSR2, &osa, NULL);
+    pthread_mutex_unlock(&sigusr2_mutex);
     pthread_sigmask(SIG_SETMASK, &osigs, NULL);
 
     /*
@@ -288,4 +322,3 @@ bool qemu_in_coroutine(void)
 
     return s && s->current->caller;
 }
-

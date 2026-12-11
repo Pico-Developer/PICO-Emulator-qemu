@@ -268,21 +268,22 @@ auto ConfigDirs::getUserDirectory() -> std::string {
         if (!home.empty()) {
             auto homeOldWay = PathUtils::join(home, kAndroidSubDir);
             userDir = system->pathIsDir(homeOldWay) ? homeOldWay : home;
-            dinfo("getUser Directory userDir use env ANDROID_SDK_HOME: %s\n", userDir.c_str());
+            dinfo("%s: userDir use env ANDROID_SDK_HOME: %s\n",
+                    __func__, userDir.c_str());
             break;
         }
 
         std::string launchDir = system->getLauncherDirectory();
         auto parts = PathUtils::decompose(launchDir);
         for (int i = 0; i < 3 && parts.size() > 1; ++i) {
-            parts.emplace_back("..");
             PathUtils::simplifyComponents(&parts);
             home = PathUtils::recompose(parts);
+            parts.emplace_back("..");
             std::string platformsPath = PathUtils::join(home, kAndroidSubDir);
             if (system->pathIsDir(platformsPath)) {
                 userDir = platformsPath;
-                dinfo("getUser Directory userDir use current relative directory ====== return %s\n",
-                        userDir.c_str());
+                dinfo("%s: userDir use current relative directory ====== return %s\n",
+                        __func__, userDir.c_str());
                 break;
             }
         }
@@ -292,7 +293,8 @@ auto ConfigDirs::getUserDirectory() -> std::string {
         }
 #if defined (__APPLE__)
     userDir = getPicoDataDirForMacOSApp();
-    dinfo("getUser Directory userDir use get pico data dir ====== return %s\n", userDir.c_str());
+    dinfo("%s: userDir use get pico data dir ====== return %s\n",
+            __func__, userDir.c_str());
 #else
         home = system->getHomeDirectory();
         if (home.empty()) {
@@ -302,11 +304,12 @@ auto ConfigDirs::getUserDirectory() -> std::string {
             }
         }
         userDir = PathUtils::join(home, kAndroidSubDir);
-        dinfo("getUser Directory userDir use Home or temp ====== return %s\n", userDir.c_str());
+        dinfo("%s: userDir use Home or temp ====== return %s\n",
+                __func__, userDir.c_str());
 #endif
     }while(0);
 
-    dinfo("getUser Directory finaly userDir  ====== return %s\n", userDir.c_str());
+    dinfo("%s: finaly userDir  ====== return %s\n", __func__, userDir.c_str());
     return userDir;
 }
 
@@ -314,7 +317,7 @@ auto ConfigDirs::getUserDirectory() -> std::string {
 auto ConfigDirs::getAvdRootDirectory() -> std::string {
     static std::string avdRoot;
     if(!avdRoot.empty()) {
-        dprint("get avd root dir avdRoot not empty return:%s", avdRoot.c_str());
+        dprint("%s: avdRoot not empty return:%s", __func__, avdRoot.c_str());
         return avdRoot;
     }
 
@@ -326,7 +329,7 @@ auto ConfigDirs::getAvdRootDirectory() -> std::string {
         std::string dir = system->envGet("ANDROID_AVD_HOME");
         if (!dir.empty() && system->pathIsDir(dir)) {
             avdRoot = dir;
-            dinfo("get avd root dir use env ANDROID_AVD_HOME:%s", avdRoot.c_str());
+            dinfo("%s: use env ANDROID_AVD_HOME:%s", __func__, avdRoot.c_str());
             break;
         }
 
@@ -334,15 +337,15 @@ auto ConfigDirs::getAvdRootDirectory() -> std::string {
             system->envGet("ANDROID_SDK_HOME"));
         if (!dir.empty()) {
             avdRoot = dir;
-            dinfo("get avd root dir use env ANDROID_SDK_HOME:%s", avdRoot.c_str());
+            dinfo("%s: use env ANDROID_SDK_HOME:%s", __func__, avdRoot.c_str());
             break;
         }  // ANDROID_PREFS_ROOT/ANDROID_SDK_HOME is defined but bad. In this case,
 
         avdRoot = PathUtils::join(getUserDirectory(), kAvdSubDir);
-        dinfo("get avd root dir use user directory:%s", avdRoot.c_str());
+        dinfo("%s: use user directory:%s", __func__, avdRoot.c_str());
     } while(0);
 
-    dinfo("get avd root dir finaly return :%s", avdRoot.c_str());
+    dinfo("%s: finaly return :%s", __func__, avdRoot.c_str());
     return avdRoot;
 }
 
@@ -350,27 +353,15 @@ auto ConfigDirs::getAvdRootDirectory() -> std::string {
 auto ConfigDirs::getSdkRootDirectoryByEnv(bool verbose) -> std::string {
     static std::string sdkRoot;
     if (!sdkRoot.empty()) {
-        dprint("getSdkRootDirectoryByEnv sdkRoot not empty return:%s", sdkRoot.c_str());
+        dprint("\t%s: sdkRoot not empty return:%s", __func__, sdkRoot.c_str());
         return sdkRoot;
     }
 
     auto* system = System::get();
-    if (verbose) {
-        dinfo("checking ANDROID_HOME for valid sdk root.");
-    }
-    std::string dir = system->envGet("ANDROID_HOME");
-    if ((static_cast<unsigned int>(!dir.empty()) != 0U) &&
-        isValidSdkRoot(dir, verbose)) {
-        dinfo("getSdkRootDirectoryByEnv use env ANDROID_HOME:%s", dir.c_str());
-        sdkRoot = dir;
-        return sdkRoot;
-    }
 
-    if (verbose) {
-        dinfo("checking ANDROID_SDK_ROOT for valid sdk root.");
-    }
+    dinfo("\t%s: checking ANDROID_SDK_ROOT for valid sdk root.", __func__);
     // ANDROID_HOME is not good. Try ANDROID_SDK_ROOT.
-    dir = system->envGet("ANDROID_SDK_ROOT");
+    std::string dir = system->envGet("ANDROID_SDK_ROOT");
     if (static_cast<unsigned int>(!dir.empty()) != 0U) {
         // Unquote a possibly "quoted" path.
         if (dir[0] == '"') {
@@ -380,13 +371,13 @@ auto ConfigDirs::getSdkRootDirectoryByEnv(bool verbose) -> std::string {
         }
         if (isValidSdkRoot(dir, verbose)) {
             sdkRoot = dir;
-            dinfo("getSdkRootDirectoryByEnv use env ANDROID_SDK_ROOT:%s", dir.c_str());
+            dinfo("\t%s: use env ANDROID_SDK_ROOT:%s", __func__, dir.c_str());
             return sdkRoot;
         }
-    } else if (verbose) {
-        dwarning("ANDROID_SDK_ROOT is missing.");
+    } else {
+        dwarning("\t%s: ANDROID_SDK_ROOT is missing.", __func__);
     }
-    dinfo("getSdkRootDirectoryByEnv return empty");
+    dinfo("\t%s: return empty", __func__);
     return {};
 }
 
@@ -397,21 +388,19 @@ auto ConfigDirs::getSdkRootDirectoryByPath(bool verbose) -> std::string {
     auto parts = PathUtils::decompose(launcherDir);
     std::string sdkRoot = PathUtils::recompose(parts);
     for (int i = 0; i < 3 && parts.size() > 1; ++i) {
-        parts.emplace_back("..");
         PathUtils::simplifyComponents(&parts);
         sdkRoot = PathUtils::recompose(parts);
-        if (verbose) {
-            dinfo("guessed sdk root is %s", sdkRoot.c_str());
-        }
+        parts.emplace_back("..");
+        dinfo("\t%s: guessed sdk root is %s", __func__, sdkRoot.c_str());
+
         if (isValidSdkRoot(sdkRoot, verbose)) {
-            dinfo("get sdk root directory byPath use current "
-                  "relative directory return %s\n", sdkRoot.c_str());
+            dinfo("\t%s: use current "
+                  "relative directory return %s\n", __func__, sdkRoot.c_str());
             return sdkRoot;
         }
-        if (verbose) {
-            dinfo("guessed sdk root %s does not seem to be valid",
-                  sdkRoot.c_str());
-        }
+        
+        dinfo("\t%s: guessed sdk root %s does not seem to be valid",
+                  __func__, sdkRoot.c_str());
     }
 
 #if defined (__APPLE__)
@@ -440,27 +429,24 @@ auto ConfigDirs::getSdkRootDirectoryByPath(bool verbose) -> std::string {
 auto ConfigDirs::getSdkRootDirectory(bool verbose) -> std::string {
     static std::string sdkRoot;
     if (!sdkRoot.empty()) {
-        dprint("getSdkRootDirectory sdkRoot not empty return:%s", sdkRoot.c_str());
+        dprint("%s: sdkRoot is not empty return:%s", __func__, sdkRoot.c_str());
         return sdkRoot;
     }
 
     std::string dir = getSdkRootDirectoryByEnv(verbose);
     if (!dir.empty()) {
         sdkRoot = dir;
-        dinfo("getSdkRootDirectory use getSdkRootDirectoryByEnv finaly === return:%s", sdkRoot.c_str());
+        dinfo("%s: use getSdkRootDirectoryByEnv finaly === return:%s", __func__, sdkRoot.c_str());
         return sdkRoot;
     }
-
-    if (verbose) {
-        printf("emulator: WARN: Cannot find valid sdk root from environment "
+    dwarning("%s: Cannot find valid sdk root from environment "
                "variable ANDROID_HOME nor ANDROID_SDK_ROOT,"
-               "Try to infer from emulator's path\n");
-    }
+               "Try to infer from emulator's path\n", __func__);
 
     // Otherwise, infer from the path of the emulator's binary.
     dir = getSdkRootDirectoryByPath(verbose);
     sdkRoot = dir;
-    dinfo("getSdkRootDirectory use getSdkRootDirectoryByPath finaly === return:%s", sdkRoot.c_str());
+    dinfo("%s: end use getSdkRootDirectoryByPath finaly === return:%s", __func__, sdkRoot.c_str());
     return sdkRoot;
 }
 

@@ -297,18 +297,47 @@ int main(int argc, const char* const* argv) {
     if(getIpInfo == 1) {
         android::IPInfo ipInfo;
         std::string jsonIp = ipInfo.getIp();
-        nlohmann::json ip_json = nlohmann::json::parse(jsonIp);
-        std::string ip = ip_json["origin"];
-        std::string country, city;
-        if(!ip.empty()) {
-            std::string cityJson = ipInfo.getCountryAndCity(ip);
-            if(!cityJson.empty()) {
-                nlohmann::json city_json = nlohmann::json::parse(cityJson);
-                country = city_json["country"];
-                city = city_json["region"];
+        printf("get ip info return:%s\n", jsonIp.c_str());
+
+        if (nlohmann::json::accept(jsonIp)) {
+           nlohmann::json ip_json = nlohmann::json::parse(jsonIp);
+            std::string ip = ip_json["origin"];
+            std::string country = "unkown";
+            std::string city = "unkown";
+            if(!ip.empty()) {
+                // maybe return error: Rate limit hit
+                std::string cityJson = ipInfo.getCountryAndCity(ip);
+                printf("get cityJson info return:%s\n", cityJson.c_str());
+                if(nlohmann::json::accept(cityJson)) {
+                    nlohmann::json city_json = nlohmann::json::parse(cityJson);
+                    if (city_json.is_object()) {
+                        auto countryIt = city_json.find("country");
+                        if (countryIt != city_json.end() &&
+                            countryIt->is_string()) {
+                            country = countryIt->get<std::string>();
+                        } else {
+                            printf("invalid country info json object, not parse\n");
+                        }
+
+                        auto regionIt = city_json.find("region");
+                        if (regionIt != city_json.end() &&
+                            regionIt->is_string()) {
+                            city = regionIt->get<std::string>();
+                        } else {
+                            printf("invalid region info json object, not parse\n");
+                        }
+                    } else {
+                        printf("invalid city info json object, not parse\n");
+                    }
+                } else {
+                    printf("invalid json format for country info, not parse\n");
+                }
             }
+            JsonOperation::getInstance()->setIpInfo(ip, country, city);
+        } else {
+            printf("invalid json format for ip info, not parse\n");
         }
-        JsonOperation::getInstance()->setIpInfo(ip, country, city);
+
     }
 
     JsonOperation::getInstance()->saveToFile();

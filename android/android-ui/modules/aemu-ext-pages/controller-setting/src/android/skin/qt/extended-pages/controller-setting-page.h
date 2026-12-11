@@ -73,9 +73,13 @@ public slots:
 protected:
     virtual void mousePressEvent(QMouseEvent* event) override;
     virtual void showEvent(QShowEvent* event) override;
+    virtual void hideEvent(QHideEvent* event) override;
+    virtual void resizeEvent(QResizeEvent* event) override;
 
 private:
     void initForm();
+    void ensureToastParent();
+    void updateToastGeometry();
     void initLineEdit();
     void initRayOffsetEditor();
     void initKeyMappingFilePath();

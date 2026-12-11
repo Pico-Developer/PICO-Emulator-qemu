@@ -4,13 +4,8 @@ android_add_library(
   LICENSE Apache-2.0
   SRC address_space_device_control_ops.cpp
       crash_reporter.cpp
-      dma_device.cpp
-      feature_control.cpp
-      logging.cpp
-      misc.cpp
       shared_library.cpp
       stringparsing.cpp
-      sync_device.cpp
       vm_operations.cpp
       window_operations.cpp)
 

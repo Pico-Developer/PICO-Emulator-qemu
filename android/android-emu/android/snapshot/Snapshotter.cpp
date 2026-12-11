@@ -45,7 +45,7 @@
 #include "android/snapshot/Saver.h"
 #include "android/snapshot/TextureLoader.h"
 #include "android/snapshot/TextureSaver.h"
-#include "snapshot/interface.h"
+#include "host-common/snapshot_interface.h"
 #include "android/utils/debug.h"
 #include "android/utils/path.h"
 #include "android/utils/system.h"
@@ -266,10 +266,14 @@ void Snapshotter::initialize(const QAndroidVmOperations& vmOperations,
     mVmOperations = vmOperations;
     mWindowAgent = windowAgent;
     mVmOperations.setSnapshotCallbacks(this, &kCallbacks);
+    mVmOperations.setStatSnapshotUseVulkan();
 }  // namespace snapshot
 
 void Snapshotter::setDiskSpaceCheck(bool enable) {
     mDiskSpaceCheck = enable;
+}
+bool Snapshotter::isDiskSpaceCheckEnabled() const {
+    return mDiskSpaceCheck;
 }
 
 void Snapshotter::setSnapshotAvdSource(SnapshotAvdSource src) {
@@ -344,6 +348,10 @@ OperationStatus Snapshotter::load(bool isQuickboot, const char* name) {
     mLoadedSnapshotFile =
             (mLoader->status() == OperationStatus::Ok) ? name : "";
     return mLoader->status();
+}
+
+bool Snapshotter::loadSucceeded() const {
+    return mLoader && mLoader->status() == OperationStatus::Ok;
 }
 
 void Snapshotter::finishLoading() {
@@ -454,9 +462,12 @@ Snapshotter::SnapshotOperationStats Snapshotter::getSaveStats(const char* name,
     const auto texturesSize = save.textureSaver()->diskSize();
 
     System::Duration ramDurationMs = 0;
-    System::Duration texturesDurationMs = 0;
     save.ramSaver().getDuration(&ramDurationMs); ramDurationMs /= 1000;
-    save.textureSaver()->getDuration(&texturesDurationMs); texturesDurationMs /= 1000;
+
+    System::Duration texturesDurationMs = 0;
+    uint64_t textureDurationUs = 0;
+    save.textureSaver()->getDuration(&textureDurationUs);
+    texturesDurationMs = static_cast<System::Duration>(textureDurationUs / 1000);
 
     return {
         true /* for save */,

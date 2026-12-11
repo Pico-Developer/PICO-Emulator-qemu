@@ -1,0 +1,22 @@
+{
+  "op": "inject_hand_sequence",
+  "coordinateSpace": "normalized",
+  "gaze": {
+    "keyframes": [
+      {"atMs": 0, "x": 0.3, "y": 0.25, "depthMeters": 2.0},
+      {"atMs": 300, "x": 0.7, "y": 0.25, "depthMeters": 1.5},
+      {"atMs": 1200, "x": 0.7, "y": 0.25, "depthMeters": 1.5}
+    ]
+  },
+  "tracks": [
+    {
+      "hand": "right",
+      "keyframes": [
+        {"atMs": 0, "x": 0.3, "y": 0.7, "depthMeters": 0.5, "gesture": "open"},
+        {"atMs": 400, "x": 0.4, "y": 0.7, "depthMeters": 0.5, "gesture": "pinch"},
+        {"atMs": 1000, "x": 0.7, "y": 0.7, "depthMeters": 0.3, "gesture": "pinch"},
+        {"atMs": 1200, "x": 0.7, "y": 0.7, "depthMeters": 0.3, "gesture": "release"}
+      ]
+    }
+  ]
+}

@@ -84,6 +84,9 @@ AEMU_EXPORT Image takeScreenshot(
         int desiredHeight = 0,
         SkinRect rect = {{0, 0}, {0, 0}});
 
+// 使用当前 Renderer 或 framebuffer 将显示内容抓取到内存。
+AEMU_EXPORT Image captureScreenshotImage(uint32_t displayId = 0);
+
 AEMU_EXPORT bool captureScreenshot(const char* outputDirectoryPath,
                        std::string* outputFilepath = NULL,
                        uint32_t displayId = 0);

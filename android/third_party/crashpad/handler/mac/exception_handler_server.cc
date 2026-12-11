@@ -45,7 +45,8 @@ class ExceptionHandlerServerRun : public UniversalMachExcServer::Interface,
         exception_port_(exception_port),
         notify_port_(notify_port),
         running_(true),
-        launchd_(launchd) {
+        launchd_(launchd),
+        exceptionCatched(false) {
     composite_mach_message_server_.AddHandler(&mach_exc_server_);
     composite_mach_message_server_.AddHandler(&notify_server_);
   }
@@ -65,6 +66,19 @@ class ExceptionHandlerServerRun : public UniversalMachExcServer::Interface,
       // Request that a no-senders notification for exception_port_ be sent to
       // notify_port_.
       mach_port_t previous;
+      printf("exception_handler_server.cc::Run invoke mach_port_request_notification, "
+            "exception_port_ is:%d, notify_port_:%d\n",
+              exception_port_, notify_port_);
+
+      kr = mach_port_request_notification(mach_task_self(),
+                                          exception_port_,
+                                          MACH_NOTIFY_NO_SENDERS,
+                                          0,
+                                          MACH_PORT_NULL,
+                                          MACH_MSG_TYPE_MAKE_SEND_ONCE,
+                                          &previous);
+      printf("exception_handler_server.cc::Run invoke mach_port_request_notification "
+             "to MACH_PORT_NULL return kr:%d, previous is:%d\n", kr, previous);
       kr = mach_port_request_notification(mach_task_self(),
                                           exception_port_,
                                           MACH_NOTIFY_NO_SENDERS,
@@ -72,7 +86,16 @@ class ExceptionHandlerServerRun : public UniversalMachExcServer::Interface,
                                           notify_port_,
                                           MACH_MSG_TYPE_MAKE_SEND_ONCE,
                                           &previous);
-      MACH_CHECK(kr == KERN_SUCCESS, kr) << "mach_port_request_notification";
+      printf("exception_handler_server.cc::Run invoke mach_port_request_notification"
+             " return kr:%d, previous is:%d\n", kr, previous);
+
+      if(kr == KERN_INVALID_CAPABILITY) {
+        printf("exception_handler_server.cc::Run kr == KERN_INVALID_CAPABILITY\n");
+      }
+
+      //Commented out, because this function causes the program to hang with 100% CPU usage, 
+      // which prevents the emulator from exiting after a crash.
+      //MACH_CHECK(kr == KERN_SUCCESS, kr) << "mach_port_request_notification";
       base::mac::ScopedMachSendRight previous_owner(previous);
     }
 
@@ -102,21 +125,45 @@ class ExceptionHandlerServerRun : public UniversalMachExcServer::Interface,
     while (running_) {
       // This will result in a call to CatchMachException() or
       // DoMachNotifyNoSenders() as appropriate.
+
+      mach_msg_timeout_t timeout_ms;
+      if (exceptionCatched) {
+        timeout_ms = 1000 * 5;
+        printf("exception_handler_server.cc::Run exception already catched, "
+              " To avoid program crashes that do not exit due to the inability to "
+              "receive MACH-NOTIFY-NoSENDERS, a 5s timeout is set\n");
+      } else {
+        timeout_ms = kMachMessageTimeoutWaitIndefinitely;
+      }
+
+      printf("exception_handler_server.cc::Run enter MachMessageServer::Run\n");
       mach_msg_return_t mr =
           MachMessageServer::Run(&composite_mach_message_server_,
                                  server_port_set.get(),
                                  kMachMessageReceiveAuditTrailer,
                                  MachMessageServer::kOneShot,
                                  MachMessageServer::kReceiveLargeIgnore,
-                                 kMachMessageTimeoutWaitIndefinitely);
+                                 timeout_ms);
+
+      printf("exception_handler_server.cc::Run enter MachMessageServer::Run "
+             "return mr:0x%x\n", mr);
 
       // MACH_SEND_INVALID_DEST occurs when attempting to reply to a dead name.
       // This can happen if a mach_exc or exc client disappears before a reply
       // can be sent to it. That’s unusal for kernel-generated requests, but can
       // easily happen if a task sends its own exception request (as
       // SimulateCrash() does) and dies before the reply is sent.
-      MACH_CHECK(mr == MACH_MSG_SUCCESS || mr == MACH_SEND_INVALID_DEST, mr)
-          << "MachMessageServer::Run";
+      if(exceptionCatched == false) {
+        MACH_CHECK(mr == MACH_MSG_SUCCESS || mr == MACH_SEND_INVALID_DEST, mr)
+              << "MachMessageServer::Run";
+      } else {
+          if(mr != MACH_MSG_SUCCESS && mr != MACH_SEND_INVALID_DEST) {
+            printf("exception_handler_server.cc::Run invoke MachMessageServer::Run "
+                   "return fail:%0x, set running to false,"
+                   " just for crashpad_handler exit\n", mr);
+            running_ = false;
+          }
+      }
     }
   }
 
@@ -141,6 +188,9 @@ class ExceptionHandlerServerRun : public UniversalMachExcServer::Interface,
       return KERN_FAILURE;
     }
 
+    printf("exception_handler_server.cc::CatchMachException set exceptionCatched true"
+           " and invoke exception_interface_->CatchMachException\n");
+    exceptionCatched = true;
     return exception_interface_->CatchMachException(behavior,
                                                     exception_port,
                                                     thread,
@@ -172,7 +222,7 @@ class ExceptionHandlerServerRun : public UniversalMachExcServer::Interface,
       LOG(WARNING) << "notify port mismatch";
       return KERN_FAILURE;
     }
-
+    printf("exception_handler_server.cc::DoMachNotifyNoSenders set running_ to false\n");
     running_ = false;
 
     return KERN_SUCCESS;
@@ -187,6 +237,7 @@ class ExceptionHandlerServerRun : public UniversalMachExcServer::Interface,
   mach_port_t notify_port_;  // weak
   bool running_;
   bool launchd_;
+  bool exceptionCatched;
 };
 
 }  // namespace
@@ -206,9 +257,11 @@ ExceptionHandlerServer::~ExceptionHandlerServer() {
 
 void ExceptionHandlerServer::Run(
     UniversalMachExcServer::Interface* exception_interface) {
+  printf("ExceptionHandlerServer::Run enter, launchd_ is:%d\n", launchd_);
   ExceptionHandlerServerRun run(
       receive_port_.get(), notify_port_.get(), launchd_, exception_interface);
   run.Run();
+  printf("ExceptionHandlerServer::Run after run.Run endl\n");
 }
 
 void ExceptionHandlerServer::Stop() {

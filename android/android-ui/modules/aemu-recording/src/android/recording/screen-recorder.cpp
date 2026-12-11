@@ -16,9 +16,12 @@
 
 #include <assert.h>    // for assert
 #include <string.h>    // for strlen
+#include <algorithm>
 #include <atomic>      // for atomic
+#include <condition_variable>
 #include <functional>  // for __base
 #include <memory>      // for unique_ptr
+#include <mutex>
 #include <string>      // for basic_st...
 #include <string_view>
 #include <thread>
@@ -62,6 +65,7 @@ using android::base::ConditionVariable;
 using android::base::FunctorThread;
 using android::base::Lock;
 using android::recording::AudioFormat;
+using android::recording::Codec;
 using android::recording::CodecParams;
 using android::recording::FfmpegRecorder;
 using android::recording::VideoFrameSharer;
@@ -92,17 +96,46 @@ struct Globals {
 
 android::base::LazyInstance<Globals> sGlobals = LAZY_INSTANCE_INIT;
 
+struct CursorState {
+    std::atomic<uint64_t> seq{0};
+    std::atomic<int> x{-1};
+    std::atomic<int> y{-1};
+    std::atomic<int> buttonsState{0};
+    std::atomic<int> displayId{0};
+};
+
+struct CursorImageStorage {
+    std::vector<uint8_t> rgba;
+    uint32_t width = 0;
+    uint32_t height = 0;
+    uint32_t strideBytes = 0;
+    int32_t hotspotX = 0;
+    int32_t hotspotY = 0;
+};
+
+struct CursorImages {
+    CursorImageStorage normal;
+    CursorImageStorage pressed;
+    bool hasPressed = false;
+};
+
+static CursorState sCursorState;
+static android::base::Lock sCursorImagesLock;
+static CursorImages sCursorImages;
+
 class ScreenRecorder {
 public:
     explicit ScreenRecorder(uint32_t fbWidth,
                             uint32_t fbHeight,
                             const RecordingInfo* info,
-                            const QAndroidDisplayAgent* agent);
+                            const QAndroidDisplayAgent* agent,
+                            bool centerCrop);
 
     virtual ~ScreenRecorder();
 
     bool startRecording(bool async);
     bool stopRecording(bool async);
+    bool detachCallbackAndWait(void* opaque);
 
     RecorderStates getRecorderState() const;
 
@@ -115,6 +148,7 @@ private:
     bool parseRecordingInfo(RecordingInfo& info);
 
 private:
+    std::unique_ptr<Codec<SwsContext*>> mVideoCodec;
     std::unique_ptr<FfmpegRecorder> ffmpegRecorder;
     uint32_t mFbWidth = 0;
     uint32_t mFbHeight = 0;
@@ -122,7 +156,9 @@ private:
     std::string mFilename;
     RecordingInfo mInfo = {0};
     const QAndroidDisplayAgent* mAgent = nullptr;
+    bool mCenterCrop = false;
     std::atomic<RecorderState> mRecorderState{RECORDER_STARTING};
+    std::recursive_mutex mStateTransitionMutex;
     QFrameBuffer mDummyQf;
 
     FunctorThread mStartThread;
@@ -133,16 +169,22 @@ private:
     ConditionVariable mCond;
     bool mFinished = false;
     Lock mLock;
+
+    std::mutex mCallbackMutex;
+    std::condition_variable mCallbackCondition;
+    int mCallbacksInFlight = 0;
 };
 
 ScreenRecorder::ScreenRecorder(uint32_t fbWidth,
                                uint32_t fbHeight,
                                const RecordingInfo* info,
-                               const QAndroidDisplayAgent* agent)
+                               const QAndroidDisplayAgent* agent,
+                               bool centerCrop)
     : mFbWidth(fbWidth),
       mFbHeight(fbHeight),
       mInfo(*info),
       mAgent(agent),
+      mCenterCrop(centerCrop),
       mStartThread([this]() { startRecordingWorker(); }),
       mStopThread([this]() { stopRecordingWorker(); }),
       mTimeoutThread([this]() {
@@ -156,8 +198,8 @@ ScreenRecorder::ScreenRecorder(uint32_t fbWidth,
 
           if (!mFinished) {
               stopRecording(false);
+              sendRecordingStatus(RECORD_DURATION_EXCEEDED);
           }
-          sendRecordingStatus(RECORD_DURATION_EXCEEDED);
       }) {
     // Copy over the RecordingInfo struct. Need to copy the filename
     // string because info->fileName is pointing to data that we don't own.
@@ -179,11 +221,37 @@ ScreenRecorder::~ScreenRecorder() {
     mTimeoutThread.wait();
 }
 
-// Simple function to check callback for null before using
 void ScreenRecorder::sendRecordingStatus(RecordingStatus status) {
-    if (mInfo.cb) {
-        mInfo.cb(mInfo.opaque, status);
+    RecordingCallback callback = nullptr;
+    void* opaque = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(mCallbackMutex);
+        if (!mInfo.cb) {
+            return;
+        }
+        callback = mInfo.cb;
+        opaque = mInfo.opaque;
+        ++mCallbacksInFlight;
     }
+
+    callback(opaque, status);
+
+    {
+        std::lock_guard<std::mutex> lock(mCallbackMutex);
+        --mCallbacksInFlight;
+    }
+    mCallbackCondition.notify_all();
+}
+
+bool ScreenRecorder::detachCallbackAndWait(void* opaque) {
+    std::unique_lock<std::mutex> lock(mCallbackMutex);
+    if (mInfo.opaque != opaque) {
+        return false;
+    }
+    mInfo.cb = nullptr;
+    mInfo.opaque = nullptr;
+    mCallbackCondition.wait(lock, [this]() { return mCallbacksInFlight == 0; });
+    return true;
 }
 
 // Start the recording
@@ -196,6 +264,7 @@ bool ScreenRecorder::startRecording(bool async) {
         return startRecordingWorker();
     }
 }
+
 bool ScreenRecorder::startRecordingWorker() {
     sendRecordingStatus(RECORD_START_INITIATED);
 
@@ -218,7 +287,8 @@ bool ScreenRecorder::startRecordingWorker() {
 
     // Add the video track
     auto videoProducer = android::recording::createVideoProducer(
-            mFbWidth, mFbHeight, mInfo.fps, mInfo.displayId, mAgent);
+            mFbWidth, mFbHeight, mInfo.fps, mInfo.displayId, mAgent,
+            mInfo.captureCursor);
     // Fill in the codec params for the audio and video
     CodecParams videoParams;
     videoParams.width = mInfo.width;
@@ -237,11 +307,12 @@ bool ScreenRecorder::startRecordingWorker() {
 #endif
     };
 
-    CodecTypes::VideoType videoCodec(
+    mVideoCodec = std::make_unique<CodecTypes::VideoType>(
             std::move(videoParams), mFbWidth, mFbHeight,
             toAVPixelFormat(videoProducer->getFormat().videoFormat));
 
-    if (!ffmpegRecorder->addVideoTrack(std::move(videoProducer), &videoCodec)) {
+    if (!ffmpegRecorder->addVideoTrack(std::move(videoProducer),
+                                       mVideoCodec.get(), mCenterCrop)) {
         LOG(ERROR) << "Failed to add video track";
         mRecorderState = RECORDER_STOPPED;
         sendRecordingStatus(RECORD_START_FAILED);
@@ -271,30 +342,52 @@ bool ScreenRecorder::startRecordingWorker() {
 
     ffmpegRecorder->start();
 
-    // Start the timer that will stop the recording when the time-limit is
-    // reached.
-    mTimeoutThread.start();
+    {
+        std::lock_guard<std::recursive_mutex> lock(mStateTransitionMutex);
+        auto expectedState = RECORDER_STARTING;
+        if (mRecorderState.compare_exchange_strong(expectedState,
+                                                   RECORDER_RECORDING)) {
+            // Start the timer before reporting the recorder as active.
+            mTimeoutThread.start();
+            sendRecordingStatus(RECORD_STARTED);
+            return true;
+        }
 
-    mRecorderState = RECORDER_RECORDING;
-    sendRecordingStatus(RECORD_STARTED);
+        if (expectedState != RECORDER_STOPPING) {
+            return false;
+        }
+    }
 
-    return true;
+    return stopRecordingWorker();
 }
 
 // Function to stop the recording
 bool ScreenRecorder::stopRecording(bool async) {
-    auto current = RECORDER_RECORDING;
-    if (!mRecorderState.compare_exchange_strong(current, RECORDER_STOPPING)) {
-        D("Recording already stopping or already stopped\n");
-        return false;
+    bool stopAfterStartup = false;
+    {
+        std::lock_guard<std::recursive_mutex> lock(mStateTransitionMutex);
+        auto current = mRecorderState.load(std::memory_order_acquire);
+        if (current != RECORDER_STARTING && current != RECORDER_RECORDING) {
+            D("Recording already stopping or already stopped\n");
+            return false;
+        }
+
+        if (!mRecorderState.compare_exchange_strong(current,
+                                                    RECORDER_STOPPING)) {
+            D("Recorder state changed while stopping\n");
+            return false;
+        }
+        stopAfterStartup = current == RECORDER_STARTING;
     }
 
+    if (stopAfterStartup) {
+        return true;
+    }
     if (async) {
         mStopThread.start();
         return true;
-    } else {
-        return stopRecordingWorker();
     }
+    return stopRecordingWorker();
 }
 
 bool ScreenRecorder::stopRecordingWorker() {
@@ -322,9 +415,26 @@ bool ScreenRecorder::parseRecordingInfo(RecordingInfo& info) {
     }
 
     if (info.width <= 0 || info.height <= 0) {
-        D("Defaulting width and height to %dx%d", mFbWidth, mFbHeight);
-        info.width = mFbWidth;
-        info.height = mFbHeight;
+        if (mCenterCrop) {
+            uint32_t aspectUnits =
+                    std::min(mFbWidth / kCenterCropAspectWidth,
+                             mFbHeight / kCenterCropAspectHeight);
+            if (aspectUnits == 0) {
+                LOG(ERROR) << "Display is too small for 16:9 recording";
+                return false;
+            }
+            info.width = aspectUnits * kCenterCropAspectWidth;
+            info.height = aspectUnits * kCenterCropAspectHeight;
+            info.height -= info.height % kVideoDimensionAlignment;
+            LOG(INFO) << "Using center-crop output size " << info.width << "x"
+                      << info.height << " for framebuffer " << mFbWidth << "x"
+                      << mFbHeight;
+        } else {
+            LOG(INFO) << "Defaulting width and height to " << mFbWidth << "x"
+                      << mFbHeight;
+            info.width = mFbWidth;
+            info.height = mFbHeight;
+        }
     }
 
     if (info.videoBitrate < kMinVideoBitrate ||
@@ -369,6 +479,19 @@ RecorderStates screen_recorder_state_get(void) {
         ret = globals.recorder->getRecorderState();
     }
     return ret;
+}
+
+bool screen_recorder_stop_for_owner(void* opaque) {
+    auto& globals = *sGlobals;
+
+    AutoLock lock(globals.lock);
+    if (!globals.recorder ||
+        !globals.recorder->detachCallbackAndWait(opaque)) {
+        return false;
+    }
+    globals.recorder->stopRecording(false);
+    globals.recorder.reset();
+    return true;
 }
 
 static void screen_recorder_record_session(const char* cmdLineArgs) {
@@ -459,10 +582,16 @@ void screen_recorder_init(uint32_t w,
     D("%s(w=%d, h=%d, isGuestMode=%d)", __func__, w, h, dpy_agent != nullptr);
 }
 
-bool screen_recorder_start(const RecordingInfo* info, bool async) {
+static bool screen_recorder_start_internal(const RecordingInfo* info,
+                                           bool async,
+                                           bool centerCrop) {
     auto& globals = *sGlobals;
 
     AutoLock lock(globals.lock);
+    if (globals.recorder &&
+        globals.recorder->getRecorderState().state != RECORDER_STOPPED) {
+        return false;
+    }
 
     // Check if the display is created. For guest mode, display 0 return true.
     uint32_t w, h, cb = 0;
@@ -479,13 +608,22 @@ bool screen_recorder_start(const RecordingInfo* info, bool async) {
         }
     }
 
+    if (info->captureCursor) {
+        screen_recorder_set_cursor_state(-1, -1, 0, -1);
+    }
+
     if(getConsoleAgents()->emu->getPicoEmulatorMonocular() != 0) {
         w = w / 2;
     }
 
     globals.recorder.reset(
-            new ScreenRecorder(w, h, info, globals.displayAgent));
+            new ScreenRecorder(w, h, info, globals.displayAgent, centerCrop));
     return globals.recorder->startRecording(async);
+}
+
+bool screen_recorder_start(const RecordingInfo* info, bool async,
+                           bool centerCrop) {
+    return screen_recorder_start_internal(info, async, centerCrop);
 }
 
 bool screen_recorder_stop(bool async) {
@@ -543,4 +681,139 @@ const char* start_webrtc(int fps) {
 bool stop_webrtc() {
     return stop_shared_memory_module();
 }
+}
+
+extern "C" void screen_recorder_set_cursor_state(int x,
+                                                 int y,
+                                                 int buttonsState,
+                                                 int displayId) {
+    sCursorState.seq.fetch_add(1, std::memory_order_release);
+    sCursorState.x.store(x, std::memory_order_relaxed);
+    sCursorState.y.store(y, std::memory_order_relaxed);
+    sCursorState.buttonsState.store(buttonsState, std::memory_order_relaxed);
+    sCursorState.displayId.store(displayId, std::memory_order_relaxed);
+    sCursorState.seq.fetch_add(1, std::memory_order_release);
+}
+
+extern "C" bool screen_recorder_get_cursor_state(int* x,
+                                                 int* y,
+                                                 int* buttonsState,
+                                                 int* displayId) {
+    if (!x || !y || !buttonsState || !displayId) {
+        return false;
+    }
+
+    while (true) {
+        uint64_t seq1 = sCursorState.seq.load(std::memory_order_acquire);
+        if (seq1 & 1) {
+            continue;
+        }
+
+        const int lx = sCursorState.x.load(std::memory_order_relaxed);
+        const int ly = sCursorState.y.load(std::memory_order_relaxed);
+        const int lbs =
+                sCursorState.buttonsState.load(std::memory_order_relaxed);
+        const int ldid = sCursorState.displayId.load(std::memory_order_relaxed);
+
+        uint64_t seq2 = sCursorState.seq.load(std::memory_order_acquire);
+        if (seq1 != seq2) {
+            continue;
+        }
+
+        *x = lx;
+        *y = ly;
+        *buttonsState = lbs;
+        *displayId = ldid;
+        return (lx >= 0 && ly >= 0);
+    }
+}
+
+static bool copyCursorImageLocked(CursorImageStorage* dst,
+                                  const ScreenRecorderCursorImage* src) {
+    dst->rgba.clear();
+    dst->width = 0;
+    dst->height = 0;
+    dst->strideBytes = 0;
+    dst->hotspotX = 0;
+    dst->hotspotY = 0;
+
+    if (!src || !src->rgba || src->width == 0 || src->height == 0) {
+        return false;
+    }
+
+    const uint32_t srcStride =
+            src->strideBytes ? src->strideBytes : src->width * 4;
+    if (srcStride < src->width * 4) {
+        return false;
+    }
+
+    dst->width = src->width;
+    dst->height = src->height;
+    dst->strideBytes = dst->width * 4;
+    dst->hotspotX = src->hotspotX;
+    dst->hotspotY = src->hotspotY;
+
+    dst->rgba.resize(dst->strideBytes * dst->height);
+    for (uint32_t row = 0; row < dst->height; ++row) {
+        const uint8_t* srcRow = src->rgba + row * srcStride;
+        uint8_t* dstRow = dst->rgba.data() + row * dst->strideBytes;
+        memcpy(dstRow, srcRow, dst->strideBytes);
+    }
+
+    return true;
+}
+
+extern "C" bool screen_recorder_set_cursor_images(
+        const ScreenRecorderCursorImage* normal,
+        const ScreenRecorderCursorImage* pressed) {
+    CursorImages newImages{};
+
+    if (!copyCursorImageLocked(&newImages.normal, normal)) {
+        return false;
+    }
+
+    if (pressed && pressed->rgba && pressed->width > 0 && pressed->height > 0) {
+        if (copyCursorImageLocked(&newImages.pressed, pressed)) {
+            newImages.hasPressed = true;
+        }
+    }
+
+    android::base::AutoLock lock(sCursorImagesLock);
+    sCursorImages = std::move(newImages);
+    return true;
+}
+
+extern "C" bool screen_recorder_get_cursor_images(
+        ScreenRecorderCursorImage* normalOut,
+        ScreenRecorderCursorImage* pressedOut) {
+    if (!normalOut || !pressedOut) {
+        return false;
+    }
+
+    android::base::AutoLock lock(sCursorImagesLock);
+
+    if (sCursorImages.normal.rgba.empty() || sCursorImages.normal.width == 0 ||
+        sCursorImages.normal.height == 0) {
+        return false;
+    }
+
+    normalOut->rgba = sCursorImages.normal.rgba.data();
+    normalOut->width = sCursorImages.normal.width;
+    normalOut->height = sCursorImages.normal.height;
+    normalOut->strideBytes = sCursorImages.normal.strideBytes;
+    normalOut->hotspotX = sCursorImages.normal.hotspotX;
+    normalOut->hotspotY = sCursorImages.normal.hotspotY;
+
+    if (sCursorImages.hasPressed && !sCursorImages.pressed.rgba.empty()) {
+        pressedOut->rgba = sCursorImages.pressed.rgba.data();
+        pressedOut->width = sCursorImages.pressed.width;
+        pressedOut->height = sCursorImages.pressed.height;
+        pressedOut->strideBytes = sCursorImages.pressed.strideBytes;
+        pressedOut->hotspotX = sCursorImages.pressed.hotspotX;
+        pressedOut->hotspotY = sCursorImages.pressed.hotspotY;
+    } else {
+        *pressedOut = ScreenRecorderCursorImage{};
+    }
+
+    return true;
 }

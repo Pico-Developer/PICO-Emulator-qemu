@@ -5,7 +5,7 @@ android_add_executable(
   SRC # cmake-format: sortable
       ${WINDOWS_ICON} main-emulator-check.cpp PlatformInfo.cpp
   DEPS android-emu android-emu-base-headers android-emu-crashreport
-      android-emu-feature  android-emu-curl  android-emu-protos libqemu2-glue)
+    android-emu-feature )
 target_include_directories(emulator-check PRIVATE ../..
                                                   ${ANDROID_QEMU2_TOP_DIR})
 

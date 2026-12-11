@@ -102,10 +102,8 @@ CarClusterConnector::~CarClusterConnector() {
     stopSendingStartRequest();
     sendCarClusterMsg(PIPE_STOP);
 
-    av_free(mFrame);
-    avcodec_close(mCodecCtx);
+    av_frame_free(&mFrame);
     avcodec_free_context(&mCodecCtx);
-
     sws_freeContext(mCtx);
 
     delete[] mRgbData;

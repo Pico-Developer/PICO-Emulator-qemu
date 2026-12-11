@@ -30,7 +30,8 @@ std::unique_ptr<Producer> createVideoProducer(
         uint32_t fbHeight,
         uint8_t fps,
         uint32_t displayId,
-        const QAndroidDisplayAgent* dpyAgent = nullptr);
+        const QAndroidDisplayAgent* dpyAgent = nullptr,
+        bool captureCursor = false);
 
 }  // namespace recording
 }  // namespace android

@@ -200,6 +200,36 @@ void path_combine(char *dest, int dest_size,
     }
 }
 
+static bool bdrv_resolve_sdk_root_relative_backing(const char *backing,
+                                                   char *dest, size_t sz)
+{
+    const char *sdk_root;
+    size_t sdk_root_len;
+
+    if (!strstart(backing, "system-images/", NULL) &&
+        !strstart(backing, "system-images\\", NULL)) {
+        return false;
+    }
+
+    sdk_root = getenv("PICO_EMULATOR_QCOW2_SDK_ROOT");
+    if (!sdk_root || sdk_root[0] == '\0') {
+        return false;
+    }
+
+    pstrcpy(dest, sz, sdk_root);
+    sdk_root_len = strlen(dest);
+    if (sdk_root_len > 0 && dest[sdk_root_len - 1] != '/' &&
+        dest[sdk_root_len - 1] != '\\') {
+#ifdef _WIN32
+        pstrcat(dest, sz, "\\");
+#else
+        pstrcat(dest, sz, "/");
+#endif
+    }
+    pstrcat(dest, sz, backing);
+    return true;
+}
+
 /*
  * Helper function for bdrv_parse_filename() implementations to remove optional
  * protocol prefixes (especially "file:") from a filename and for putting the
@@ -292,6 +322,8 @@ void bdrv_get_full_backing_filename_from_filename(const char *backed,
         path_is_absolute(backing))
     {
         pstrcpy(dest, sz, backing);
+    } else if (bdrv_resolve_sdk_root_relative_backing(backing, dest, sz)) {
+        return;
     } else if (backed[0] == '\0' || strstart(backed, "json:", NULL)) {
         error_setg(errp, "Cannot use relative backing file names for '%s'",
                    backed);
@@ -307,6 +339,8 @@ void bdrv_get_full_backing_filename(BlockDriverState *bs, char *dest, size_t sz,
 
     bdrv_get_full_backing_filename_from_filename(backed, bs->backing_file,
                                                  dest, sz, errp);
+    error_report("[block]============= %s: dest=%s", __func__,
+                 dest[0] ? dest : "(empty)");
 }
 
 void bdrv_register(BlockDriver *bdrv)

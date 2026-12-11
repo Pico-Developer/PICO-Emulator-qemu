@@ -121,6 +121,18 @@ static void enableSignalTermination() {
 #endif
 }
 
+void CrashReporter::InitializeForThread() {
+#if defined(__linux__)
+    // Initialize crashpad's signal stack for this thread (Linux only).
+    crashpad::CrashpadClient::InitializeSignalStackForThread();
+#endif
+
+#if defined(__APPLE__) || defined(__linux__)
+    // Unblock crash signals.
+    enableSignalTermination();
+#endif
+}
+
 void CrashReporter::GenerateDumpAndDie(const char* message) {
     // Make sure we can actually register a crash on this thread.
     enableSignalTermination();

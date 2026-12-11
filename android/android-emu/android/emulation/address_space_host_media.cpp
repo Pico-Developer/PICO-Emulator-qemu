@@ -15,6 +15,7 @@
 #include "host-common/address_space_host_media.h"
 #include "host-common/vm_operations.h"
 #include "aemu/base/AlignedBuf.h"
+#include <assert.h>
 
 #define AS_DEVICE_DEBUG 0
 
@@ -31,6 +32,7 @@ enum class DecoderType : uint8_t {
     Vpx = 0,
     H264 = 1,
     Hevc = 2,
+    MvHevc = 3,
 };
 
 AddressSpaceHostMediaContext::AddressSpaceHostMediaContext(
@@ -41,9 +43,18 @@ AddressSpaceHostMediaContext::AddressSpaceHostMediaContext(
         mGuestAddr = create.physAddr;
         allocatePages(create.physAddr, kNumPages);
     }
+    mWorkerThread.reset(new std::thread([this]() { workerThread(); }));
 }
 
 AddressSpaceHostMediaContext::~AddressSpaceHostMediaContext() {
+    {
+        std::lock_guard<std::mutex> lock(mQueueLock);
+        mRunning = false;
+        mQueueCv.notify_all();
+    }
+    if (mWorkerThread && mWorkerThread->joinable()) {
+        mWorkerThread->join();
+    }
     deallocatePages(mGuestAddr, kNumPages);
 }
 
@@ -65,6 +76,12 @@ void AddressSpaceHostMediaContext::save(base::Stream* stream) const {
     if (mH264Decoder != nullptr) {
         ++ numActiveDecoders;
     }
+    if (mHevcDecoder != nullptr) {
+        ++ numActiveDecoders;
+    }
+    if (mMvHevcDecoder != nullptr) {
+        ++ numActiveDecoders;
+    }
 
     stream->putBe32(numActiveDecoders);
     if (mVpxDecoder != nullptr) {
@@ -81,6 +98,11 @@ void AddressSpaceHostMediaContext::save(base::Stream* stream) const {
         AS_DEVICE_DPRINT("Saving HevcDecoder snapshot");
         stream->putBe32((uint32_t)DecoderType::Hevc);
         mHevcDecoder->save(stream);
+    }
+    if (mMvHevcDecoder != nullptr) {
+        AS_DEVICE_DPRINT("Saving MvHevcDecoder snapshot");
+        stream->putBe32((uint32_t)DecoderType::MvHevc);
+        mMvHevcDecoder->save(stream);
     }
 }
 
@@ -108,6 +130,13 @@ bool AddressSpaceHostMediaContext::load(base::Stream* stream) {
             AS_DEVICE_DPRINT("Loading HevcDecoder snapshot");
             mHevcDecoder.reset(MediaHevcDecoder::create());
             mHevcDecoder->load(stream);
+            break;
+        case DecoderType::MvHevc:
+            AS_DEVICE_DPRINT("Loading MvHevcDecoder snapshot");
+            mMvHevcDecoder.reset(MediaMvHevcDecoder::create());
+            if (!mMvHevcDecoder->load(stream)) {
+                return false;
+            }
             break;
         default:
             break;
@@ -171,6 +200,56 @@ static uint64_t getAddrSlot(uint64_t metadata) {
     ret = ret >> 16;               // get rid of opcode
     return ret;
 }
+void AddressSpaceHostMediaContext::workerThread() {
+    while (mRunning) {
+        MediaRequest req;
+        {
+            std::unique_lock<std::mutex> lock(mQueueLock);
+            mQueueCv.wait(lock, [this] { return !mRequestQueue.empty() || !mRunning; });
+            if (!mRunning) break;
+            req = mRequestQueue.front();
+            mRequestQueue.pop();
+        }
+        volatile uint64_t *statusPtr = (volatile uint64_t *)(req.ptr + kStatusOffset);
+        // Do not let emulator crash if status is not kInvalidStatus.
+        // assert(*statusPtr == kInvalidStatus);
+        if (*statusPtr != kInvalidStatus) {
+            fprintf(stderr, "[ERR] %s:%d MediaRequest with status != kInvalidStatus\n", __func__, __LINE__);
+        }
+        {
+            switch (req.type) {
+                case MediaCodecType::VP8Codec:
+                case MediaCodecType::VP9Codec:
+                    if (!mVpxDecoder) {
+                        mVpxDecoder.reset(MediaVpxDecoder::create());
+                    }
+                    mVpxDecoder->handlePing(req.type, req.op, req.ptr);
+                    break;
+                case MediaCodecType::H264Codec:
+                    if (!mH264Decoder) {
+                        mH264Decoder.reset(MediaH264Decoder::create());
+                    }
+                    mH264Decoder->handlePing(req.type, req.op, req.ptr);
+                    break;
+                case MediaCodecType::HevcCodec:
+                    if (!mHevcDecoder) {
+                        mHevcDecoder.reset(MediaHevcDecoder::create());
+                    }
+                    mHevcDecoder->handlePing(req.type, req.op, req.ptr);
+                    break;
+                case MediaCodecType::MvHevcCodec:
+                    if (!mMvHevcDecoder) {
+                        mMvHevcDecoder.reset(MediaMvHevcDecoder::create());
+                    }
+                    mMvHevcDecoder->handlePing(req.type, req.op, req.ptr);
+                    break;
+                default:
+                    break;
+            }
+            *statusPtr = kValidStatus;
+        }
+    }
+}
 
 void AddressSpaceHostMediaContext::handleMediaRequest(AddressSpaceDevicePingInfo *info) {
     auto codecType = getMediaCodecType(info->metadata);
@@ -182,39 +261,11 @@ void AddressSpaceHostMediaContext::handleMediaRequest(AddressSpaceDevicePingInfo
                      static_cast<uint8_t>(codecType), static_cast<uint8_t>(op),
                      (long long)(getAddrSlot(info->metadata)));
 
-    switch (codecType) {
-        case MediaCodecType::VP8Codec:
-        case MediaCodecType::VP9Codec:
-            if (!mVpxDecoder) {
-                mVpxDecoder.reset(MediaVpxDecoder::create());
-            }
-            mVpxDecoder->handlePing(
-                    codecType, op,
-                    (uint8_t*)(mControlOps->get_host_ptr(info->phys_addr)) +
-                            offSetAddr);
-            break;
-        case MediaCodecType::H264Codec:
-            if (!mH264Decoder) {
-                mH264Decoder.reset(MediaH264Decoder::create());
-            }
-            mH264Decoder->handlePing(
-                    codecType, op,
-                    (uint8_t*)(mControlOps->get_host_ptr(info->phys_addr)) +
-                            offSetAddr);
-            break;
-        case MediaCodecType::HevcCodec:
-            if (!mHevcDecoder) {
-                mHevcDecoder.reset(MediaHevcDecoder::create());
-            }
-            mHevcDecoder->handlePing(
-                    codecType, op,
-                    (uint8_t*)(mControlOps->get_host_ptr(info->phys_addr)) +
-                            offSetAddr);
-            break;
-        default:
-            AS_DEVICE_DPRINT("codec type %d not implemented", (int)codecType);
-            break;
-    }
+    uint8_t* ptr = (uint8_t*)(mControlOps->get_host_ptr(info->phys_addr)) + offSetAddr;
+
+    std::lock_guard<std::mutex> lock(mQueueLock);
+    mRequestQueue.push({codecType, op, ptr});
+    mQueueCv.notify_one();
 }
 
 }  // namespace emulation

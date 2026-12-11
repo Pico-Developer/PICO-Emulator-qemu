@@ -22,6 +22,11 @@ android_qt_lib(
       android/skin/qt/video-player/QtVideoPlayerNotifier.cpp
       android/skin/qt/video-player/VideoInfo.cpp
       android/skin/qt/video-player/VideoPlayerWidget.cpp
+      android/skin/qt/extended-pages/pico-record-screen-page.cpp
+      android/skin/qt/extended-pages/recording-manager.cpp
+      android/skin/qt/extended-pages/pico-record-screen-page.ui
+      android/skin/qt/extended-pages/media-conversion-task.h
+      android/skin/qt/extended-pages/media-conversion-task.cpp
   DEPS aemu-ui-qt-base
        aemu::recording
        android-emu
@@ -31,3 +36,9 @@ android_qt_lib(
        Qt${QT_VERSION_MAJOR}::Widgets
        ui::gl-qt-bridge
        ui::widgets)
+
+# 公共头文件放在 UI 共享目录，仍由录屏目标生成 Manager 的 Qt 元数据。
+target_sources(
+  ext-page-recording
+  PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../aemu-ui-qt/src/android/skin/qt/extended-pages/recording-manager.h")

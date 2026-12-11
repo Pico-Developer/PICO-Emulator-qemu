@@ -111,6 +111,7 @@ SWVoiceOut *AUD_open_out (
 void AUD_close_out (QEMUSoundCard *card, SWVoiceOut *sw);
 int  AUD_write (SWVoiceOut *sw, void *pcm_buf, int size);
 int  AUD_get_buffer_size_out (SWVoiceOut *sw);
+int  AUD_is_drained_out (SWVoiceOut *sw);
 void AUD_set_active_out (SWVoiceOut *sw, int on);
 int  AUD_is_active_out (SWVoiceOut *sw);
 

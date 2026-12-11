@@ -45,16 +45,23 @@ set(NETSIM_UI_DEPENDENCIES
 )
 
 if(WINDOWS_MSVC_X86_64)
-  set(NETSIM_DEPENDENCIES
-      ${PREBUILT_ROOT}/netsim.exe>netsim.exe;${PREBUILT_ROOT}/netsimd.exe>netsimd.exe;
-  )
+  set(NETSIM_DEPENDENCIES ${PREBUILT_ROOT}/netsimd.exe>netsimd.exe;)
+  if(OPTION_PACKAGE_NETSIM)
+    list(APPEND NETSIM_DEPENDENCIES ${PREBUILT_ROOT}/netsim.exe>netsim.exe)
+    install(PROGRAMS ${PREBUILT_ROOT}/netsim.exe DESTINATION .)
+  endif()
 
-install(PROGRAMS ${PREBUILT_ROOT}/netsim.exe ${PREBUILT_ROOT}/netsimd.exe DESTINATION .)
+  install(PROGRAMS ${PREBUILT_ROOT}/netsimd.exe DESTINATION .)
 else()
-  set(NETSIM_DEPENDENCIES
-      ${PREBUILT_ROOT}/netsim>netsim;${PREBUILT_ROOT}/netsimd>netsimd;)
+  set(NETSIM_DEPENDENCIES ${PREBUILT_ROOT}/netsimd>netsimd;)
+  if(OPTION_PACKAGE_NETSIM)
+    list(APPEND NETSIM_DEPENDENCIES ${PREBUILT_ROOT}/netsim>netsim)
+    install(PROGRAMS ${PREBUILT_ROOT}/netsim DESTINATION .)
+    android_strip_prebuilt(netsim ${PREBUILT_ROOT}/netsim)
+  endif()
 
-install(PROGRAMS ${PREBUILT_ROOT}/netsim ${PREBUILT_ROOT}/netsimd DESTINATION .)
+  install(PROGRAMS ${PREBUILT_ROOT}/netsimd DESTINATION .)
+  android_strip_prebuilt(netsimd ${PREBUILT_ROOT}/netsimd)
 endif()
 
 set(PACKAGE_EXPORT NETSIM_DEPENDENCIES;NETSIM_UI_DEPENDENCIES)

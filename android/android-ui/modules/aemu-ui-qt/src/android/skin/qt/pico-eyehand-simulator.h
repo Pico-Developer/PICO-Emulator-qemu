@@ -25,6 +25,7 @@
 #pragma once
 
 #include "android/skin/qt/pico-common.h"
+#include "android/skin/qt/pico-left-right-drag.h"
 
 #include <QEvent>
 #include <QKeyEvent>
@@ -39,6 +40,11 @@ class PicoUiCommandHandle;
 class PicoEyeHandSimulator : public QObject {
     Q_OBJECT
 public:
+    enum class TwoHandedCenterMode {
+        ViewCenter,
+        MousePosition,
+    };
+
     PicoEyeHandSimulator(EmulatorQtWindow* emulatorWindow,
                          PicoUiCommandHandle* commandHandle,
                          QObject* parent);
@@ -49,21 +55,39 @@ public:
     void handleQtMouseEvent(QMouseEvent* event);
 
     void resetEyePose();
+    void resetLocalTransform();
     void forwardHomeEvent(bool down);
-
-private:
-    void onGazeRotation(const QPoint& posF);
-    void onHandPinchGesture(const QPoint& posF,
+    void onGazeRotation(const QPoint& pos,
+                        bool usePointerDepth = false,
+                        float upOffsetMeters = 0.0f,
+                        int handType = 1);
+    void onHandPinchGesture(const QPoint& pos,
                             bool down,
-                            int64_t handType = 1);  // 默认主手为右手
-    void onTwoHandedPinchGesture(const QPoint& posF, bool down);
+                            int64_t handType = 1,
+                            bool isMediapipe = false);
+    void setTwoHandedCenterMode(TwoHandedCenterMode mode);
+    TwoHandedCenterMode twoHandedCenterMode() const;
+private:
+    // Exit two-hand gesture mode and ensure any active pinch is released.
+    void exitTwoHandGestureMode();
+    // Two-hand mode is considered valid only when the chord is still pressed
+    // and the overlay is still visible.
+    bool isTwoHandGestureModeValid(Qt::KeyboardModifiers modifiers) const;
+    // Enter two-hand gesture mode and show overlay at the given mouse position.
+    void enterTwoHandGestureMode(const QPoint& mousePos);
+    void onTwoHandedPinchGesture(const QPoint& pos, bool down);
+    QPoint resolveTwoHandedCenter(const QPoint& mousePos) const;
 
 private:
     EmulatorQtWindow* mEmulatorWindow = nullptr;
     PicoUiCommandHandle* mCommandHandle = nullptr;
+    bool mIsTwoHandGestureMode = false;
+    TwoHandedCenterMode mTwoHandedCenterMode =
+            TwoHandedCenterMode::MousePosition;
 
     QPoint mLastMousePos;
-    QPoint mShowOverlayPos;
+    QPoint mTwoHandedCenterPos;
+    LeftRightDragContext mLeftRightDrag;
     EyeTrackResult mEyePose;
     HandStateResult mHandState;
 };

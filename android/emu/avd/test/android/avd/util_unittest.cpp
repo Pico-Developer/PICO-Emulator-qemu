@@ -140,6 +140,52 @@ TEST(AvdUtil, propertyFile_getInt) {
   EXPECT_EQ(19,propertyFile_getInt(&fd, "nineteen", kDefault, NULL));
 }
 
+TEST(AvdUtil, propertyFile_getUInt64) {
+  FileData fd;
+
+  const char* testFile =
+    "incremental=20260924055005\n"
+    "uint64_max=18446744073709551615\n"
+    "overflow=18446744073709551616\n"
+    "negative=-1\n"
+    "invalid=123x\n"
+    "empty=\n";
+
+  EXPECT_EQ(0, fileData_initFromMemory(&fd, testFile, strlen(testFile)));
+
+  const uint64_t kDefault = UINT64_MAX;
+  SearchResult searchResult = RESULT_FOUND;
+
+  EXPECT_EQ(UINT64_C(20260924055005),
+            propertyFile_getUInt64(&fd, "incremental", kDefault,
+                                   &searchResult));
+  EXPECT_EQ(RESULT_FOUND, searchResult);
+
+  EXPECT_EQ(UINT64_MAX,
+            propertyFile_getUInt64(&fd, "uint64_max", 0, &searchResult));
+  EXPECT_EQ(RESULT_FOUND, searchResult);
+
+  EXPECT_EQ(kDefault,
+            propertyFile_getUInt64(&fd, "overflow", kDefault, &searchResult));
+  EXPECT_EQ(RESULT_INVALID, searchResult);
+
+  EXPECT_EQ(kDefault,
+            propertyFile_getUInt64(&fd, "negative", kDefault, &searchResult));
+  EXPECT_EQ(RESULT_INVALID, searchResult);
+
+  EXPECT_EQ(kDefault,
+            propertyFile_getUInt64(&fd, "invalid", kDefault, &searchResult));
+  EXPECT_EQ(RESULT_INVALID, searchResult);
+
+  EXPECT_EQ(kDefault,
+            propertyFile_getUInt64(&fd, "empty", kDefault, &searchResult));
+  EXPECT_EQ(RESULT_INVALID, searchResult);
+
+  EXPECT_EQ(kDefault,
+            propertyFile_getUInt64(&fd, "missing", kDefault, &searchResult));
+  EXPECT_EQ(RESULT_NOT_FOUND, searchResult);
+}
+
 TEST(AvdUtil, propertyFile_getApiLevel) {
   FileData fd;
 

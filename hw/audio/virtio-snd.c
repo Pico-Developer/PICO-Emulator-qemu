@@ -26,12 +26,17 @@
 #include "hw/pci/pci.h"
 #include "intel-hda-defs.h"
 
+#ifdef _WIN32
+#define VIRTIO_SND_SNAPSHOT_VERSION 3
+#else
 #define VIRTIO_SND_SNAPSHOT_VERSION 1
+#endif
 
 #define VIRTIO_SND_QUEUE_CTL    0
 #define VIRTIO_SND_QUEUE_EVENT  1
 #define VIRTIO_SND_QUEUE_TX     2
 #define VIRTIO_SND_QUEUE_RX     3
+#define VIRTIO_SND_CTL_DEFERRED UINT32_MAX
 
 #define VIRTIO_SND_PCM_FORMAT                       S16
 #define VIRTIO_SND_PCM_NUM_MIN_CHANNELS             1
@@ -815,6 +820,7 @@ static void virtio_snd_stream_init(const unsigned stream_id,
     stream->snd = snd;
     stream->voice.raw = NULL;
     stream->host_format = VIRTIO_SND_FORMAT16_BAD;
+    stream->output_staged_descriptors = 0;
     vq_ring_buffer_init(&stream->gpcm_buf);
     pcm_ring_buffer_init(&stream->hpcm_buf);
     qemu_mutex_init(&stream->mtx);
@@ -823,6 +829,10 @@ static void virtio_snd_stream_init(const unsigned stream_id,
 
 static void virtio_snd_stream_output_irq(void* opaque);
 static void virtio_snd_stream_input_irq(void* opaque);
+#ifdef _WIN32
+static uint32_t virtio_snd_stream_get_host_extra_periods(
+    const VirtIOSoundPCMStream *stream);
+#endif
 
 static void virtio_snd_stream_start_locked(VirtIOSoundPCMStream *stream) {
     if (is_output_stream(stream)) {
@@ -834,6 +844,17 @@ static void virtio_snd_stream_start_locked(VirtIOSoundPCMStream *stream) {
     }
 
     stream->next_vq_irq_us = qemu_clock_get_us(QEMU_CLOCK_VIRTUAL_RT) + stream->period_us;
+#ifdef _WIN32
+    if (is_output_stream(stream)) {
+        timer_mod(
+            &stream->vq_irq_timer,
+            stream->next_vq_irq_us -
+                MAX(stream->period_us /
+                    virtio_snd_stream_get_host_extra_periods(
+                        stream), 1));
+        return;
+    }
+#endif
     timer_mod(&stream->vq_irq_timer, stream->next_vq_irq_us);
 }
 
@@ -841,11 +862,26 @@ static void virtio_snd_stream_stop_locked(VirtIOSoundPCMStream *stream) {
     timer_del(&stream->vq_irq_timer);
 }
 
+#ifdef _WIN32
+static uint32_t virtio_snd_stream_get_host_extra_periods(
+    const VirtIOSoundPCMStream *stream)
+{
+    return MAX(stream->n_periods / 2, 1);
+}
+#endif
+
 static size_t virtio_snd_stream_get_hpcm_capacity(const VirtIOSoundPCMStream *s) {
     ASSERT(s->n_periods > 0);
     ASSERT(s->period_frames > 0);
     ASSERT(s->host_frame_size > 0);
-    return (s->n_periods + 1) * s->period_frames * s->host_frame_size;
+#ifdef _WIN32
+    return (s->n_periods +
+            virtio_snd_stream_get_host_extra_periods(s)) *
+        s->period_frames * s->host_frame_size;
+#else
+    return (s->n_periods + 1) *
+        s->period_frames * s->host_frame_size;
+#endif
 }
 
 static bool virtio_snd_stream_prepare0_locked(VirtIOSoundPCMStream *stream) {
@@ -871,6 +907,7 @@ static bool virtio_snd_stream_prepare_locked(VirtIOSoundPCMStream *stream) {
         return false;
     }
 
+    stream->output_staged_descriptors = 0;
     ASSERT(stream->n_periods > 0);
     if (!vq_ring_buffer_alloc(&stream->gpcm_buf, stream->n_periods)) {
         virtio_snd_voice_close(stream);
@@ -923,6 +960,26 @@ static void virtio_snd_stream_unprepare_locked(VirtIOSoundPCMStream *stream) {
     pcm_ring_buffer_free(&stream->hpcm_buf);
 }
 
+static void virtio_snd_stream_cancel_pending_stop_locked(
+    VirtIOSoundPCMStream *stream)
+{
+#ifdef _WIN32
+    if (stream->output_stop_ctl) {
+        VirtQueueElement *e = stream->output_stop_ctl;
+
+        stream->output_stop_ctl = NULL;
+        stream->output_stop_pending = false;
+        vq_consume_element(
+            stream->snd->ctl_vq, e,
+            el_send_status(e, VIRTIO_SND_S_IO_ERR));
+        virtio_notify(
+            &stream->snd->parent, stream->snd->ctl_vq);
+    }
+#else
+    (void)stream;
+#endif
+}
+
 static void virtio_snd_stream_enable(VirtIOSoundPCMStream *stream) {
     qemu_mutex_lock(&stream->mtx);
     switch (stream->state) {
@@ -944,6 +1001,7 @@ static void virtio_snd_stream_enable(VirtIOSoundPCMStream *stream) {
 
 static void virtio_snd_stream_disable(VirtIOSoundPCMStream *stream) {
     qemu_mutex_lock(&stream->mtx);
+    virtio_snd_stream_cancel_pending_stop_locked(stream);
     switch (stream->state) {
     case VIRTIO_PCM_STREAM_STATE_RUNNING:
         virtio_snd_stream_stop_locked(stream);
@@ -1491,19 +1549,19 @@ static int convert_channels(const int16_t *buffer_in, const int in_sz,
     }
 }
 
-static bool virtio_snd_stream_gpcm_to_hpcm_locked(VirtIOSoundPCMStream *stream) {
+#ifdef _WIN32
+static bool virtio_snd_stream_stage_output_locked(
+    VirtIOSoundPCMStream *stream, VirtQueueElement *e)
+{
     const int host_fs = stream->host_frame_size;
     ASSERT(host_fs > 0);
     const int period_frames = stream->period_frames;
     ASSERT(period_frames > 0);
+    const int hsize_total = period_frames * host_fs;
 
-    if (stream->hpcm_buf.size >= (stream->n_periods * period_frames * host_fs)) {
+    if (stream->hpcm_buf.capacity - stream->hpcm_buf.size <
+        hsize_total) {
         return false;
-    }
-
-    VirtIOSoundVqRingBufferItem *item = vq_ring_buffer_top(&stream->gpcm_buf);
-    if (!item) {
-        return FAILURE(false);
     }
 
     const int guest_fs = stream->guest_frame_size;
@@ -1511,11 +1569,10 @@ static bool virtio_snd_stream_gpcm_to_hpcm_locked(VirtIOSoundPCMStream *stream) 
     int16_t scratch[AUD_SCRATCH_SIZE];
     const int max_dst_chunk_size = sizeof(scratch) / guest_fs * host_fs;
 
-    VirtQueueElement *const e = item->el;
     ASSERT(e != NULL);
 
     int pos = sizeof(struct virtio_snd_pcm_xfer);
-    int hsize = period_frames * host_fs;
+    int hsize = hsize_total;
     ASSERT(hsize > 0);
     while (hsize > 0) {
         int dst_sz;
@@ -1532,7 +1589,23 @@ static bool virtio_snd_stream_gpcm_to_hpcm_locked(VirtIOSoundPCMStream *stream) 
         pos += src_sz;
         hsize -= dst_sz;
     }
+    return true;
+}
 
+static bool virtio_snd_stream_complete_output_locked(
+    VirtIOSoundPCMStream *stream)
+{
+    const int host_fs = stream->host_frame_size;
+    const int guest_fs = stream->guest_frame_size;
+    VirtIOSoundVqRingBufferItem *item =
+        vq_ring_buffer_top(&stream->gpcm_buf);
+    VirtQueueElement *e;
+
+    if (!item) {
+        return false;
+    }
+    e = item->el;
+    ASSERT(e != NULL);
     vq_consume_element(
         stream->snd->tx_vq, e,
         el_send_pcm_status(e, 0, VIRTIO_SND_S_OK,
@@ -1540,6 +1613,128 @@ static bool virtio_snd_stream_gpcm_to_hpcm_locked(VirtIOSoundPCMStream *stream) 
     vq_ring_buffer_pop(&stream->gpcm_buf);
     return true;
 }
+
+static bool virtio_snd_stream_gpcm_to_hpcm_locked(
+    VirtIOSoundPCMStream *stream)
+{
+    const uint32_t period_bytes =
+        stream->period_frames * stream->host_frame_size;
+    bool completed;
+
+    ASSERT(stream->output_staged_descriptors <=
+           stream->gpcm_buf.size);
+    if (stream->output_staged_descriptors) {
+        completed =
+            virtio_snd_stream_complete_output_locked(stream);
+        if (completed) {
+            --stream->output_staged_descriptors;
+        }
+        return completed;
+    }
+    if (stream->hpcm_buf.capacity - stream->hpcm_buf.size <
+        period_bytes) {
+        return false;
+    }
+    VirtIOSoundVqRingBufferItem *item =
+        vq_ring_buffer_top(&stream->gpcm_buf);
+
+    if (!item ||
+        !virtio_snd_stream_stage_output_locked(
+            stream, item->el)) {
+        return false;
+    }
+    completed =
+        virtio_snd_stream_complete_output_locked(stream);
+    return completed;
+}
+#else
+static bool virtio_snd_stream_gpcm_to_hpcm_locked(
+    VirtIOSoundPCMStream *stream)
+{
+    const int host_fs = stream->host_frame_size;
+    const int period_frames = stream->period_frames;
+    VirtIOSoundVqRingBufferItem *item;
+    const int guest_fs = stream->guest_frame_size;
+    int16_t scratch[AUD_SCRATCH_SIZE];
+    const int max_dst_chunk_size =
+        sizeof(scratch) / guest_fs * host_fs;
+    VirtQueueElement *e;
+    int pos;
+    int hsize;
+
+    ASSERT(host_fs > 0);
+    ASSERT(period_frames > 0);
+    if (stream->hpcm_buf.size >=
+        stream->n_periods * period_frames * host_fs) {
+        return false;
+    }
+    item = vq_ring_buffer_top(&stream->gpcm_buf);
+    if (!item) {
+        return FAILURE(false);
+    }
+    ASSERT(guest_fs > 0);
+    e = item->el;
+    ASSERT(e != NULL);
+    pos = sizeof(struct virtio_snd_pcm_xfer);
+    hsize = period_frames * host_fs;
+    ASSERT(hsize > 0);
+    while (hsize > 0) {
+        int dst_sz;
+        void *dst = pcm_ring_buffer_get_produce_chunk(
+            &stream->hpcm_buf, hsize, &dst_sz);
+        int src_sz;
+
+        ASSERT(dst != NULL);
+        dst_sz = MIN(dst_sz, max_dst_chunk_size);
+        ASSERT(dst_sz > 0);
+        src_sz = dst_sz / host_fs * guest_fs;
+        ASSERT(src_sz > 0);
+        iov_to_buf(
+            e->out_sg, e->out_num, pos, scratch, src_sz);
+        convert_channels(
+            scratch, src_sz, guest_fs, host_fs,
+            (int16_t *)dst);
+        pcm_ring_buffer_produce(&stream->hpcm_buf, dst_sz);
+        pos += src_sz;
+        hsize -= dst_sz;
+    }
+    vq_consume_element(
+        stream->snd->tx_vq, e,
+        el_send_pcm_status(
+            e, 0, VIRTIO_SND_S_OK,
+            stream->hpcm_buf.size / host_fs * guest_fs));
+    vq_ring_buffer_pop(&stream->gpcm_buf);
+    return true;
+}
+#endif
+
+#ifdef _WIN32
+static void virtio_snd_stream_prefill_output_locked(
+    VirtIOSoundPCMStream *stream)
+{
+    uint32_t periods = 0;
+    uint32_t target_periods =
+        virtio_snd_stream_get_host_extra_periods(stream);
+
+    while (periods < target_periods &&
+           virtio_snd_stream_gpcm_to_hpcm_locked(stream)) {
+        ++periods;
+    }
+    if (!periods) {
+        return;
+    }
+    virtio_notify(&stream->snd->parent, stream->snd->tx_vq);
+}
+#endif
+
+#ifdef _WIN32
+static bool
+virtio_snd_stream_finish_output_descriptors_locked(
+    VirtIOSoundPCMStream *stream);
+static void
+virtio_snd_stream_progress_pending_stop_locked(
+    VirtIOSoundPCMStream *stream);
+#endif
 
 static void stream_out_cb_locked(VirtIOSoundPCMStream *stream, int avail) {
     ASSERT(avail > 0);
@@ -1549,7 +1744,12 @@ static void stream_out_cb_locked(VirtIOSoundPCMStream *stream, int avail) {
     ASSERT(host_fs > 0);
     ASSERT((avail % host_fs) == 0);
     ASSERT(stream->period_frames > 0);
-    int min_write_sz = MIN(avail, MAX(stream->period_frames / 16, 4) * host_fs);
+#ifdef _WIN32
+    if (stream->state != VIRTIO_PCM_STREAM_STATE_RUNNING &&
+        !stream->output_stop_pending) {
+        return;
+    }
+#endif
 
     while (avail > 0) {
         int size;
@@ -1562,49 +1762,182 @@ static void stream_out_cb_locked(VirtIOSoundPCMStream *stream, int avail) {
                 ASSERT((written_sz % host_fs) == 0);
                 pcm_ring_buffer_consume(&stream->hpcm_buf, written_sz);
                 avail -= written_sz;
-                min_write_sz -= written_sz;
             } else {
                 return;
             }
         } else {
             ASSERT(stream->hpcm_buf.size == 0);
-            if (min_write_sz > 0) {
-                int16_t scratch[AUD_SCRATCH_SIZE];
-                DPRINTF("inserting %d frames of silence, state=%s",
-                        min_write_sz / host_fs, stream_state_str(stream->state));
-
-                // Insert `min_write_sz` bytes of silence.
-                fill_silence(scratch, MIN(sizeof(scratch), min_write_sz));
-                do {
-                    const int to_write_sz =
-                        MIN(sizeof(scratch), min_write_sz) / host_fs * host_fs;
-                    const int written_sz = AUD_write(voice, scratch, to_write_sz);
-                    if (written_sz > 0) {
-                        ASSERT((written_sz % host_fs) == 0);
-                        min_write_sz -= written_sz;
-                    } else {
-                        return;
-                    }
-                } while (min_write_sz > 0);
-            }
             break;
         }
     }
+#ifdef _WIN32
+    if (stream->output_stop_pending) {
+        virtio_snd_stream_progress_pending_stop_locked(
+            stream);
+    }
+#endif
 }
+
+#ifdef _WIN32
+static size_t virtio_snd_stream_flush_hpcm_output_locked(
+    VirtIOSoundPCMStream *stream)
+{
+    size_t total = 0;
+
+    while (stream->hpcm_buf.size > 0) {
+        int size;
+        void *data = pcm_ring_buffer_get_consume_chunk(
+            &stream->hpcm_buf, &size);
+        int written;
+
+        if (size <= 0) {
+            break;
+        }
+        written = AUD_write(stream->voice.out, data, size);
+        if (written <= 0) {
+            break;
+        }
+        pcm_ring_buffer_consume(&stream->hpcm_buf, written);
+        total += written;
+    }
+    return total;
+}
+
+static bool
+virtio_snd_stream_finish_output_descriptors_locked(
+    VirtIOSoundPCMStream *stream)
+{
+    bool completed = false;
+
+    while (stream->gpcm_buf.size) {
+        if (!virtio_snd_stream_gpcm_to_hpcm_locked(stream)) {
+            break;
+        }
+        completed = true;
+    }
+    if (completed) {
+        virtio_notify(
+            &stream->snd->parent, stream->snd->tx_vq);
+    }
+    return completed;
+}
+
+static void
+virtio_snd_stream_complete_pending_stop_locked(
+    VirtIOSoundPCMStream *stream)
+{
+    VirtQueueElement *e;
+
+    if (!stream->output_stop_pending ||
+        stream->gpcm_buf.size ||
+        stream->hpcm_buf.size) {
+        return;
+    }
+    if (AUD_is_active_out(stream->voice.out)) {
+        AUD_set_active_out(stream->voice.out, 0);
+        return;
+    }
+    if (!AUD_is_drained_out(stream->voice.out)) {
+        return;
+    }
+    e = stream->output_stop_ctl;
+    ASSERT(e != NULL);
+    virtio_snd_stream_stop_locked(stream);
+    stream->output_stop_ctl = NULL;
+    stream->output_stop_pending = false;
+    stream->state = VIRTIO_PCM_STREAM_STATE_PREPARED;
+    vq_consume_element(
+        stream->snd->ctl_vq, e,
+        el_send_status(e, VIRTIO_SND_S_OK));
+    virtio_notify(
+        &stream->snd->parent, stream->snd->ctl_vq);
+}
+
+static void
+virtio_snd_stream_progress_pending_stop_locked(
+    VirtIOSoundPCMStream *stream)
+{
+    uint32_t old_gpcm_size;
+    uint32_t old_hpcm_size;
+
+    do {
+        old_gpcm_size = stream->gpcm_buf.size;
+        old_hpcm_size = stream->hpcm_buf.size;
+        virtio_snd_stream_finish_output_descriptors_locked(
+            stream);
+        virtio_snd_stream_flush_hpcm_output_locked(stream);
+    } while (old_gpcm_size != stream->gpcm_buf.size ||
+             old_hpcm_size != stream->hpcm_buf.size);
+    virtio_snd_stream_complete_pending_stop_locked(stream);
+}
+#endif
 
 static void virtio_snd_stream_output_irq(void *opaque) {
     VirtIOSoundPCMStream *stream = (VirtIOSoundPCMStream *)opaque;
 
     qemu_mutex_lock(&stream->mtx);
     if (stream->state == VIRTIO_PCM_STREAM_STATE_RUNNING) {
+#ifdef _WIN32
+        bool need_notify = false;
+        bool retry_pending = false;
+        const int64_t now_us =
+            qemu_clock_get_us(QEMU_CLOCK_VIRTUAL_RT);
+
+        do {
+            if (virtio_snd_stream_gpcm_to_hpcm_locked(stream)) {
+                stream->next_vq_irq_us += stream->period_us;
+                need_notify = true;
+            } else {
+                const int64_t retry_us =
+                    MAX(
+                        stream->period_us /
+                            virtio_snd_stream_get_host_extra_periods(
+                                stream),
+                        1);
+
+                stream->next_vq_irq_us = now_us + retry_us;
+                retry_pending = true;
+                break;
+            }
+        } while (stream->next_vq_irq_us <= now_us);
+
+        if (need_notify) {
+            virtio_notify(
+                &stream->snd->parent, stream->snd->tx_vq);
+        }
+#else
         if (virtio_snd_stream_gpcm_to_hpcm_locked(stream)) {
             stream->next_vq_irq_us += stream->period_us;
             virtio_notify(&stream->snd->parent, stream->snd->tx_vq);
         } else {
             stream->next_vq_irq_us += (stream->period_us / 4);
         }
-
+#endif
+#ifdef _WIN32
+        if (stream->output_stop_pending) {
+            virtio_snd_stream_progress_pending_stop_locked(
+                stream);
+            if (stream->state !=
+                    VIRTIO_PCM_STREAM_STATE_RUNNING) {
+                qemu_mutex_unlock(&stream->mtx);
+                return;
+            }
+        }
+        if (!retry_pending) {
+            timer_mod(
+                &stream->vq_irq_timer,
+                stream->next_vq_irq_us -
+                    MAX(stream->period_us /
+                        virtio_snd_stream_get_host_extra_periods(
+                            stream), 1));
+        } else {
+            timer_mod(
+                &stream->vq_irq_timer,
+                stream->next_vq_irq_us);
+        }
+#else
         timer_mod(&stream->vq_irq_timer, stream->next_vq_irq_us);
+#endif
     }
     qemu_mutex_unlock(&stream->mtx);
 }
@@ -1616,6 +1949,21 @@ static void stream_out_cb(void *opaque, int avail) {
     stream_out_cb_locked(stream, avail);
     qemu_mutex_unlock(&stream->mtx);
 }
+
+#ifdef _WIN32
+static void virtio_snd_log_tx_io_error(
+    const VirtIOSoundPCMStream *stream, const char *reason)
+{
+    fprintf(
+        stderr,
+        "virtio-snd: tx-io-error stream=%u reason=%s state=%u"
+        " gpcm=%u/%u hpcm=%u/%u period_frames=%u\n",
+        stream->id, reason, stream->state,
+        stream->gpcm_buf.size, stream->gpcm_buf.capacity,
+        stream->hpcm_buf.size, stream->hpcm_buf.capacity,
+        stream->period_frames);
+}
+#endif
 
 static bool virtio_snd_process_tx(VirtQueue *vq, VirtQueueElement *e, VirtIOSound *snd) {
     const size_t req_size = iov_size(e->out_sg, e->out_num);
@@ -1639,13 +1987,41 @@ static bool virtio_snd_process_tx(VirtQueue *vq, VirtQueueElement *e, VirtIOSoun
     qemu_mutex_lock(&stream->mtx);
     if (stream->state < VIRTIO_PCM_STREAM_STATE_PREPARED) {
         DPRINTF("stream_id=%u, state=%u", xfer.stream_id, stream->state);
+#ifdef _WIN32
+        virtio_snd_log_tx_io_error(stream, "stream-state");
+#endif
         status = VIRTIO_SND_S_IO_ERR;
     } else {
         VirtIOSoundVqRingBufferItem item;
+
         item.el = e;
+#ifdef _WIN32
+        bool staged = false;
+
+        if (stream->gpcm_buf.size >=
+                stream->gpcm_buf.capacity) {
+            virtio_snd_log_tx_io_error(stream, "gpcm-full");
+            status = VIRTIO_SND_S_IO_ERR;
+        } else {
+            if (stream->output_staged_descriptors ==
+                    stream->gpcm_buf.size) {
+                staged =
+                    virtio_snd_stream_stage_output_locked(
+                        stream, e);
+            }
+            if (!vq_ring_buffer_push(
+                    &stream->gpcm_buf, &item)) {
+                ABORT("vq_ring_buffer_push");
+            }
+            if (staged) {
+                ++stream->output_staged_descriptors;
+            }
+        }
+#else
         if (!vq_ring_buffer_push(&stream->gpcm_buf, &item)) {
             ABORT("vq_ring_buffer_push");
         }
+#endif
     }
     qemu_mutex_unlock(&stream->mtx);
 
@@ -1894,15 +2270,23 @@ virtio_snd_process_ctl_pcm_start_impl(unsigned stream_id, VirtIOSound* snd) {
         return FAILURE(VIRTIO_SND_S_BAD_MSG);
     }
 
-    virtio_snd_stream_start_locked(stream);
     stream->state = VIRTIO_PCM_STREAM_STATE_RUNNING;
+#ifdef _WIN32
+    if (is_output_stream(stream)) {
+        virtio_snd_stream_prefill_output_locked(stream);
+    }
+#endif
+    virtio_snd_stream_start_locked(stream);
 
     qemu_mutex_unlock(&stream->mtx);
     return VIRTIO_SND_S_OK;
 }
 
 static uint32_t
-virtio_snd_process_ctl_pcm_stop_impl(unsigned stream_id, VirtIOSound* snd) {
+virtio_snd_process_ctl_pcm_stop_impl(
+    unsigned stream_id, VirtIOSound* snd,
+    VirtQueueElement *ctl_element)
+{
     DPRINTF("stream_id=%u", stream_id);
     if (stream_id >= VIRTIO_SND_NUM_PCM_STREAMS) {
         return FAILURE(VIRTIO_SND_S_BAD_MSG);
@@ -1916,7 +2300,22 @@ virtio_snd_process_ctl_pcm_stop_impl(unsigned stream_id, VirtIOSound* snd) {
         qemu_mutex_unlock(&stream->mtx);
         return FAILURE(VIRTIO_SND_S_BAD_MSG);
     }
+#ifdef _WIN32
+    if (stream->output_stop_pending) {
+        qemu_mutex_unlock(&stream->mtx);
+        return FAILURE(VIRTIO_SND_S_BAD_MSG);
+    }
+#endif
 
+#ifdef _WIN32
+    if (is_output_stream(stream)) {
+        stream->output_stop_pending = true;
+        stream->output_stop_ctl = ctl_element;
+        virtio_snd_stream_progress_pending_stop_locked(stream);
+        qemu_mutex_unlock(&stream->mtx);
+        return VIRTIO_SND_CTL_DEFERRED;
+    }
+#endif
     virtio_snd_stream_stop_locked(stream);
     stream->state = VIRTIO_PCM_STREAM_STATE_PREPARED;
 
@@ -1956,7 +2355,12 @@ static size_t
 virtio_snd_process_ctl_pcm_stop(VirtQueueElement *e,
                                 const struct virtio_snd_pcm_hdr* req,
                                 VirtIOSound* snd) {
-    return el_send_status(e, virtio_snd_process_ctl_pcm_stop_impl(req->stream_id, snd));
+    uint32_t status =
+        virtio_snd_process_ctl_pcm_stop_impl(
+            req->stream_id, snd, e);
+
+    return status == VIRTIO_SND_CTL_DEFERRED ?
+        SIZE_MAX : el_send_status(e, status);
 }
 
 static size_t
@@ -2022,8 +2426,13 @@ static void virtio_snd_handle_ctl(VirtIODevice *vdev, VirtQueue *vq) {
     while (true) {
         VirtQueueElement *e = (VirtQueueElement *)virtqueue_pop(vq, sizeof(VirtQueueElement));
         if (e) {
-            vq_consume_element(vq, e, virtio_snd_process_ctl(e, snd));
-            need_notify = true;
+            size_t response_size =
+                virtio_snd_process_ctl(e, snd);
+
+            if (response_size != SIZE_MAX) {
+                vq_consume_element(vq, e, response_size);
+                need_notify = true;
+            }
         } else {
             break;
         }
@@ -2215,15 +2624,30 @@ static void virtio_snd_save_stream(QEMUFile *f, const VirtIOSound *snd,
         qemu_put_be16(f, stream->guest_format);
         qemu_put_be16(f, stream->period_frames);
         qemu_put_byte(f, stream->n_periods);
+#ifdef _WIN32
+        qemu_put_byte(
+            f, stream->output_staged_descriptors);
+        qemu_put_byte(f, stream->output_stop_pending);
+#endif
         if (stream->state >= VIRTIO_PCM_STREAM_STATE_PREPARED) {
             vq_ring_buffer_save(&stream->gpcm_buf, f);
             pcm_ring_buffer_save(&stream->hpcm_buf, f, stream->host_frame_size);
+#ifdef _WIN32
+            if (stream->output_stop_pending) {
+                ASSERT(stream->output_stop_ctl != NULL);
+                qemu_put_virtqueue_element(
+                    f, stream->output_stop_ctl);
+            }
+#endif
         }
     }
 }
 
-static int virtio_snd_load_stream(QEMUFile *f, VirtIOSound *snd,
-                                  VirtIOSoundPCMStream *stream) {
+static int virtio_snd_load_stream(
+    QEMUFile *f, VirtIOSound *snd,
+    VirtIOSoundPCMStream *stream,
+    unsigned snapshot_version)
+{
     stream->state = qemu_get_byte(f);
     DPRINTF("stream=%p state=%u", stream, stream->state);
 
@@ -2244,6 +2668,30 @@ static int virtio_snd_load_stream(QEMUFile *f, VirtIOSound *snd,
         if (!stream->n_periods) {
             return FAILURE(-EINVAL);
         }
+        if (snapshot_version >= 2) {
+            stream->output_staged_descriptors =
+                qemu_get_byte(f);
+            if ((snapshot_version == 2 &&
+                 stream->output_staged_descriptors > 1) ||
+                stream->output_staged_descriptors >
+                    stream->n_periods) {
+                return FAILURE(-EINVAL);
+            }
+            stream->output_stop_pending =
+                qemu_get_byte(f);
+            if (stream->output_stop_pending > 1) {
+                return FAILURE(-EINVAL);
+            }
+            if (stream->output_stop_pending &&
+                (!is_output_stream(stream) ||
+                 stream->state !=
+                     VIRTIO_PCM_STREAM_STATE_RUNNING)) {
+                return FAILURE(-EINVAL);
+            }
+        } else {
+            stream->output_staged_descriptors = 0;
+            stream->output_stop_pending = false;
+        }
 
         DPRINTF("stream=%p guest_format=%04X period_frames=%u n_periods=%u",
                 stream, stream->guest_format, stream->period_frames, stream->n_periods);
@@ -2252,8 +2700,28 @@ static int virtio_snd_load_stream(QEMUFile *f, VirtIOSound *snd,
             int r;
             r = vq_ring_buffer_load(&stream->gpcm_buf, &snd->parent, f, stream->n_periods);
             if (r) { return r; }
+            if (snapshot_version == 2 &&
+                stream->output_staged_descriptors) {
+                stream->output_staged_descriptors =
+                    stream->gpcm_buf.size;
+            }
+            if (stream->output_staged_descriptors >
+                stream->gpcm_buf.size) {
+                return FAILURE(-EINVAL);
+            }
             r = pcm_ring_buffer_load(&stream->hpcm_buf, f);
             if (r) { return r; }
+            if (stream->output_stop_pending) {
+                stream->output_stop_ctl =
+                    qemu_get_virtqueue_element(
+                        &snd->parent, f,
+                        sizeof(VirtQueueElement));
+                if (!stream->output_stop_ctl) {
+                    return FAILURE(-EINVAL);
+                }
+            }
+        } else if (stream->output_stop_pending) {
+            return FAILURE(-EINVAL);
         }
     }
 
@@ -2280,6 +2748,11 @@ static int virtio_snd_post_load_stream(VirtIOSound *snd,
     }
 
     virtio_snd_stream_start_locked(stream);
+#ifdef _WIN32
+    if (stream->output_stop_pending) {
+        virtio_snd_stream_progress_pending_stop_locked(stream);
+    }
+#endif
 
     return 0;
 }
@@ -2294,12 +2767,36 @@ static void virtio_snd_pre_load(VirtIOSound *snd) {
 
 static int virtio_snd_load_impl_v1(VirtIOSound *snd, QEMUFile *f) {
     for (unsigned i = 0; i < VIRTIO_SND_NUM_PCM_STREAMS; ++i) {
-        int r = virtio_snd_load_stream(f, snd, &snd->streams[i]);
+        int r = virtio_snd_load_stream(
+            f, snd, &snd->streams[i], 1);
         if (r) { return r; }
     }
 
     return 0;
 }
+
+#ifdef _WIN32
+static int virtio_snd_load_impl_v2(VirtIOSound *snd, QEMUFile *f) {
+    for (unsigned i = 0; i < VIRTIO_SND_NUM_PCM_STREAMS; ++i) {
+        int r = virtio_snd_load_stream(
+            f, snd, &snd->streams[i], 2);
+        if (r) { return r; }
+    }
+
+    return 0;
+}
+
+static int virtio_snd_load_impl_v3(VirtIOSound *snd, QEMUFile *f) {
+    for (unsigned i = 0; i < VIRTIO_SND_NUM_PCM_STREAMS; ++i) {
+        int r = virtio_snd_load_stream(
+            f, snd, &snd->streams[i], 3);
+        if (r) { return r; }
+    }
+
+    return 0;
+}
+
+#endif
 
 static int virtio_snd_load_impl(VirtIOSound *snd, QEMUFile *f) {
     const unsigned snapshot_version = qemu_get_be16(f);
@@ -2307,6 +2804,12 @@ static int virtio_snd_load_impl(VirtIOSound *snd, QEMUFile *f) {
     switch (snapshot_version) {
     case 1:
         return virtio_snd_load_impl_v1(snd, f);
+#ifdef _WIN32
+    case 2:
+        return virtio_snd_load_impl_v2(snd, f);
+    case 3:
+        return virtio_snd_load_impl_v3(snd, f);
+#endif
 
     default:
         return FAILURE(-EINVAL);

@@ -82,7 +82,7 @@ message AvdInfo {
 
     // for both
     int32 api_level = 17;
-    int32 incremental_version = 18;
+    uint64 incremental_version = 18;
 
     // For preview releases where we don't know the exact API level this flag
     // indicates that at least we know it's M+ (for some code that needs to

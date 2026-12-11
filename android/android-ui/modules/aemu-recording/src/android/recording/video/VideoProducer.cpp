@@ -14,13 +14,14 @@
 
 #include "android/recording/video/VideoProducer.h"
 
-#include <assert.h>                                       // for assert
-#include <cstdint>                                        // for uint8_t
-#include <functional>                                     // for __base, fun...
-#include <memory>                                         // for unique_ptr
-#include <new>                                            // for operator new
-#include <utility>                                        // for move
-#include <vector>                                         // for vector
+#include <assert.h>  // for assert
+#include <algorithm>  // for transform
+#include <cstdint>     // for uint8_t
+#include <functional>  // for __base, fun...
+#include <memory>      // for unique_ptr
+#include <new>         // for operator new
+#include <utility>     // for move
+#include <vector>      // for vector
 
 #include "host-common/hw-config.h"
 #include "host-common/hw-lcd.h"
@@ -65,8 +66,13 @@ public:
                   uint32_t fbHeight,
                   uint8_t fps,
                   uint32_t displayId,
-                  const QAndroidDisplayAgent* dpyAgent)
-        : mFbWidth(fbWidth), mFbHeight(fbHeight), mFps(fps), mDisplayId(displayId) {
+                  const QAndroidDisplayAgent* dpyAgent,
+                  bool captureCursor)
+        : mFbWidth(fbWidth),
+          mFbHeight(fbHeight),
+          mFps(fps),
+          mCaptureCursor(captureCursor),
+          mDisplayId(displayId) {
         mTimeDeltaMs = 1000 / mFps;
         // Is |dpyAgent| was supplied, then assume we are in guest mode.
         if (dpyAgent) {
@@ -154,7 +160,7 @@ bool getDisplayWidthHeightRotation(int displayId, uint32_t* displayWidth, uint32
         }
     }
     // TODO handle legacy resizable
-
+    mLastScreenshotDisplayId = (uint32_t)displayId;
     getDisplayWidthHeightRotation(displayId, &effectiveW, &effectiveH, &desiredRotation);
     mEffectiveWidth = effectiveW;
     mEffectiveHeight = effectiveH;
@@ -236,6 +242,124 @@ bool getDisplayWidthHeightRotation(int displayId, uint32_t* displayWidth, uint32
     }
 
 private:
+    static inline void alphaBlendRGBA(uint8_t* dstRgba,
+                                      uint8_t srcR,
+                                      uint8_t srcG,
+                                      uint8_t srcB,
+                                      uint8_t srcA) {
+        const uint32_t a = srcA;
+        const uint32_t ia = 255 - a;
+
+        dstRgba[0] = (uint8_t)((srcR * a + dstRgba[0] * ia + 127) / 255);
+        dstRgba[1] = (uint8_t)((srcG * a + dstRgba[1] * ia + 127) / 255);
+        dstRgba[2] = (uint8_t)((srcB * a + dstRgba[2] * ia + 127) / 255);
+        dstRgba[3] = 255;
+    }
+
+    static void overlayCursorRGBA8888(uint8_t* frameRgba,
+                                      uint32_t frameW,
+                                      uint32_t frameH,
+                                      const ScreenRecorderCursorImage& cursor,
+                                      int hotspotX,
+                                      int hotspotY,
+                                      int cursorX,
+                                      int cursorY) {
+        if (!frameRgba || frameW == 0 || frameH == 0) {
+            return;
+        }
+        if (!cursor.rgba || cursor.width == 0 || cursor.height == 0) {
+            return;
+        }
+
+        const uint32_t cursorStride =
+                cursor.strideBytes ? cursor.strideBytes : cursor.width * 4;
+        if (cursorStride < cursor.width * 4) {
+            return;
+        }
+
+        const int dstLeft = cursorX - hotspotX;
+        const int dstTop = cursorY - hotspotY;
+
+        const int startX = std::max(0, dstLeft);
+        const int startY = std::max(0, dstTop);
+        const int endX = std::min<int>(frameW, dstLeft + (int)cursor.width);
+        const int endY = std::min<int>(frameH, dstTop + (int)cursor.height);
+
+        if (startX >= endX || startY >= endY) {
+            return;
+        }
+
+        const uint32_t frameStride = frameW * 4;
+        const int copyWidthPx = endX - startX;
+
+        const uint8_t* srcRow = cursor.rgba +
+                                (uint64_t)(startY - dstTop) * cursorStride +
+                                (uint64_t)(startX - dstLeft) * 4;
+
+        uint8_t* dstRow = frameRgba + (uint64_t)startY * frameStride +
+                          (uint64_t)startX * 4;
+
+        for (int y = startY; y < endY; ++y) {
+            const uint8_t* src = srcRow;
+            uint8_t* dst = dstRow;
+
+            for (int i = 0; i < copyWidthPx; ++i) {
+                const uint8_t a = src[3];
+                if (a == 255) {
+                    memcpy(dst, src, 4);
+                } else if (a != 0) {
+                    alphaBlendRGBA(dst, src[0], src[1], src[2], a);
+                }
+                src += 4;
+                dst += 4;
+            }
+
+            srcRow += cursorStride;
+            dstRow += frameStride;
+        }
+    }
+
+    void maybeOverlayCursor(Frame* frame) {
+        if (!mCaptureCursor || !frame) {
+            return;
+        }
+        if (frame->format.videoFormat != VideoFormat::RGBA8888) {
+            return;
+        }
+        if (frame->width == 0 || frame->height == 0) {
+            return;
+        }
+        if (frame->dataVec.size() < (size_t)frame->width * frame->height * 4) {
+            return;
+        }
+
+        int x = -1;
+        int y = -1;
+        int buttonsState = 0;
+        int displayId = -1;
+        if (!screen_recorder_get_cursor_state(&x, &y, &buttonsState,
+                                              &displayId)) {
+            return;
+        }
+        if (displayId != (int)mLastFrameDisplayId) {
+            return;
+        }
+
+        ScreenRecorderCursorImage normal{};
+        ScreenRecorderCursorImage pressed{};
+        if (!screen_recorder_get_cursor_images(&normal, &pressed)) {
+            return;
+        }
+
+        const bool isPressed = (buttonsState & 1) != 0;
+        const ScreenRecorderCursorImage& img =
+                (isPressed && pressed.rgba) ? pressed : normal;
+
+        overlayCursorRGBA8888(frame->dataVec.data(), frame->width,
+                              frame->height, img, (int)img.hotspotX,
+                              (int)img.hotspotY, x, y);
+    }
+
     // Helper to send frames at the user-specified FPS
     void sendFramesWorker() {
         int i = 0;
@@ -263,18 +387,23 @@ private:
                     frame->width = mEffectiveWidth;
                     frame->height = mEffectiveHeight;
                     frame->dataVec.swap(mPixels);
+                    mLastFrameDisplayId = mLastScreenshotDisplayId;
                     gotFrame = true;
                 }
             } else {
                 auto f = mGuestReadbackWorker->getFrame();
                 if (f) {
+                    frame->width = mFbWidth;
+                    frame->height = mFbHeight;
                     frame->dataVec.assign(f->dataVec.begin(), f->dataVec.end());
+                    mLastFrameDisplayId = mDisplayId;
                     gotFrame = true;
                 }
             }
 
             if (gotFrame) {
                 D("sending video frame %d", i++);
+                maybeOverlayCursor(&*frame);
                 mDataQueue.send(std::move(*frame));
             } else {
                 mFreeQueue.send(std::move(*frame));
@@ -318,9 +447,12 @@ private:
     uint32_t mFbHeight = 0;
     uint32_t mTimeDeltaMs = 0;
     uint32_t mDisplayId = 0;
+    uint32_t mLastScreenshotDisplayId = 0;
+    uint32_t mLastFrameDisplayId = 0;
     uint8_t mFps = 0;
     uint8_t mTimeLimitSecs = 0;
     bool mIsGuestMode = false;
+    bool mCaptureCursor = false;
     std::vector<uint8_t> mPixels;
 
     // mDataQueue contains filled video frames and mFreeQueue has available
@@ -350,9 +482,10 @@ std::unique_ptr<Producer> createVideoProducer(
         uint32_t fbHeight,
         uint8_t fps,
         uint32_t displayId,
-        const QAndroidDisplayAgent* dpyAgent) {
-    return std::unique_ptr<Producer>(
-            new VideoProducer(fbWidth, fbHeight, fps, displayId, dpyAgent));
+        const QAndroidDisplayAgent* dpyAgent,
+        bool captureCursor) {
+    return std::unique_ptr<Producer>(new VideoProducer(
+            fbWidth, fbHeight, fps, displayId, dpyAgent, captureCursor));
 }
 
 }  // namespace recording

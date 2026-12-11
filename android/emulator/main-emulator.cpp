@@ -25,13 +25,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <iostream>
-#include <optional>
 #include <sstream>
 #include <streambuf>
 #include <string_view>
-#include <unordered_map>
 #include <vector>
 
 #ifdef _MSC_VER
@@ -89,6 +86,9 @@
 #endif  // __linux__
 
 #ifdef _WIN32
+#include "aemu/base/system/Win32UnicodeString.h"
+
+#include <shellapi.h>
 #include <windows.h>
 #endif
 
@@ -290,7 +290,29 @@ static void delete_adbCmds_at(const char* content) {
     }
 }
 
-static bool checkOsVersion() {
+static void delete_wipe_data(const char* avdName,
+                             const char* androidOut) {
+    if (avdName) {
+        char* avd_folder = path_getAvdContentPath(avdName);
+        if (avd_folder) {
+            clean_up_avd_contents_except_config_ini(avd_folder);
+            delete_snapshots_at(avd_folder);
+            delete_adbCmds_at(avd_folder);
+            free(avd_folder);
+        }
+    } else if (androidOut) {
+        clean_up_android_out(androidOut);
+        delete_snapshots_at(androidOut);
+    }
+}
+
+struct OsVersionErrorInfo {
+    std::string logMessage;
+    const char* messageKey = nullptr;
+    std::vector<std::string> messageArgs;
+};
+
+static bool checkOsVersion(OsVersionErrorInfo& errorInfo) {
 #ifdef __APPLE__
     // Return string "macOS 14.6.1"
     std::string macOSVersion("");
@@ -300,15 +322,18 @@ static bool checkOsVersion() {
         macOSVersion = macOSName.substr(pos + 1);
     }
 
-    android::base::Version minimumVersion("14.0.0");
+    constexpr char kMinimumMacOsVersion[] = "14.0.0";
+    android::base::Version minimumVersion(kMinimumMacOsVersion);
     android::base::Version currentVersion(macOSVersion);
     if (currentVersion < minimumVersion) {
         std::ostringstream oss;
         oss << "PICO Emulator requires macOS " << minimumVersion
             << " or higher. Current version is " << currentVersion
             << ". Please upgrade your operating system.";
-        derror("%s\n", oss.str().c_str());
-        EmuMessageBox::show(oss.str(), "Error");
+        errorInfo.logMessage = oss.str();
+        errorInfo.messageKey =
+                "pemessagebox.startup.macos_version_too_old";
+        errorInfo.messageArgs = {kMinimumMacOsVersion, macOSVersion};
         return false;
     }
 #elif defined(_WIN32)
@@ -327,8 +352,9 @@ static bool checkOsVersion() {
             std::ostringstream oss;
             oss << "Windows 7 or newer is required to run the PICO "
                    "Emulator. Please upgrade your operating system.";
-            derror("%s\n", oss.str().c_str());
-            EmuMessageBox::show(oss.str(), "Error");
+            errorInfo.logMessage = oss.str();
+            errorInfo.messageKey =
+                    "pemessagebox.startup.windows_version_too_old";
             return false;
         }
     }
@@ -366,6 +392,8 @@ bool handle_kill_command(int argc, char** argv) {
     int killPid = 0;
     int sleepSecond = 0;
     const char* lockfilename = NULL;
+    const char* avdName = NULL;
+    const char* androidOut = NULL;
     for (int nn = 1; nn < argc; nn++) {
         const char* opt = argv[nn];
         if (!strcmp(opt, "-kill")) {
@@ -385,6 +413,18 @@ bool handle_kill_command(int argc, char** argv) {
             }
             continue;
         }
+
+        if (!avdName) {
+            if (!strcmp(opt, "-avd") && nn + 1 < argc) {
+                avdName = argv[nn + 1];
+            } else if (opt[0] == '@' && opt[1] != '\0') {
+                avdName = opt + 1;
+            }
+        }
+    }
+
+    if (!avdName) {
+        androidOut = getenv("ANDROID_PRODUCT_OUT");
     }
 
     if (hasKill) {
@@ -395,12 +435,14 @@ bool handle_kill_command(int argc, char** argv) {
                     System::get()->sleepMs(1000);
                 } else {
                     // process already dead, no need to kill
+                    delete_wipe_data(avdName, androidOut);
                     return hasKill;
                 }
             }
         }
         // after waiting, the process seems hanging, kill it;
         System::get()->killProcess(killPid);
+        delete_wipe_data(avdName, androidOut);
     }
     return hasKill;
 }
@@ -434,63 +476,29 @@ struct IniFree {
     }
 };
 
-struct ParsedInitFile {
-    std::unordered_map<std::string, std::string> m_envPairs;
-    std::vector<std::string> m_argsList;
+struct BuiltInOption {
+    const char* name;
+    const char* value;
 };
-std::optional<ParsedInitFile> parseInitFile() {
-    ParsedInitFile parsedIniFile;
-    std::string filePath = PathUtils::join(System::get()->getProgramDirectory(),
-                                           "emulatorParams.ini");
 
-    std::unique_ptr<CIniFile, IniFree> paramsIni(
-            iniFile_newFromFile(filePath.data()));
-    if (!paramsIni) {
-        std::cerr << "can't open " << filePath << std::endl;
-        return std::nullopt;
-    }
-    int iniCount = iniFile_getPairCount(paramsIni.get());
-    for (int i = 0; i < iniCount; i++) {
-        char* key = nullptr;
-        char* value = nullptr;
-        if (iniFile_getEntry(paramsIni.get(), i, &key, &value) != 0) {
-            std::cerr << __FILE__ << ": iniFile_getEntry failed " << std::endl;
-            continue;
-        }
-        auto free_func = [](char* p) { free(p); };
-        std::unique_ptr<char, void (*)(char*)> key_deferred_deleter(key,
-                                                                    free_func);
-        std::unique_ptr<char, void (*)(char*)> value_deferred_deleter(
-                value, free_func);
+static constexpr BuiltInOption kDefaultOptions[] = {
+        {"-avd", "Pico"},
+        {"-gpu", "angle_indirect"},
+        {"-allow-host-audio", nullptr},
+        {"-writable-system", nullptr},
+        {"-feature", "GuestAngle,GuestUsesAngle,VulkanNativeSwapchain"},
+};
 
-        std::string upper_cased_key(key);
-        std::transform(upper_cased_key.begin(), upper_cased_key.end(),
-                       upper_cased_key.begin(),
-                       [](unsigned char c) { return std::toupper(c); });
-        if (upper_cased_key != "PARAMS") {
-            parsedIniFile.m_envPairs[key] = value;
-            continue;
-        }
-        std::stringstream param_value_stream(value);
-        std::string token;
-        std::vector<std::string> tokens;
-        while (std::getline(param_value_stream, token, '"')) {
-            tokens.push_back(token);
-        }
-        if (tokens.size() < 2) {
-            std::cerr << __FILE__ << ": ini file's PARAM is ill-formated"
-                      << std::endl;
-            return std::nullopt;
-        }
-        std::stringstream space_spliter(tokens[1]);
-        std::string arg;
-        while (std::getline(space_spliter, arg, ' ')) {
-            if (!arg.empty()) {
-                parsedIniFile.m_argsList.push_back(arg);
-            }
+static bool hasCommandLineOption(int argc,
+                                 char** argv,
+                                 const BuiltInOption& option) {
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], option.name) ||
+            (!strcmp(option.name, "-avd") && argv[i][0] == '@')) {
+            return true;
         }
     }
-    return parsedIniFile;
+    return false;
 }
 
 /*
@@ -645,6 +653,33 @@ private:
 
 /* Main routine */
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    int wideArgc = 0;
+    wchar_t** wideArgv = CommandLineToArgvW(GetCommandLineW(), &wideArgc);
+    if (!wideArgv) {
+        fprintf(stderr, "CommandLineToArgvW failed: %lu\n", GetLastError());
+        return 1;
+    }
+
+    std::vector<std::string> utf8ArgStorage;
+    utf8ArgStorage.reserve(wideArgc);
+    for (int i = 0; i < wideArgc; ++i) {
+        utf8ArgStorage.emplace_back(
+                android::base::Win32UnicodeString::convertToUtf8(wideArgv[i]));
+    }
+    LocalFree(wideArgv);
+
+    std::vector<char*> utf8Argv;
+    utf8Argv.reserve(wideArgc + 1);
+    for (auto& arg : utf8ArgStorage) {
+        utf8Argv.push_back(arg.data());
+    }
+    utf8Argv.push_back(nullptr);
+
+    argc = wideArgc;
+    argv = utf8Argv.data();
+#endif
+
     base_configure_logs(kLogDefaultOptions);
     //crashhandler_init(argc, argv);
     const char* avdName = NULL;
@@ -682,30 +717,55 @@ int main(int argc, char** argv) {
         }
     }
 
-    // if argc <= 1, we will re-create argv[] from the ini file, which
-    // will eventually be used to pass in execv. Till then, the newArgvBuffer
-    // will serve as the actual memory buffer for the new argv[]
+    // Command-line arguments are appended to the built-in defaults. A built-in
+    // option is omitted when the command line provides the same option.
+    // -ignore discards all defaults and is removed from the final arguments.
     ArgvBuffer newArgvBuffer;
-    if (argc <= 1) {
-        auto* system_ptr = System::get();
-        assert(system_ptr);
-        auto parsedIniFileOpt = parseInitFile();
-        if (parsedIniFileOpt) {
-            for (const auto& env_pair : parsedIniFileOpt->m_envPairs) {
-                system_ptr->envSet(env_pair.first, env_pair.second);
+    bool ignoreDefaultArgs = false;
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "-ignore")) {
+            ignoreDefaultArgs = true;
+            break;
+        }
+    }
+    newArgvBuffer.pushBack(argv[0]);
+    if (!ignoreDefaultArgs) {
+        for (const auto& option : kDefaultOptions) {
+            if (hasCommandLineOption(argc, argv, option)) {
+                continue;
             }
-            if (!parsedIniFileOpt->m_argsList.empty()) {
-                std::vector<std::string> newArgs =
-                        std::move(parsedIniFileOpt->m_argsList);
-                newArgs.insert(newArgs.begin(), argv[0]);
-                for (auto& arg : newArgs) {
-                    newArgvBuffer.pushBack(arg);
-                }
-                argc = newArgvBuffer.size();
-                argv = newArgvBuffer.data();
+            newArgvBuffer.pushBack(option.name);
+            if (option.value) {
+                newArgvBuffer.pushBack(option.value);
             }
         }
     }
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "-ignore")) {
+            continue;
+        }
+        newArgvBuffer.pushBack(argv[i]);
+    }
+    argc = newArgvBuffer.size();
+    argv = newArgvBuffer.data();
+
+    fprintf(stdout, "Emulator arguments:");
+    for (int i = 0; i < argc; ++i) {
+        fprintf(stdout, " [%s]", argv[i]);
+    }
+    fprintf(stdout, "\n");
+
+    static constexpr const char* kEnvironmentVariables[] = {
+            "ANDROID_HOME",     "ANDROID_AVD_HOME", "ANDROID_SDK_ROOT",
+            "ANDROID_SDK_HOME", "USER_HOME",
+    };
+    for (const auto* name : kEnvironmentVariables) {
+        const std::string value = System::get()->envGet(name);
+        fprintf(stdout, "%s=%s\n", name,
+                value.empty() ? "<unset>" : value.c_str());
+    }
+
+    EmuMessageBox::configureInteractiveErrorDialog(argc, argv);
 
     if (handle_kill_command(argc, argv)) {
         return 0;
@@ -811,7 +871,13 @@ int main(int argc, char** argv) {
         base_enable_verbose_logs();
     }
 
-    if (!checkOsVersion()) {
+    OsVersionErrorInfo osVersionError;
+    if (!checkOsVersion(osVersionError)) {
+        derror("%s\n", osVersionError.logMessage.c_str());
+        EmuMessageBox::show(osVersionError.messageKey,
+                            "pemessagebox.title.error",
+                            EmuMessageBox::Icon::NoIcon,
+                            osVersionError.messageArgs);
         return 1;
     }
 
@@ -925,6 +991,10 @@ int main(int argc, char** argv) {
         }
 
         if (!strcmp(opt, "-allow-host-audio")) {
+            continue;
+        }
+
+        if (!strcmp(opt, "-no-adjust-vsync")) {
             continue;
         }
 
@@ -1166,25 +1236,52 @@ int main(int argc, char** argv) {
             D("Found AVD target architecture: %s", avdArch);
         } else {
             D("path_getRootIniPath(%s) returned NULL", avdName);
-            static const char kHomeSearchDir[] =
-                    "$HOME" PATH_SEP ".android" PATH_SEP "avd";
-            static const char kSdkHomeSearchDir[] =
-                    "$ANDROID_SDK_HOME" PATH_SEP "avd";
-            const char* envName = "HOME";
-            const char* searchDir = kHomeSearchDir;
-            if (getenv("ANDROID_AVD_HOME")) {
-                envName = "ANDROID_AVD_HOME";
-                searchDir = "$ANDROID_AVD_HOME";
-            } else if (getenv("ANDROID_SDK_HOME")) {
-                envName = "ANDROID_SDK_HOME";
-                searchDir = kSdkHomeSearchDir;
+            const char* androidAvdHome = getenv("ANDROID_AVD_HOME");
+            const char* androidSdkHome = getenv("ANDROID_SDK_HOME");
+            System* system = System::get();
+            std::string userDir = ConfigDirs::getUserDirectory();
+            if (userDir.empty()) {
+                userDir = system->getCurrentDirectory();
+                dwarning("User config directory is empty, fallback to current "
+                         "directory: %s",
+                         userDir.c_str());
             }
+            const auto expectedPicoAvdFolder =
+                    [](const std::string& baseDir) {
+                        const auto pathComponents = PathUtils::decompose(baseDir);
+                        const bool baseDirIsPicoConfig =
+                                !pathComponents.empty() &&
+                                pathComponents.back() == "picoAvdConfig";
+                        const std::string picoConfigDir =
+                                baseDirIsPicoConfig
+                                        ? baseDir
+                                        : PathUtils::join(baseDir,
+                                                          "picoAvdConfig");
+                        return PathUtils::join(picoConfigDir, "avd");
+                    };
+            std::string expectedAvdFolder = expectedPicoAvdFolder(userDir);
+            std::string avdRootSolution =
+                    "pemessagebox.startup.avd_root_solution."
+                    "redownload_data_package";
+            if (androidAvdHome && androidAvdHome[0]) {
+                expectedAvdFolder = androidAvdHome;
+                avdRootSolution =
+                        "pemessagebox.startup.avd_root_solution."
+                        "configure_android_avd_home";
+            } else if (androidSdkHome && androidSdkHome[0]) {
+                avdRootSolution =
+                        "pemessagebox.startup.avd_root_solution."
+                        "configure_android_sdk_home";
+                expectedAvdFolder = expectedPicoAvdFolder(androidSdkHome);
+            }
+            EmuMessageBox::show("pemessagebox.startup.unknown_avd",
+                                "pemessagebox.title.error",
+                                EmuMessageBox::Icon::NoIcon,
+                                {avdName, expectedAvdFolder, avdRootSolution});
 
-            std::ostringstream oss;
-            oss << "Unknown AVD name [" << avdName
-                << "], use -list-avds to see valid avd name list.";
-            EmuMessageBox::show(oss.str(), "Error");
-            derror("%s\n", oss.str().c_str());
+            derror("The data folder for Android Virtual Device [%s] was not "
+                   "found. Check whether this folder exists: %s.\n",
+                   avdName, expectedAvdFolder.c_str());
             return 1;
         }
     }
@@ -1222,17 +1319,7 @@ int main(int argc, char** argv) {
     }
 
     if (cleanUpAvdContent) {
-        if (avdName) {
-            char* avd_folder = path_getAvdContentPath(avdName);
-            if (avd_folder) {
-                clean_up_avd_contents_except_config_ini(avd_folder);
-                delete_snapshots_at(avd_folder);
-                delete_adbCmds_at(avd_folder);
-            }
-        } else if (androidOut) {
-            clean_up_android_out(androidOut);
-            delete_snapshots_at(androidOut);
-        }
+        delete_wipe_data(avdName, androidOut);
     }
 
     if (avdArch == NULL) {
@@ -1412,77 +1499,10 @@ int main(int argc, char** argv) {
         dprint("Concatenated backend parameters: %s", concat.c_str());
     }
 
-    // 启动登录器并等待其完成
-    std::string loginManagerPath = PathUtils::join(
-#ifdef _WIN32
-            System::get()->getProgramDirectory(), "emulator-loginmanager.exe");
-#else
-            System::get()->getProgramDirectory(), "emulator-loginmanager");
-#endif
-    if (path_exists(loginManagerPath.c_str())) {
-        std::vector<std::string> loginArgs = {loginManagerPath};
-        if (avdName) {
-            const char* avd_folder = path_getAvdContentPath(avdName);
-            dinfo("Start login manager with avd folder %s", avd_folder);
-            if (avd_folder) {
-                loginArgs.push_back("--avd-path");
-                loginArgs.push_back(avd_folder);
-            }
-        }
-
-        std::string outputFolder = System::get()->getTempDir();
-        std::string outputFilePath = PathUtils::join(
-            outputFolder,
-            std::string("pico_dev_account").append(Uuid::generate().toString()));
-
-        loginArgs.push_back("--log-path");
-        loginArgs.push_back(outputFilePath);
-
-        System::Pid pid;
-        System::ProcessExitCode exitCode;
-        bool success = System::get()->runCommandWithResult(
-                loginArgs, System::kInfinite, &exitCode);
-
-        if (!success || exitCode != 0) {
-            derror("login manager success:%d, exit with code %d, output file path: %s", success, exitCode, outputFilePath.c_str());
-            return exitCode;
-        } else {
-            dinfo("login manager output file path: %s", outputFilePath.c_str());
-            std::ifstream file(outputFilePath);
-            if (!file.is_open()) {
-                derror("open %s fail, can't get userid, return", outputFilePath.c_str());
-                return -1;
-            }
-            std::string line, lastLine;
-            while (std::getline(file, line)) {
-                if (!line.empty()) {
-                    lastLine = line;
-                }
-            }
-
-            if (lastLine.empty()) {
-                derror("login manager output is empty, can't get userid, return");
-                return -1;
-            }
-            dinfo("login manager output last line is:%s", lastLine.c_str());
-            const std::string prefix = "Login success, userId:";
-            if (lastLine.find(prefix) != 0) {
-                derror("login manager output is:%s not start with %s, can't get userid, return",
-                lastLine.c_str(), prefix.c_str());
-                return -1;
-            }
-
-            std::string userId = lastLine.substr(prefix.length());
-            dinfo("user login success, userId:%s", userId.c_str());
-            System::get()->envSet("PICO_DEVELOPER_USERID", userId.c_str());
-        }
-        path_delete_file(outputFilePath.c_str());
-        dinfo("user login success, continue to start emulator");
-    }
-
     // Launch it with the same set of options !
     // Note that on Windows, the first argument must _not_ be quoted or
     // Windows will fail to find the program.
+    dinfo("emulator: Running :%s", emulatorPath);
     safe_execv(emulatorPath, argv);
 
     /* We could not launch the program ! */
@@ -1629,6 +1649,23 @@ static char* getQemuExecutablePath(const char* progDir,
             "%s" PATH_SEP "qemu" PATH_SEP
             "%s-%s" PATH_SEP QEMU_BINARY_PATTERN_HEADLESS;
 
+#ifdef __APPLE__
+    // macOS GUI QEMU is always packaged inside the application Bundle.
+    if (!isHeadless) {
+        char* tail = bufprint(
+                fullPath, fullPathEnd,
+                "%s" PATH_SEP "qemu" PATH_SEP
+                "%s-%s/PICO Emulator.app/Contents/MacOS/" QEMU_BINARY_PATTERN,
+                progDir, kHostOs, hostArch, qemuArch, kExeExtension);
+        if (tail >= fullPathEnd) {
+            APANIC("QEMU executable path too long (clipped) [%s]. "
+                   "Can not use QEMU2 emulator. ",
+                   fullPath);
+        }
+        return path_get_absolute(fullPath);
+    }
+#endif
+
     char* tail = bufprint(fullPath, fullPathEnd,
                           isHeadless ? qemuHeadlessPath : qemuStandardPath,
                           progDir, kHostOs, hostArch, qemuArch, kExeExtension);
@@ -1674,6 +1711,56 @@ static void updateLibrarySearchPath(bool isHeadless,
     D("Adding library search path: '%s'", fullPath);
     add_library_search_dir(fullPath);
 
+#ifdef _WIN32
+    {
+        const std::string bundledLibDir(fullPath);
+        const std::string onnxRootDir =
+                PathUtils::join(bundledLibDir, "onnx");
+        const std::string onnxCudaDir =
+                PathUtils::join(onnxRootDir, "cuda");
+        const std::string onnxDmlDir =
+                PathUtils::join(onnxRootDir, "directml");
+        const std::string onnxDefaultCpu =
+                PathUtils::join(bundledLibDir, "onnxruntime.dll");
+        const std::string onnxCudaLib =
+                PathUtils::join(onnxCudaDir, "onnxruntime.dll");
+        const std::string onnxDmlLib =
+                PathUtils::join(onnxDmlDir, "onnxruntime.dll");
+
+        std::string ortLibOverride;
+        std::string dllDirsList;
+        if (path_exists(onnxDefaultCpu.c_str())) {
+            ortLibOverride = onnxDefaultCpu;
+            dllDirsList = bundledLibDir;
+        } else if (path_exists(onnxDmlLib.c_str())) {
+            ortLibOverride = onnxDmlLib;
+        } else if (path_exists(onnxCudaLib.c_str())) {
+            ortLibOverride = onnxCudaLib;
+        }
+        if (!ortLibOverride.empty()) {
+            System::get()->envSet("QNN_RPC_ONNX_ORT_LIB", ortLibOverride.c_str());
+        }
+
+        const bool hasCuda = path_exists(onnxCudaDir.c_str());
+        const bool hasDml = path_exists(onnxDmlDir.c_str());
+        if (hasDml) {
+            if (!dllDirsList.empty()) {
+                dllDirsList += ";";
+            }
+            dllDirsList += onnxDmlDir;
+        }
+        if (hasCuda) {
+            if (!dllDirsList.empty()) {
+                dllDirsList += ";";
+            }
+            dllDirsList += onnxCudaDir;
+        }
+        if (!dllDirsList.empty()) {
+            System::get()->envSet("QNN_RPC_ONNX_WIN_DLL_DIRS", dllDirsList.c_str());
+        }
+    }
+#endif
+
     bool forceSwAngle = false;
 #if defined(__APPLE__)
     forceSwAngle = true;
@@ -1704,7 +1791,6 @@ static void updateLibrarySearchPath(bool isHeadless,
                  "%s" PATH_SEP "%s" PATH_SEP "%s", launcherDir, libSubDir,
                  "gles_swiftshader");
         D("Adding library search path: '%s'", fullPath);
-        printf("ERROR!!! Atemptting to add library search path: '%s'", fullPath);
         // add_library_search_dir(fullPath);
     }
 

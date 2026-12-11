@@ -33,6 +33,7 @@
 
 #include <stdio.h>
 #include <string.h>
+using android::base::System;
 
 #define MEDIA_H264_DEBUG 0
 
@@ -76,7 +77,9 @@ bool canUseCudaDecoder() {
 }
 
 bool canDecodeToGpuTexture(int w, int h) {
-    if (emuglConfig_get_current_renderer() == SELECTED_RENDERER_HOST) {
+    if (emuglConfig_get_current_renderer() == SELECTED_RENDERER_HOST ||
+         (emuglConfig_get_current_renderer() == SELECTED_RENDERER_ANGLE_INDIRECT &&
+         android::base::System::getEnvironmentVariable("ANDROID_EMU_MEDIA_DECODER_VULKAN") == "1")) {
         int64_t ww = w;
         int64_t hh = h;
         constexpr int ONE_MILLION_PIXELS = 1000 * 1000;
@@ -147,7 +150,7 @@ void MediaH264DecoderGeneric::initH264ContextInternal(unsigned int width,
                 new MediaCudaVideoHelper(oMode, fMode, cudaVideoCodec_H264);
 
         if (mUseGpuTexture) {
-            H264_DPRINT("use gpu texture");
+            printf("use gpu texture");
             cudavid->resetTexturePool(mRenderer.getTexturePool());
         }
         mHwVideoHelper.reset(cudavid);
@@ -158,6 +161,7 @@ void MediaH264DecoderGeneric::initH264ContextInternal(unsigned int width,
             H264_DPRINT("succeeded to init cuda decoder");
         }
     } else {
+        mUseGpuTexture = false;
         auto ffmpegHwAccel = new MediaFfmpegVideoHelper2(
                 264, mWidth, mHeight, mOutputWidth, mOutputHeight);
         mHwVideoHelper.reset(ffmpegHwAccel);
@@ -179,11 +183,11 @@ void MediaH264DecoderGeneric::initH264ContextInternal(unsigned int width,
             H264_DPRINT("OSX: gpu texture mode is turned off for w %" PRIu32 " h %" PRIu32,
                     width, height);
         }
-#ifdef __x86_64__
+//#ifdef __x86_64__
         // b/210512774
         // texture copy breaks on Intel Monterey
         mUseGpuTexture = false;
-#endif
+//#endif
         MediaVideoToolBoxVideoHelper::FrameStorageMode fMode =
             (mParser.version() >= 200 && mUseGpuTexture)
                     ? MediaVideoToolBoxVideoHelper::FrameStorageMode::
@@ -233,7 +237,8 @@ void MediaH264DecoderGeneric::destroyH264Context() {
         if (mUseGpuTexture && pFrame->texture[0] > 0 &&
             pFrame->texture[1] > 0) {
             mRenderer.putTextureFrame(
-                    TextureFrame{pFrame->texture[0], pFrame->texture[1]});
+                    TextureFrame{pFrame->texture[0], pFrame->texture[1],pFrame->texture[2],
+                                 pFrame->texture[3], pFrame->texture[4],pFrame->texture[5]});
         }
         mSnapshotHelper->discardFrontFrame();
     }
@@ -250,6 +255,7 @@ void MediaH264DecoderGeneric::destroyH264Context() {
 }
 
 void MediaH264DecoderGeneric::decodeFrame(void* ptr) {
+  //  long long t1 = System::get()->getHighResTimeUs();
     DecodeFrameParam param{};
     mParser.parseDecodeFrameParams(ptr, param);
     const uint8_t* frame = param.pData;
@@ -270,6 +276,8 @@ void MediaH264DecoderGeneric::decodeFrame(void* ptr) {
     *retErr = (int32_t)Err::NoErr;
 
     H264_DPRINT("done decoding this frame");
+ //   long long delta = (System::get()->getHighResTimeUs()) - t1;
+ //   printf("h264 decodeframe use:%ld us.\n", delta);
 }
 
 void MediaH264DecoderGeneric::decodeFrameInternal(const uint8_t* data,
@@ -343,6 +351,7 @@ void MediaH264DecoderGeneric::flush(void* ptr) {
 }
 
 void MediaH264DecoderGeneric::getImage(void* ptr) {
+ //  long long t1 = System::get()->getHighResTimeUs();
     H264_DPRINT("getImage %p", ptr);
     GetImageParam param{};
     mParser.parseGetImageParams(ptr, param);
@@ -381,12 +390,12 @@ void MediaH264DecoderGeneric::getImage(void* ptr) {
             pFrame->texture[1] > 0) {
             H264_DPRINT(
                     "calling rendering to host side color buffer with id %d "
-                    "tex %d tex %d",
+                    "tex %ld tex %ld",
                     param.hostColorBufferId, pFrame->texture[0],
                     pFrame->texture[1]);
             mRenderer.renderToHostColorBufferWithTextures(
                     param.hostColorBufferId, pFrame->width, pFrame->height,
-                    TextureFrame{pFrame->texture[0], pFrame->texture[1]},
+                    TextureFrame{pFrame->texture[0], pFrame->texture[1],pFrame->texture[2],pFrame->texture[3],pFrame->texture[4],pFrame->texture[5]},
                     mMetadataPtr.get());
         } else {
             H264_DPRINT(
@@ -418,6 +427,8 @@ void MediaH264DecoderGeneric::getImage(void* ptr) {
     H264_DPRINT("Copying completed pts %lld w %d h %d ow %d oh %d",
                 (long long)*retPts, (int)*retWidth, (int)*retHeight,
                 (int)mOutputWidth, (int)mOutputHeight);
+  //  long long delta = (System::get()->getHighResTimeUs()) - t1;
+  //  printf("h264 getimage use %ld us.\n", delta);
 }
 
 void MediaH264DecoderGeneric::sendMetadata(void* ptr) {

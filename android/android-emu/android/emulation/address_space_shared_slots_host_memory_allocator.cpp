@@ -19,6 +19,7 @@
 #include "aemu/base/synchronization/Lock.h"
 #include "android/utils/misc.h"
 #include "host-common/crash-handler.h"
+#include "host-common/logging.h"
 #include <map>
 #include <unordered_set>
 #include <unordered_map>
@@ -90,16 +91,33 @@ std::pair<uint64_t, MemBlock*> translatePhysAddr(uint64_t p) {
 MemBlock::MemBlock(const address_space_device_control_ops* o, const AddressSpaceHwFuncs* h, uint32_t sz)
         : ops(o), hw(h) {
     bits = android::aligned_buf_alloc(kAllocAlignment, sz);
-    bitsSize = sz;
-    physBase = allocateAddressSpaceBlock(hw, sz);
-    if (!physBase) {
-        crashhandler_die("%s:%d: allocateAddressSpaceBlock", __func__, __LINE__);
-    }
-    physBaseLoaded = 0;
-    if (!ops->add_memory_mapping(physBase, bits, bitsSize)) {
-        crashhandler_die("%s:%d: add_memory_mapping", __func__, __LINE__);
+    if (!bits) {
+        ERR("%s:%d: aligned_buf_alloc failed, size=%u",
+                __func__, __LINE__, sz);
+        return;
     }
 
+    physBase = allocateAddressSpaceBlock(hw, sz);
+    if (!physBase) {
+        ERR("%s:%d: allocateAddressSpaceBlock failed, size=%u",
+                __func__, __LINE__, sz);
+        android::aligned_buf_free(bits);
+        bits = nullptr;
+        return;
+    }
+
+    if (!ops->add_memory_mapping(physBase, bits, sz)) {
+        ERR("%s:%d: add_memory_mapping failed, physBase=0x%llx size=%u",
+                __func__, __LINE__, (unsigned long long)physBase, sz);
+        freeAddressBlock(hw, physBase);
+        physBase = 0;
+        android::aligned_buf_free(bits);
+        bits = nullptr;
+        return;
+    }
+
+    bitsSize = sz;
+    physBaseLoaded = 0;
     if (!freeSubblocks.insert({0, sz}).second) {
         crashhandler_die("%s:%d: freeSubblocks.insert", __func__, __LINE__);
     }

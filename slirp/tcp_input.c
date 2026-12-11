@@ -269,8 +269,10 @@ tcp_input(struct mbuf *m, int iphlen, struct socket *inso, unsigned short af)
 	        ip_stripoptions(m, (struct mbuf *)0);
 	        iphlen = sizeof(struct ip);
 	    }
-	    /* XXX Check if too short */
-
+	    if (ip->ip_len < sizeof(struct tcphdr) ||
+	        m->m_len < iphlen + ip->ip_len) {
+	        goto drop;
+	    }
 
 	    /*
 	     * Save a copy of the IP header in case we want restore it
@@ -304,6 +306,10 @@ tcp_input(struct mbuf *m, int iphlen, struct socket *inso, unsigned short af)
 	    break;
 
 	case AF_INET6:
+	    if (ip6->ip_pl < sizeof(struct tcphdr) ||
+	        m->m_len < iphlen + ip6->ip_pl) {
+	        goto drop;
+	    }
 	    /*
 	     * Save a copy of the IP header in case we want restore it
 	     * for sending an ICMP error message in response.
@@ -660,17 +666,32 @@ findso:
 	    goto cont_input;
 	  }
 
+	  /*
+	   * Save the SYN context before starting the connection. Proxy
+	   * implementations are allowed to complete synchronously.
+	   */
+	  so->so_m = m;
+	  so->so_ti = ti;
+	  tp->t_timer[TCPT_KEEP] = TCPTV_KEEP_INIT;
+	  tp->t_state = TCPS_SYN_RECEIVED;
+	  tp->irs = ti->ti_seq;
+	  tcp_rcvseqinit(tp);
+	  tcp_template(tp);
+
 	  if ((tcp_fconnect(so, so->so_ffamily) == -1) &&
               (errno != EAGAIN) &&
               (errno != EINPROGRESS) && (errno != EWOULDBLOCK)
           ) {
 	    uint8_t code;
+	    so->so_m = NULL;
+	    so->so_ti = NULL;
 	    DEBUG_MISC((dfd, " tcp fconnect errno = %d-%s\n",
 			errno,strerror(errno)));
 	    if(errno == ECONNREFUSED) {
 	      /* ACK the SYN, send RST to refuse the connection */
 	      tcp_respond(tp, ti, m, ti->ti_seq + 1, (tcp_seq) 0,
 			  TH_RST | TH_ACK, af);
+	      m = NULL;
 	    } else {
 	      switch (af) {
 	      case AF_INET:
@@ -717,24 +738,6 @@ findso:
 	    }
             tcp_close(tp);
 	    m_free(m);
-	  } else {
-	    /*
-	     * Haven't connected yet, save the current mbuf
-	     * and ti, and return
-	     * XXX Some OS's don't tell us whether the connect()
-	     * succeeded or not.  So we must time it out.
-	     */
-	    so->so_m = m;
-	    so->so_ti = ti;
-	    tp->t_timer[TCPT_KEEP] = TCPTV_KEEP_INIT;
-	    tp->t_state = TCPS_SYN_RECEIVED;
-	    /*
-	     * Initialize receive sequence numbers now so that we can send a
-	     * valid RST if the remote end rejects our connection.
-	     */
-	    tp->irs = ti->ti_seq;
-	    tcp_rcvseqinit(tp);
-	    tcp_template(tp);
 	  }
 	  return;
 
@@ -1164,6 +1167,10 @@ trimthenstep6:
 		 */
 		case TCPS_FIN_WAIT_1:
 			if (ourfinisacked) {
+				if (so->so_state & SS_FHOSTRESET) {
+					tp = tcp_close(tp);
+					goto drop;
+				}
 				/*
 				 * If we can't receive any more
 				 * data, then closing user can proceed.
@@ -1423,8 +1430,10 @@ tcp_dooptions(struct tcpcb *tp, u_char *cp, int cnt, struct tcpiphdr *ti)
 		if (opt == TCPOPT_NOP)
 			optlen = 1;
 		else {
+			if (cnt < 2)
+				break;
 			optlen = cp[1];
-			if (optlen <= 0)
+			if (optlen < 2 || optlen > cnt)
 				break;
 		}
 		switch (opt) {

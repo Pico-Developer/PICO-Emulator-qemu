@@ -18,6 +18,28 @@ int hvf_enabled(void)
    return 0;
 }
 
+int hvf_irqchip_in_kernel(void)
+{
+    return 0;
+}
+
+int hvf_nested_virt_enabled(void)
+{
+    return 0;
+}
+
+void hvf_nested_virt_enable(bool nested_virt)
+{
+    (void)nested_virt;
+}
+
+void assert_hvf_ok_full(int r, const char *func, int line)
+{
+    (void)r;
+    (void)func;
+    (void)line;
+}
+
 void* hvf_gpa2hva(uint64_t gpa, bool* found) {
     *found = false;
     return 0;

@@ -22,6 +22,8 @@
 #include <sys/time.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <stdint.h>   // define uint64_t
+#include <inttypes.h> // define PRIu64
 
 #include <algorithm>
 #include <iterator>
@@ -130,6 +132,10 @@ mach_port_t ChildPortHandshakeServer::RunServer(
     LOG(WARNING) << "no client check-in";
     return MACH_PORT_NULL;
   }
+
+  printf("crashpad_handler regigster service name:%s, token:%" PRIu64 "  "
+         " send to qemu, current server port is:%d\n",
+        service_name.c_str(), token_, server_port.get());
 
   // Prior to macOS 10.12, a kqueue cannot monitor a raw Mach receive right with
   // EVFILT_MACHPORT. It requires a port set. Compare 10.11.6
@@ -290,6 +296,7 @@ mach_port_t ChildPortHandshakeServer::RunServer(
 
   mach_port_t port = MACH_PORT_NULL;
   std::swap(port_, port);
+  printf("ChildPortHandshakeServer::RunServer end get port is:%d\n", port_);
   return port;
 }
 
@@ -310,6 +317,7 @@ kern_return_t ChildPortHandshakeServer::HandleChildPortCheckIn(
     *destroy_request = true;
   } else {
     checked_in_ = true;
+    printf("crashpad_handler checked_in_ set to true, port is:%d\n", port);
 
     if (right_type != MACH_MSG_TYPE_PORT_RECEIVE &&
         right_type != MACH_MSG_TYPE_PORT_SEND &&
@@ -404,6 +412,8 @@ bool ChildPortHandshake::RunClientForFD(base::ScopedFD client_read_fd,
     return false;
   }
 
+  printf("ChildPortHandshake::RunClientForFD token is:%" PRIu64 ", "
+         "service_name is:%s, port is:%d\n", token, service_name.c_str(), port);
   // Look up the server and check in with it by providing the token and port.
   return RunClientInternal_SendCheckIn(service_name, token, port, right_type);
 }

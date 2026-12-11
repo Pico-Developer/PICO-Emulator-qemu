@@ -210,6 +210,7 @@ ssize_t qemu_recv_wrap(int sockfd, void *buf, size_t len, int flags);
 #define recvfrom qemu_recvfrom_wrap
 ssize_t qemu_recvfrom_wrap(int sockfd, void *buf, size_t len, int flags,
                            struct sockaddr *addr, socklen_t *addrlen);
+int qemu_socket_error_from_wsa(int wsa_error);
 
 // ANDROID_BEGIN
 /* These are wrappers around Win32 functions. When building against the

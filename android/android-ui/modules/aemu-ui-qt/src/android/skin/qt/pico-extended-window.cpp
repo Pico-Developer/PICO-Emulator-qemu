@@ -13,6 +13,7 @@
 #include <QDesktopWidget>
 #endif  // QT_VERSION
 
+#include "aemu/base/Version.h"
 #include "aemu/base/files/PathUtils.h"
 #include "aemu/base/memory/LazyInstance.h"
 #include "android/android.h"
@@ -24,7 +25,6 @@
 #include "android/emu/agents/include/android/console.h"
 #include "android/emulation/control/globals_agent.h"
 #include "android/emulation/resizable_display_config.h"
-#include "android/metrics/UiEventTracker.h"
 #include "android/skin/qt/PicoAlertDialog.h"
 #include "android/skin/qt/emulator-qt-window.h"
 #include "android/skin/qt/extended-pages/battery-page.h"
@@ -36,6 +36,7 @@
 #include "android/skin/qt/extended-pages/record-screen-page.h"
 #include "android/skin/qt/extended-pages/sensor-replay-page.h"
 #include "android/skin/qt/extended-pages/settings-page.h"
+#include "android/skin/qt/extended-pages/advanced-settings-page.h"
 #include "android/skin/qt/language-manager.h"
 #include "android/skin/qt/qt-settings.h"
 #include "android/skin/qt/virtualscene-control-window.h"
@@ -43,7 +44,6 @@
 #include "android/user-config.h"
 #include "host-common/FeatureControl.h"
 #include "host-common/Features.h"
-#include "host-common/hw-config-helper.h"
 #include "studio_stats.pb.h"
 #include "ui_pico-extended-window.h"
 
@@ -62,15 +62,10 @@ PicoExtendedWindow::PicoExtendedWindow(EmulatorQtWindow* ew, QWidget*)
       mIsMousePressed(false),
       mMousePoint(0, 0),
       mFirstShowEvent(true),
-      mExtendedWindowWasShown(false),
-      mPaneInvocationTracker(new UiEventTracker(
-              android_studio::EmulatorUiEvent::UNKONWN_EMULATOR_UI_EVENT_TYPE,
-              android_studio::EmulatorUiEvent::EXTENDED_WINDOW_OPEN)) {
+      mExtendedWindowWasShown(false) {
     mUi->setupUi(this);
     setWindowFlags(windowFlags() | Qt::FramelessWindowHint);
     setAttribute(Qt::WA_TranslucentBackground, true);
-    setAttribute(Qt::WA_OpaquePaintEvent, true);
-    setAttribute(Qt::WA_StyledBackground, true);
 
     // Register a custom type with a namespace to the meta-system
     qRegisterMetaType<pico::UiTheme>("pico::UiTheme");
@@ -87,6 +82,7 @@ PicoExtendedWindow::PicoExtendedWindow(EmulatorQtWindow* ew, QWidget*)
 }
 
 PicoExtendedWindow::~PicoExtendedWindow() {
+    dprint("PicoExtendedWindow::~PicoExtendedWindow");
     deleteSettingErrorDialog();
     if (getConsoleAgents()
                 ->settings->android_cmdLineOptions()
@@ -113,60 +109,45 @@ VirtualSensorsPage* PicoExtendedWindow::getVirtualSensorsPage() {
     return nullptr;
 }
 
-// Translates an ExtendWindowPane value into a human readable string.
-// By turning the identifier into a string and removing the_IDX tag.
-static std::string translate_idx(ExtendedWindowPane value) {
-    std::string s = "";
-#define PANE(p)                   \
-    case (ExtendedWindowPane::p): \
-        s = #p;                   \
-        break;
-    switch (value) {
-        PANE(PANE_IDX_UNKNOWN)
-        PANE(PANE_IDX_LOCATION)
-        PANE(PANE_IDX_MULTIDISPLAY)
-        PANE(PANE_IDX_CELLULAR)
-        PANE(PANE_IDX_BATTERY)
-        PANE(PANE_IDX_CAMERA)
-        PANE(PANE_IDX_TELEPHONE)
-        PANE(PANE_IDX_DPAD)
-        PANE(PANE_IDX_TV_REMOTE)
-        PANE(PANE_IDX_ROTARY)
-        PANE(PANE_IDX_MICROPHONE)
-        PANE(PANE_IDX_FINGER)
-        PANE(PANE_IDX_VIRT_SENSORS)
-        PANE(PANE_IDX_SNAPSHOT)
-        PANE(PANE_IDX_BUGREPORT)
-        PANE(PANE_IDX_RECORD)
-        PANE(PANE_IDX_GOOGLE_PLAY)
-        PANE(PANE_IDX_SETTINGS)
-        PANE(PANE_IDX_HELP)
-        PANE(PANE_IDX_CAR)
-        PANE(PANE_IDX_CAR_ROTARY)
-        PANE(PANE_IDX_SENSOR_REPLAY)
-        PANE(PANE_IDX_SHORTCUT_KEY)
-        PANE(PANE_IDX_CONTROLLER_SETTING)
-        PANE(PANE_IDX_ABOUT)
-    }
-#undef PANE
-    assert(s.substr(0, 8) == "PANE_IDX");
-    return s.replace(4, 4, "");
-}
-
 void PicoExtendedWindow::earlyInitialization(const UiEmuAgent* uiAgent) {
     Q_ASSERT_X(uiAgent != nullptr, __FUNCTION__, "UiEmuAgent is Null");
 
     BatteryPage::setBatteryAgent(uiAgent->battery);
     SettingsPage::setHttpProxyAgent(uiAgent->proxy);
-    RecordScreenPage::setRecordScreenAgent(uiAgent->record);
 }
 
 ControllerSettingPage* PicoExtendedWindow::getControllerSettingPage() const {
     return mUi->pageControllerSetting;
 }
 
+void PicoExtendedWindow::closeHandTrackingDebugDialog() {
+    mUi->pageExperimental->closeHandTrackingDebugDialog();
+}
+
 void PicoExtendedWindow::clearDebugUIConfig() {
     mUi->pageDebugging->onResetDefault();
+}
+
+void PicoExtendedWindow::setDebugUICheckState(SystemPropType type, bool checked) {
+    mUi->pageDebugging->setDebugUICheckState(type, checked);
+}
+
+void PicoExtendedWindow::setRenderType(int value) {
+    mUi->pageDebugging->setRenderType(value);
+}
+
+void PicoExtendedWindow::requestDebugUiConfig() {
+    dinfo("%s: requestDebugUiConfig", __func__);
+    HostCommand hostCmd{
+            HostCommandType::GET_SYSTEM_PROP_CONFIG,
+    };
+    getConsoleAgents()->picopipe->sendGuestPicoemuContents(
+            "emuqtcommand", reinterpret_cast<const uint8_t*>(&hostCmd),
+            sizeof(hostCmd));
+}
+
+void PicoExtendedWindow::resetFov(int fov) {
+    mUi->pageDebugging->resetFov(fov);
 }
 
 void PicoExtendedWindow::show() {
@@ -236,6 +217,9 @@ void PicoExtendedWindow::initForm() {
     mButtonGroup.addButton(mUi->btnBugReport);
     mButtonGroup.addButton(mUi->btnAboutSimulator);
     mButtonGroup.addButton(mUi->btnDebugging);
+    mButtonGroup.addButton(mUi->btnExperimental);
+    mButtonGroup.addButton(mUi->btnAdvancedSettings);
+    mUi->btnHandtracking->hide();
 
     /** Mapping management of buttons to the window */
     mHashButton2Widget.insert(mUi->btnBattery, mUi->pageBattery);
@@ -246,6 +230,9 @@ void PicoExtendedWindow::initForm() {
     mHashButton2Widget.insert(mUi->btnBugReport, mUi->pageBugReport);
     mHashButton2Widget.insert(mUi->btnAboutSimulator, mUi->pageAbout);
     mHashButton2Widget.insert(mUi->btnDebugging, mUi->pageDebugging);
+    mHashButton2Widget.insert(mUi->btnExperimental, mUi->pageExperimental);
+    mHashButton2Widget.insert(mUi->btnAdvancedSettings,
+                              mUi->pageAdvancedSettings);
 
     /** Mapping management of IDX to the buttons */
     mHashPane2Button.insert(PANE_IDX_BATTERY, mUi->btnBattery);
@@ -256,6 +243,9 @@ void PicoExtendedWindow::initForm() {
     mHashPane2Button.insert(PANE_IDX_BUGREPORT, mUi->btnBugReport);
     mHashPane2Button.insert(PANE_IDX_ABOUT, mUi->btnAboutSimulator);
     mHashPane2Button.insert(PANE_IDX_SETTINGS, mUi->btnDebugging);
+    mHashPane2Button.insert(PANE_IDX_EXPERIMENTAL, mUi->btnExperimental);
+    mHashPane2Button.insert(PANE_IDX_ADVANCED_SETTINGS,
+                            mUi->btnAdvancedSettings);
 
     /** Connect buttons action to their slots */
     connect(mUi->btnWinClose, &QPushButton::clicked, this,
@@ -274,10 +264,12 @@ void PicoExtendedWindow::initForm() {
             &PicoExtendedWindow::onBtnAboutSimulatorClicked);
     connect(mUi->btnDebugging, &QPushButton::clicked, this,
             &PicoExtendedWindow::onBtnDebuggingClicked);
+    connect(mUi->btnExperimental, &QPushButton::clicked, this,
+            &PicoExtendedWindow::onBtnExperimentalClicked);
+    connect(mUi->btnAdvancedSettings, &QPushButton::clicked, this,
+            &PicoExtendedWindow::onBtnAdvancedSettingsClicked);
     connect(mUi->btnHelp, &QPushButton::clicked, this,
             &PicoExtendedWindow::onBtnHelpClicked);
-    connect(mUi->btnLogout, &QPushButton::clicked, this,
-            &PicoExtendedWindow::onBtnLogoutClicked);
 }
 
 void PicoExtendedWindow::initOtherPages() {
@@ -285,32 +277,31 @@ void PicoExtendedWindow::initOtherPages() {
         mUi->pageBugReport->setAdbInterface(mEmulatorWindow->getAdbInterface());
     }
 
-    connect(mEmulatorWindow->leftToolWindow(), SIGNAL(recordControlSwitch()),
-            mUi->pageRecordPlayback, SLOT(recordStartStop()));
-    connect(mUi->pageRecordPlayback,
-            SIGNAL(recordingStatusChange(RecordingStatus)),
-            mEmulatorWindow->leftToolWindow(),
-            SLOT(recordIconChange(RecordingStatus)));
-    connect(mUi->pageRecordPlayback,
-            &RecordScreenPage::notifyMaxDurationReached,
-            [this] { this->showPane(PANE_IDX_RECORD); });
-
-    connect(mUi->pageShortcutKey, SIGNAL(openControllerSetting()), this,
-            SLOT(switchToControllerSettingPage()));
-    connect(mUi->pageDebugging, SIGNAL(changeTheme(const QString&)), this,
-            SLOT(switchToTheme(const QString&)));
+    connect(mUi->pageShortcutKey, &ShortcutKeyPage::openControllerSetting, this,
+            &PicoExtendedWindow::switchToControllerSettingPage);
+    connect(mUi->pageDebugging, &DebuggingPage::changeTheme, this,
+            &PicoExtendedWindow::switchToTheme);
+    connect(mUi->pageDebugging, &DebuggingPage::windowScaleChangeRequested,
+            mEmulatorWindow, &EmulatorQtWindow::setWindowScale);
+    connect(mEmulatorWindow, &EmulatorQtWindow::windowScaleChanged,
+            mUi->pageDebugging, &DebuggingPage::setWindowScale);
+    connect(mEmulatorWindow, &EmulatorQtWindow::windowScaleChangeFailed,
+            mUi->pageDebugging, &DebuggingPage::restoreWindowScaleSelection);
 
     // The left toolbar and the bottom action area also need to be enlarged
-    connect(mUi->pageDebugging, SIGNAL(changeTheme(const QString&)),
-            mEmulatorWindow->leftToolWindow(),
-            SLOT(updateTheme(const QString&)));
-    connect(mUi->pageDebugging, SIGNAL(changeTheme(const QString&)),
+    connect(mUi->pageDebugging, &DebuggingPage::changeTheme,
+            mEmulatorWindow->leftToolWindow(), &LeftToolWindow::updateTheme);
+    connect(mUi->pageDebugging, &DebuggingPage::changeTheme,
             mEmulatorWindow->bottomToolWindow(),
-            SLOT(updateTheme(const QString&)));
+            &BottomToolWindow::updateTheme);
 
     // Theme information from Android Studio.
-    connect(this, SIGNAL(setAndroidTheme(pico::UiTheme)), mUi->pageDebugging,
-            SLOT(activeTheme(pico::UiTheme)));
+    connect(this, &PicoExtendedWindow::setAndroidTheme, mUi->pageDebugging,
+            &DebuggingPage::activeTheme);
+
+    connect(this, &PicoExtendedWindow::triggerGraphicsPageConfirm,
+            mUi->pageAdvancedSettings,
+            &AdvancedSettingsPage::triggerConfirmButtonClick);
 
 #ifdef __APPLE__
     this->setStyle(QStyleFactory::create("Fusion"));
@@ -340,6 +331,10 @@ void PicoExtendedWindow::adjustTabs(ExtendedWindowPane thisIndex) {
     QWidget* thisWidget = itorWidget.value();
     if (thisWidget != mUi->pageControllerSetting) {
         mUi->pageControllerSetting->detectKeyChange();
+    }
+    if (mUi->stackedWidget->currentWidget() == mUi->pageAdvancedSettings &&
+        thisWidget != mUi->pageAdvancedSettings) {
+        emit triggerGraphicsPageConfirm();
     }
 
     thisButton->toggle();
@@ -375,11 +370,21 @@ bool PicoExtendedWindow::eventFilter(QObject* watched, QEvent* event) {
 
 void PicoExtendedWindow::closeEvent(QCloseEvent* ce) {
     mUi->pageControllerSetting->detectKeyChange();
+    closeHandTrackingDebugDialog();
+
+    if (mUi->stackedWidget->currentWidget() == mUi->pageAdvancedSettings) {
+        emit triggerGraphicsPageConfirm();
+    }
+
     ce->ignore();
     hide();
 }
 
 void PicoExtendedWindow::showEvent(QShowEvent* e) {
+    if (!mDebugUiConfigRequestSent) {
+        requestDebugUiConfig();
+        mDebugUiConfigRequestSent = true;
+    }
     if (mFirstShowEvent && !e->spontaneous()) {
         bool moved = false;
         if (getConsoleAgents()
@@ -428,6 +433,8 @@ void PicoExtendedWindow::showEvent(QShowEvent* e) {
 }
 
 void PicoExtendedWindow::hideEvent(QHideEvent* e) {
+    mUi->pageRecordPlayback->onExtendedWindowHidden();
+
     QFrame::hideEvent(e);
     {
         std::lock_guard<std::mutex> lk(mMutexVisible);
@@ -437,19 +444,14 @@ void PicoExtendedWindow::hideEvent(QHideEvent* e) {
 }
 
 void PicoExtendedWindow::mousePressEvent(QMouseEvent* e) {
-    this->raise();
-    this->activateWindow();
     QFrame::mousePressEvent(e);
+    this->activateWindow();
+    this->raise();
 }
 
-void PicoExtendedWindow::paintEvent(QPaintEvent* event) {
-    Q_UNUSED(event)
-
-    QStyleOption opt;
-    opt.initFrom(this);
-    QPainter p(this);
-    style()->drawPrimitive(QStyle::PE_Widget, &opt, &p, this);
-    QFrame::paintEvent(event);
+void PicoExtendedWindow::moveEvent(QMoveEvent *event) {
+    QFrame::moveEvent(event);
+    this->repaint();
 }
 
 void PicoExtendedWindow::onBtnCloseClicked() {
@@ -484,34 +486,15 @@ void PicoExtendedWindow::onBtnDebuggingClicked() {
     adjustTabs(PANE_IDX_SETTINGS);
 }
 
-void PicoExtendedWindow::onBtnHelpClicked() {
-    QUrl url("https://developer-cn.picoxr.com/document/unity/pico-emulator/");
-    QDesktopServices::openUrl(url);
+void PicoExtendedWindow::onBtnExperimentalClicked() {
+    adjustTabs(PANE_IDX_EXPERIMENTAL);
 }
 
-void PicoExtendedWindow::onBtnLogoutClicked() {
-    auto tf = [](const char* text) {
-        return qApp->translate("PicoExtendedWindow", text);
-    };
+void PicoExtendedWindow::onBtnAdvancedSettingsClicked() {
+    adjustTabs(PANE_IDX_ADVANCED_SETTINGS);
+}
 
-    PicoAlertDialog dialog(tf("Close Emulator and log out?"),
-                           {PicoAlertDialog::Ok, PicoAlertDialog::Cancel},
-                           PicoAlertDialog::Ok, this);
-    dialog.button(PicoAlertDialog::Ok)->setText(tf("Log Out"));
-    dialog.button(PicoAlertDialog::Cancel)->setText(tf("Cancel"));
-    if (QDialog::Accepted == dialog.exec()) {
-        // delete login cache
-        const char* avdPath = path_getAvdContentPath(
-                getConsoleAgents()->settings->hw()->avd_name);
-        if (avdPath) {
-            auto cacheFilePath = PathUtils::join(avdPath, kCacheFileName);
-            dinfo("delete cache file: %s", cacheFilePath.c_str());
-            System::get()->deleteFile(cacheFilePath);
-        }
-        // exit emulator
-        dialog.setParent(nullptr);
-        mEmulatorWindow->containerWindow()->close();
-    }
+void PicoExtendedWindow::onBtnHelpClicked() {
 }
 
 void PicoExtendedWindow::switchFrameAlways(bool showFrame) {
@@ -531,12 +514,13 @@ void PicoExtendedWindow::switchToTheme(const QString& styleString) {
     // Apply this style to other windows
     this->setStyleSheet(styleString);
     mUi->pageBattery->updateTheme(styleString);
-    mUi->pageRecordPlayback->updateThemeStyle(styleString);
+    mUi->pageRecordPlayback->updateTheme(styleString);
     mUi->pageShortcutKey->updataTheme(styleString);
     mUi->pageControllerSetting->updateTheme(styleString);
     mUi->pageBugReport->updateThemeStyle(styleString);
     mUi->pageAbout->updateTheme(styleString);
     mUi->pageDebugging->updateTheme(styleString);
+    mUi->pageAdvancedSettings->updateTheme(styleString);
 
     // Force a re-draw to make the new style take effect
     this->style()->unpolish(mUi->stackedWidget);

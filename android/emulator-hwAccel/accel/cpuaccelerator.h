@@ -58,11 +58,6 @@ std::string CpuAcceleratorToString(CpuAccelerator type);
 // the accelerator cannot be used.
 AndroidCpuAcceleration GetCurrentCpuAcceleratorStatusCode();
 
-// For unit testing/debugging purpose only, must be called before
-// GetCurrentCpuAccelerator().
-void SetCurrentCpuAcceleratorForTesting(CpuAccelerator accel,
-                                        AndroidCpuAcceleration status_code,
-                                        const char* status);
 
 // Returns the Hyper-V configuration of the current system
 // and a short message describing it.

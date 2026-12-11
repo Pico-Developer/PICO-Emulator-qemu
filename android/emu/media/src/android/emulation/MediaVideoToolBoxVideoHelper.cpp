@@ -622,7 +622,8 @@ void MediaVideoToolBoxVideoHelper::copyFrameToTextures() {
     auto ptspair = std::make_pair(mOutputPts, mTotalFrames);
     mVtbBufferMap[ptspair] = MediaSnapshotState::FrameInfo{
             std::vector<uint8_t>(),
-            std::vector<uint32_t>{texFrame.Ytex, texFrame.UVtex},
+            std::vector<uint64_t>{texFrame.Yimage, texFrame.Yhandle, texFrame.Ysize,
+                                    texFrame.UVimage, texFrame.UVhandle, texFrame.UVsize},
             (int)mOutputWidth,
             (int)mOutputHeight,
             (uint64_t)(mOutputPts),
@@ -705,7 +706,7 @@ void MediaVideoToolBoxVideoHelper::copyFrameToCPU() {
 
     auto ptspair = std::make_pair(mOutputPts, mTotalFrames);
     mVtbBufferMap[ptspair] = MediaSnapshotState::FrameInfo{
-            std::vector<uint8_t>(), std::vector<uint32_t>{},
+            std::vector<uint8_t>(), std::vector<uint64_t>{},
             (int)mOutputWidth,      (int)mOutputHeight,
             (uint64_t)(mOutputPts), ColorAspects{mColorAspects}};
     mVtbBufferMap[ptspair].data.swap(mSavedDecodedFrame);

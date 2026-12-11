@@ -143,8 +143,8 @@ void ModalOverlay::showButtonFunc(QString text,
                                     "style=\"%1\">%2</a></center>")
                                     .arg("text-decoration:none;color:#00bea4")
                                     .arg(text));
-    connect(clickableLabel, SIGNAL(linkActivated(const QString&)), this,
-            SLOT(slot_handleButtonFunc()));
+    connect(clickableLabel, &QLabel::linkActivated, this,
+            &ModalOverlay::slot_handleButtonFunc);
     mInnerLayout->addWidget(clickableLabel);
 }
 

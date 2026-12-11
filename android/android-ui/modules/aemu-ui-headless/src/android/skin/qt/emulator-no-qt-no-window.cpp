@@ -278,7 +278,12 @@ void EmulatorNoQtNoWindow::requestClose() {
         }
     }
 
-    android::base::System::get()->waitAndKillSelf();
+    const bool disableQuickboot =
+            getConsoleAgents()->settings->hw()->fastboot_forceColdBoot;
+    const int waitBeforeKillSeconds =
+            disableQuickboot ? android::base::System::DEFAULT_WAIT_TIME_BEFORE_KILL_IN_SECONDS
+                           : android::base::System::DEFAULT_SNAPSHOT_WAIT_TIME_BEFORE_KILL_IN_SECONDS;
+    android::base::System::get()->waitAndKillSelf(waitBeforeKillSeconds);
 
     if (fastSnapshotV1) {
         getConsoleAgents()->vm->system_shutdown_request(QemuShutdownCause::QEMU_SHUTDOWN_CAUSE_HOST_UI);

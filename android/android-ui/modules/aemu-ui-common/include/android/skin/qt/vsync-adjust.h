@@ -1,0 +1,6 @@
+#pragma once
+
+#define NO_OBSCURED_STATE 0
+#define PARTIAL_OBSCURED_STATE 1
+#define FULLY_OBSCURED_STATE 2
+#define INVALID_STATE -1

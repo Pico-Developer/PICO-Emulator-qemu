@@ -444,6 +444,8 @@ struct CPUState {
     hv_vcpu_exit_t* hvf_vcpu_exit_info;
     bool hvf_irq_pending;
     bool hvf_fiq_pending;
+    /* Mapping epoch of the in-flight HVF run, or UINT64_MAX when quiescent. */
+    uint64_t hvf_reclaim_run_epoch;
 #endif
     union {
         uint32_t u32;

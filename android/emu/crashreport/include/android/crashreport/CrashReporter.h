@@ -103,6 +103,10 @@ public:
 
     static FilePath databaseDirectory();
 
+    // Initialize crash reporting mechanism for a new thread.
+    // Should be called at the beginning of each new thread.
+    static void InitializeForThread();
+
 private:
     // Include the |message| as an annotation
     void passDumpMessage(const char* message);

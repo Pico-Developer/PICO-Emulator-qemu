@@ -21,11 +21,14 @@
  */
 #pragma once
 
+#include <atomic>         // for atomic
 #include <cstddef>        // for size_t
 #include <cstdint>        // for uint8_t, uint32_t
+#include <deque>          // for deque
 #include <functional>     // for function
 #include <memory>         // for shared_ptr
 #include <mutex>          // for mutex
+#include <optional>       // for optional
 #include <unordered_map>  // for unordered_map
 #include <vector>         // for vector
 
@@ -48,6 +51,14 @@ public:
         AndroidPipe* create(void* hwPipe,
                             const char* args,
                             enum AndroidPipeFlags flags) override;
+
+        bool canLoad() const override {
+            return true;
+        }
+
+        virtual AndroidPipe* load(void* hwPipe,
+                                  const char* args,
+                                  base::Stream* stream) override;
     };
 
     PicoemuPipe(void* hwPipe, Service* svc);
@@ -64,6 +75,9 @@ public:
     }
 
     void sendGuestPicoemuContents(const uint8_t* buf, size_t len);
+    void clearQueuedGuestWrites();
+
+    void onSave(android::base::Stream* stream) override {}
 
 private:
     // A state of read or write operation, encapsulating the data size + buffer
@@ -112,14 +126,14 @@ private:
         WritingState();
 
         void queueContents(const uint8_t* buf, size_t len);
+        ReadWriteState* peekInProgress();
         ReadWriteState* pickStateWithData();
         void clearQueued();
         bool hasData() const;
 
     private:
-        ReadWriteState* inProgress;
-        ReadWriteState* queued;
-        ReadWriteState states[2];  // the actual states storage
+        std::optional<ReadWriteState> inProgress;
+        std::deque<ReadWriteState> queuedStates;
         mutable std::mutex lock;
     };
 
@@ -136,6 +150,7 @@ private:
     ReadWriteState mGuestReadState;
 
     mutable std::mutex mLock;  // protects mWakeOnRead
+    mutable std::mutex mGuestRecvLock;
 };
 
 class PicoemuPipeManager {
@@ -162,7 +177,7 @@ private:
                               std::vector<PicoemuPipe::GuestPicoemuCallback>>
             sCallbackMap;
     static std::mutex sCallbackMapLock;
-    static bool sPipeEnabled;
+    static std::atomic<bool> sPipeEnabled;
 };
 
 void registerPicoemuPipeService(const char* service_name);

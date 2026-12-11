@@ -20,6 +20,7 @@
 #include <string.h>  // for memcpy
 
 #include <fstream>  // for ofstream, basic...
+#include <ctime>
 #include <memory>   // for shared_ptr
 #include <string_view>
 #include <vector>   // for vector
@@ -43,6 +44,96 @@ using android::base::PathUtils;
 
 namespace android {
 namespace emulation {
+namespace {
+
+// Builds the default screenshot file path when the caller passes a directory.
+std::string GetScreenshotOutputPath(const char* outputDirectoryPath) {
+    // 使用宿主机本地时间，保持年月日时分秒文件名可读。
+    const time_t now = android::base::System::get()->getUnixTime();
+    std::tm localTime = {};
+#ifdef _WIN32
+    if (localtime_s(&localTime, &now) != 0) {
+#else
+    if (localtime_r(&now, &localTime) == nullptr) {
+#endif
+        return {};
+    }
+    char fileName[100];
+    if (std::strftime(fileName, sizeof(fileName),
+                      "Screenshot_%Y%m%d%H%M%S.png", &localTime) == 0) {
+        return {};
+    }
+
+    return outputDirectoryPath
+            ? PathUtils::join(outputDirectoryPath, fileName)
+            : fileName;
+}
+
+// Serializes an Observation that carries raw RGB screenshot bytes.
+bool WriteObservationFile(const char* outputPath, Image& img, int displayId) {
+    std::ofstream file(PathUtils::asUnicodePath(outputPath).c_str(),
+                       std::ios_base::binary);
+    if (!file) {
+        derror("Failed to write a screenshot of display: %d to %s", displayId,
+               outputPath);
+        return false;
+    }
+
+    Observation observation;
+    observation.set_timestamp_us(android::base::System::get()->getUnixTimeUs());
+    Observation::Image* screen = observation.mutable_screen();
+    screen->set_width(img.getWidth());
+    screen->set_height(img.getHeight());
+    screen->set_num_channels(img.getChannels());
+    screen->set_data(img.getPixelBuf(), img.getPixelCount());
+    if (!observation.SerializeToOstream(&file) || !file) {
+        derror("Failed to serialize a screenshot observation of display: %d to %s",
+               displayId, outputPath);
+        return false;
+    }
+    return true;
+}
+
+// Writes an already encoded PNG buffer to disk without re-encoding it.
+bool WriteEncodedPngFile(const std::string& outputPath,
+                         Image& img,
+                         int displayId) {
+    std::ofstream file(PathUtils::asUnicodePath(outputPath.c_str()).c_str(),
+                       std::ios_base::binary);
+    if (!file) {
+        derror("Failed to write a screenshot of display: %d to %s", displayId,
+               outputPath.c_str());
+        return false;
+    }
+
+    file.write(reinterpret_cast<const char*>(img.getPixelBuf()),
+               img.getPixelCount());
+    // 在报告保存成功前完成缓冲区写入，并检查关闭时的写入错误。
+    file.close();
+    if (!file) {
+        derror("Failed to fully write a screenshot of display: %d to %s",
+               displayId, outputPath.c_str());
+        return false;
+    }
+    return true;
+}
+}  // namespace
+
+Image captureScreenshotImage(uint32_t displayId) {
+    const auto& renderer = android_getOpenglesRenderer();
+    SkinRotation rotation =
+            (SkinRotation)getConsoleAgents()->emu->getRotation();
+    if (const auto rendererPtr = renderer.get()) {
+        return takeScreenshot(ImageFormat::RGB888, rotation, rendererPtr,
+                              nullptr, displayId);
+    }
+    if (displayId > 0) {
+        return Image(0, 0, 0, ImageFormat::RGB888, {});
+    }
+    return takeScreenshot(
+            ImageFormat::RGB888, rotation, nullptr,
+            getConsoleAgents()->display->getFrameBuffer, displayId);
+}
 
 bool captureScreenshot(const char* outputDirectoryPath,
                        std::string* pOutputFilepath,
@@ -77,13 +168,16 @@ Image takeScreenshot(
         int desiredWidth,
         int desiredHeight,
         SkinRect rect) {
+    const bool requestRgbPixelsFromRenderer =
+            renderer && (desiredFormat == ImageFormat::PNG ||
+                         desiredFormat == ImageFormat::RGB888);
     unsigned int nChannels = 4;
     unsigned int width;
     unsigned int height;
     ImageFormat outputFormat = ImageFormat::RGBA8888;
     std::vector<unsigned char> pixelBuffer(0);
     if (renderer) {
-        if (desiredFormat == ImageFormat::RGB888) {
+        if (requestRgbPixelsFromRenderer) {
             nChannels = 3;
             outputFormat = ImageFormat::RGB888;
         }
@@ -170,7 +264,9 @@ Image takeScreenshot(
             }
         }
     }
-    // We only convert png/ RGBA8888 -> RBG888 at this time..
+    // Renderer PNG screenshots are written as RGB to avoid leaking undefined
+    // alpha from readback, which can make some viewers show a transparent
+    // image in Vulkan scenes.
     switch (desiredFormat) {
         case ImageFormat::PNG: {
             std::vector<uint8_t> pngData;
@@ -219,6 +315,11 @@ bool captureScreenshot(
         const char* outputDirectoryPath,
         std::string* pOutputFilepath,
         int displayId) {
+    const bool writeObservation =
+            outputDirectoryPath && str_ends_with(outputDirectoryPath, ".pb");
+    const ImageFormat imageFormat =
+            writeObservation ? ImageFormat::RGB888 : ImageFormat::PNG;
+
     if (!renderer && !getFrameBuffer) {
         dwarning(
                 "Unable to take a screenshot of display: %d. No framebuffer, "
@@ -227,61 +328,31 @@ bool captureScreenshot(
         return false;
     }
 
-    Image img = takeScreenshot(ImageFormat::RAW, rotation, renderer,
-                               getFrameBuffer, displayId);
-
+    Image img = takeScreenshot(imageFormat, rotation, renderer, getFrameBuffer,
+                               displayId);
     if (img.getWidth() == 0 || img.getHeight() == 0) {
         derror("Failed to take a screenshot of display: %d, received: (%dx%d)",
                displayId, img.getWidth(), img.getHeight());
         return false;
     }
 
-    // If the given directory path is actually a filename with a protobuf
-    // extension, write a serialized Observation instead.
-    std::string outputFilePath;
-    if (outputDirectoryPath && str_ends_with(outputDirectoryPath, ".pb")) {
-        std::ofstream file(PathUtils::asUnicodePath(outputDirectoryPath).c_str(), std::ios_base::binary);
-        if (!file) {
-            derror("Failed to write a screenshot of display: %d to %s",
-                   displayId, outputDirectoryPath);
-            return false;
-        }
-
-        Observation observation;
-        observation.set_timestamp_us(
-                android::base::System::get()->getUnixTimeUs());
-        Observation::Image* screen = observation.mutable_screen();
-        screen->set_width(img.getWidth());
-        screen->set_height(img.getHeight());
-        screen->set_num_channels(img.getChannels());
-        screen->set_data(img.getPixelBuf(), img.getPixelCount());
-        observation.SerializeToOstream(&file);
-        return true;
+    if (writeObservation) {
+        return WriteObservationFile(outputDirectoryPath, img, displayId);
     }
 
-    // Custom filename
-    if (outputDirectoryPath && str_ends_with(outputDirectoryPath, ".png")) {
-        outputFilePath = outputDirectoryPath;
-    } else {
-        char fileName[100];
-        // the file name is ~25 characters
-        int fileNameSize = snprintf(
-                fileName, sizeof(fileName), "Screenshot_%lld.png",
-                (long long int)android::base::System::get()->getUnixTime());
-        assert(fileNameSize < sizeof(fileName));
-        (void)fileNameSize;
-
-        outputFilePath = outputDirectoryPath ?
-                android::base::PathUtils::join(outputDirectoryPath, fileName) : fileName;
+    std::string outputFilePath =
+            (outputDirectoryPath && str_ends_with(outputDirectoryPath, ".png"))
+            ? outputDirectoryPath
+            : GetScreenshotOutputPath(outputDirectoryPath);
+    if (outputFilePath.empty()) {
+        return false;
+    }
+    if (!WriteEncodedPngFile(outputFilePath, img, displayId)) {
+        return false;
     }
     if (pOutputFilepath) {
         *pOutputFilepath = outputFilePath;
     }
-
-    // already rotated through rendering
-    rotation = renderer ? SKIN_ROTATION_0 : rotation;
-    savepng(outputFilePath.c_str(), img.getChannels(), img.getWidth(),
-            img.getHeight(), rotation, img.getPixelBuf());
     return true;
 }
 

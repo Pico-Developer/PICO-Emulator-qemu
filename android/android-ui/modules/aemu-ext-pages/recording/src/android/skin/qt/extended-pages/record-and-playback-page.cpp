@@ -11,7 +11,7 @@
 
 #include "android/skin/qt/extended-pages/record-and-playback-page.h"
 
-#include <QTabWidget>  // for QTa...
+#include <QTabWidget>                                             // for QTa...
 
 #include "android/avd/info.h"                         // for avdInfo_getAvdF...
 #include "android/avd/util.h"                         // for AVD_ANDROID_AUTO
@@ -25,6 +25,18 @@ class QWidget;
 RecordAndPlaybackPage::RecordAndPlaybackPage(QWidget* parent)
     : QWidget(parent), mUi(new Ui::RecordAndPlaybackPage()) {
     mUi->setupUi(this);
+
+    AvdFlavor flavor =
+            avdInfo_getAvdFlavor(getConsoleAgents()->settings->avdInfo());
+    if (flavor == AVD_ANDROID_AUTO) {
+        // Android Auto doesn't need to support the macro playback.
+        mUi->tabWidget->removeTab(1);
+    } else if (flavor == AVD_DEV_2024) {
+        // Android XR doesn't support the macro playback and does not display
+        // setting page since it has only macro specific settings.
+        mUi->tabWidget->removeTab(2);
+        mUi->tabWidget->removeTab(1);
+    }
 
     connect(mUi->recordSettings, SIGNAL(on_toggleMacros_toggled(bool)),
             mUi->recordMacro, SLOT(enablePresetMacros(bool)));

@@ -27,6 +27,11 @@ void udp6_input(struct mbuf *m)
     }
 
     ip = mtod(m, struct ip6 *);
+    if (m->m_len < iphlen + sizeof(struct udphdr) ||
+        ntohs(ip->ip_pl) < sizeof(struct udphdr) ||
+        m->m_len < iphlen + ntohs(ip->ip_pl)) {
+        goto bad;
+    }
     m->m_len -= iphlen;
     m->m_data += iphlen;
     uh = mtod(m, struct udphdr *);
@@ -38,6 +43,9 @@ void udp6_input(struct mbuf *m)
     }
 
     len = ntohs((uint16_t)uh->uh_ulen);
+    if (len < sizeof(struct udphdr)) {
+        goto bad;
+    }
 
     /*
      * Make mbuf data length reflect UDP length.
@@ -118,7 +126,8 @@ void udp6_input(struct mbuf *m)
     /*
      * Now we sendto() the packet.
      */
-    if (sosendto(so, m) == -1) {
+    if (sosendto(so, m) == -1 &&
+        errno != EAGAIN && errno != EWOULDBLOCK) {
         m->m_len += iphlen;
         m->m_data -= iphlen;
         *ip = save_ip;

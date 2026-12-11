@@ -3,6 +3,8 @@ android_qt_lib(
   INCLUDES src
   SRC android/skin/qt/extended-pages/bug-report-page.cpp
       android/skin/qt/extended-pages/bug-report-page.ui
+      android/skin/qt/extended-pages/pico-bugreport-page.cpp
+      android/skin/qt/extended-pages/pico-bugreport-page.ui
   DEPS android-emu
        curl
        qemu-host-common-headers

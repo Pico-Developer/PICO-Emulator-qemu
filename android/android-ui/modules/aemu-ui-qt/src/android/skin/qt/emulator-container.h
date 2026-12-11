@@ -11,19 +11,25 @@
 
 #pragma once
 
-#include <qcoreevent.h>                    // for QEvent::Type, QEvent (ptr ...
-#include <qobjectdefs.h>                   // for Q_OBJECT, signals, slots
-#include <QEvent>                          // for QEvent
-#include <QList>                           // for QList
-#include <QScrollArea>                     // for QScrollArea
-#include <QSize>                           // for QSize
-#include <QString>                         // for QString
-#include <QTimer>                          // for QTimer
+#include <qcoreevent.h>   // for QEvent::Type, QEvent (ptr ...
+#include <qobjectdefs.h>  // for Q_OBJECT, signals, slots
+#include <QElapsedTimer>  // for QElapsedTimer
+#include <QEvent>         // for QEvent
+#include <QList>          // for QList
+#include <QRect>          // for QRect
+#include <QScrollArea>    // for QScrollArea
+#include <QSize>          // for QSize
+#include <QString>        // for QString
+#include <QThread>        // for QThread
+#include <QTimer>         // for QTimer
+#include <atomic>         // for atomic
 
 #include "aemu/base/memory/OnDemand.h"  // for OnDemand
-#include "android/skin/qt/ModalOverlay.h"  // for ModalOverlay, ModalOverlay...
+#include "android/emulation/vsync_config.h"
 #include "android/skin/qt/OverlayMessageCenter.h"
+#include "android/skin/qt/SpinnerOverlay.h"
 #include "android/skin/qt/qscrollareawindow.h"
+#include "android/skin/qt/vsync-adjust.h"
 
 class EmulatorQtWindow;
 class QCloseEvent;
@@ -38,7 +44,11 @@ class QString;
 class QWidget;
 class VirtualSceneInfoDialog;
 
+#ifdef __APPLE__
+class EmulatorContainer : public QScrollArea {
+#else
 class EmulatorContainer : public QScrollAreaWindow {
+#endif
     Q_OBJECT
 public:
     explicit EmulatorContainer(EmulatorQtWindow* window);
@@ -58,44 +68,81 @@ public:
 
     void show();
     void showMinimized();
-    void showWindowMaximized() override;
 #ifdef __APPLE__
+    void showWindowMaximized();
+    void closeWindow();
     void windowAdoptShow(WId parentWid, QWidget* subWidget) const;
+    bool eventFilter(QObject* watched, QEvent* event) override;
+#else
+    void showWindowMaximized() override;
+    void closeWindow() override;
 #endif
-    int titleBarHeight();
+    int titleBarHeight() const;
     void stopResizeTimer();
     QSize viewportSize() const;
     QSize startDragSize() const;
+    QRect screenMaskGlobalRect() const;
 
     void prepareForRotation() { mRotating = true; }
     Ui::OverlayMessageCenter& messageCenter();
 
+    void setSystemSyncStatus(bool finished) { mIsSyncFinished.store(finished); }
+    void runSystemSyncAndAwait(qint64 timeoutMs = 300);
+    void startDetect();
+    void stopDetect();
+    void setVsyncAdjustEnabled(bool enabled);
+    QRect lastWindowRect() const { return mLastWindowRect; }
+    void setLastWindowRect(const QRect& newWindowRect) {
+        mLastWindowRect = newWindowRect;
+    }
+    void showStartupOverlay(const QString& text);
+    void hideStartupOverlay();
+
+public slots:
+    void onObscureStateReceived(int obscured_state);
 signals:
     void showModalOverlay(QString text);
     void hideModalOverlay();
     void setModalOverlayFunc(QString text,
-                             Ui::ModalOverlay::OverlayButtonFunc func);
+                             Ui::SpinnerOverlay::OverlayButtonFunc func);
     void showVirtualSceneInfoDialog();
     void hideVirtualSceneInfoDialog();
+    void screenMaskGeometryChanged();
 
 private slots:
     void slot_resizeDone();
     void slot_showModalOverlay(QString text);
     void slot_hideModalOverlay();
     void slot_setModalOverlayFunc(QString text,
-                                  Ui::ModalOverlay::OverlayButtonFunc func);
+                                  Ui::SpinnerOverlay::OverlayButtonFunc func);
     void slot_showVirtualSceneInfoDialog();
     void slot_hideVirtualSceneInfoDialog();
     void slot_messagesResized();
-
+    void slot_vsyncPollTimerFired();
 private:
+    QRect contentLocalRect() const;
+    QRect maskLocalRect() const;
+    QRect toGlobalRect(const QRect& localRect) const;
+    void ensureSpinnerOverlay(const QString& text);
+    void ensureStartupOverlay(const QString& text);
     void startResizeTimer();
     void adjustModalOverlayGeometry();
+    void adjustStartupOverlayGeometry();
     void adjustVirtualSceneDialogGeometry();
     void adjustMessagesOverlayGeometry();
+    void notifyScreenMaskGeometryChanged();
+    bool isMinimized();
+    void setDisplayVsync(int vsyncFreq, const char* reason);
+    void dealWithMaxFps(int obscured_state);
+    void dealWithMidFps(int obscured_state);
+    void dealWithMinFps(int obscured_state);
+#ifdef __linux__
+    int getWindowObscurationState(void* id) { return 0; }
+#endif
 
     EmulatorQtWindow* mEmulatorWindow;
-    Ui::ModalOverlay* mModalOverlay = nullptr;
+    Ui::SpinnerOverlay* mSpinnerOverlay = nullptr;
+    Ui::SpinnerOverlay* mStartupOverlay = nullptr;
     VirtualSceneInfoDialog* mVirtualSceneInfo = nullptr;
     bool mShouldCreateVirtualSceneInfo = false;
     bool mVirtualSceneWindowShown = false;
@@ -107,4 +154,16 @@ private:
 
     bool mIsDraging = false;
     QSize mStartDragSize;
+    QTimer mVsyncPollTimer;
+    uint32_t mMaxFps;
+    uint32_t mVsyncFreq;
+    uint32_t mPartialObscuredCount = 0;
+    uint32_t mFullyObscuredCount = 0;
+
+    std::atomic<bool> mIsSyncFinished = {false};
+    bool mIsVsyncAdjustEnabled = false;
+    bool mIsNoAdjustVsync = false;
+    QRect mLastWindowRect;
+    QRect mLastScreenMaskGlobalRect;
+    bool mFirstShow = false;
 };

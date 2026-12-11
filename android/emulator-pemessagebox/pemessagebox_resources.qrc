@@ -1,0 +1,14 @@
+<RCC>
+    <qresource prefix="/pico-dark">
+        <file alias="msgbox_checked">../android-ui/modules/aemu-ui-qt/src/android/skin/qt/images/pico-dark/msgbox_checked.svg</file>
+        <file alias="msgbox_unchecked">../android-ui/modules/aemu-ui-qt/src/android/skin/qt/images/pico-dark/msgbox_unchecked.svg</file>
+        <file alias="msgbox_info">../android-ui/modules/aemu-ui-qt/src/android/skin/qt/images/pico-dark/msgbox_info.svg</file>
+        <file alias="msgbox_error">../android-ui/modules/aemu-ui-qt/src/android/skin/qt/images/pico-dark/msgbox_error.svg</file>
+        <file alias="msgbox_question">../android-ui/modules/aemu-ui-qt/src/android/skin/qt/images/pico-dark/msgbox_question.svg</file>
+        <file alias="msgbox_warn">../android-ui/modules/aemu-ui-qt/src/android/skin/qt/images/pico-dark/msgbox_warn.svg</file>
+    </qresource>
+    <qresource prefix="/translations">
+        <file alias="emulator_zh_CN">../android-ui/modules/aemu-ui-qt/src/android/skin/qt/translations/emulator_zh_CN.qm</file>
+        <file alias="emulator_en_US">../android-ui/modules/aemu-ui-qt/src/android/skin/qt/translations/emulator_en_US.qm</file>
+    </qresource>
+</RCC>

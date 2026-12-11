@@ -13,7 +13,9 @@
 
 #include <string.h>   // for strcmp, strchr
 #include <algorithm>  // for replace_if
+#include <cstdlib>    // for free
 #include <map>        // for dedup user options
+#include <memory>     // for unique_ptr
 #include <ostream>    // for operator<<, ostream
 #include <string>     // for string, operator+
 
@@ -24,6 +26,7 @@
 #include "aemu/base/misc/StringUtils.h"         // for splitTokens
 #include "android/emulation/control/adb/adbkey.h"  // for getPrivateAdbKeyPath
 #include "android/emulation/resizable_display_config.h"
+#include "android/utils/dll.h"              // for ADynamicLibrary
 #include "host-common/FeatureControl.h"  // for isEnabled
 #include "host-common/Features.h"        // for AndroidbootProps2
 #include "android/hw-sensors.h"                     // for android_foldable_...
@@ -37,6 +40,74 @@ static const char kSysfsAndroidDtDir[] =
         "/sys/bus/platform/devices/ANDR0001:00/properties/android/";
 static const char kSysfsAndroidDtDirDtb[] =
         "/proc/device-tree/firmware/android/";
+
+#if !defined(__APPLE__)
+struct DynamicLibraryCloser {
+    void operator()(ADynamicLibrary* library) const {
+        if (library != nullptr) {
+            adynamicLibrary_close(library);
+        }
+    }
+};
+
+using DynamicLibraryPtr =
+        std::unique_ptr<ADynamicLibrary, DynamicLibraryCloser>;
+
+bool isCudaNvdecAvailable() {
+#if defined(_WIN32)
+    constexpr char kCudaLibrary[] = "nvcuda.dll";
+    constexpr char kNvcuvidLibrary[] = "nvcuvid.dll";
+#else
+    constexpr char kCudaLibrary[] = "libcuda.so.1";
+    constexpr char kNvcuvidLibrary[] = "libnvcuvid.so.1";
+#endif
+    constexpr int kCudaSuccess = 0;
+    using CuInit = int (*)(unsigned int);
+    using CuDeviceGetCount = int (*)(int*);
+
+    const auto openLibrary = [](const char* name) {
+        char* error = nullptr;
+        DynamicLibraryPtr library(adynamicLibrary_open(name, &error));
+        std::free(error);
+        return library;
+    };
+    const auto findSymbol = [](ADynamicLibrary* library,
+                               const char* name) -> void* {
+        char* error = nullptr;
+        void* symbol = adynamicLibrary_findSymbol(library, name, &error);
+        std::free(error);
+        return symbol;
+    };
+
+    DynamicLibraryPtr cudaLibrary = openLibrary(kCudaLibrary);
+    if (!cudaLibrary) {
+        return false;
+    }
+
+    const auto cuInit =
+            reinterpret_cast<CuInit>(findSymbol(cudaLibrary.get(), "cuInit"));
+    const auto cuDeviceGetCount = reinterpret_cast<CuDeviceGetCount>(
+            findSymbol(cudaLibrary.get(), "cuDeviceGetCount"));
+    if (cuInit == nullptr || cuDeviceGetCount == nullptr ||
+        cuInit(0) != kCudaSuccess) {
+        return false;
+    }
+
+    int deviceCount = 0;
+    if (cuDeviceGetCount(&deviceCount) != kCudaSuccess || deviceCount <= 0) {
+        return false;
+    }
+
+    // CUDA enumerates NVIDIA devices independently of the selected renderer.
+    DynamicLibraryPtr nvcuvidLibrary = openLibrary(kNvcuvidLibrary);
+    if (!nvcuvidLibrary) {
+        return false;
+    }
+
+    // The decoder initializes its complete NVDEC dispatch table later.
+    return findSymbol(nvcuvidLibrary.get(), "cuvidGetDecoderCaps") != nullptr;
+}
+#endif
 
 }  // namespace
 
@@ -169,6 +240,9 @@ std::vector<std::pair<std::string, std::string>> getUserspaceBootProperties(
     const char* qemuVsyncProp;
     const char* qemuGltransportNameProp;
     const char* hwGltransportNameProp;
+    const char* pipeBlockModeProp;
+    const char* asgBackoffitersProp;
+    const char* asgBackoffincrementProp;
     const char* qemuDrawFlushIntervalProp;
     const char* qemuOpenglesVersionProp;
     const char* qemuUirendererProp;
@@ -183,6 +257,7 @@ std::vector<std::pair<std::string, std::string>> getUserspaceBootProperties(
     const char* androidQemudProp;
     const char* qemuHwcodecAvcdecProp;
     const char* qemuHwcodecHevcdecProp;
+    const char* qemuHwcodecMvhevcdecProp;
     const char* qemuHwcodecVpxdecProp;
     const char* androidbootLogcatProp;
     const char* adbKeyProp;
@@ -211,6 +286,9 @@ std::vector<std::pair<std::string, std::string>> getUserspaceBootProperties(
         qemuVsyncProp = "androidboot.qemu.vsync";
         qemuGltransportNameProp = "androidboot.qemu.gltransport.name";
         hwGltransportNameProp = "androidboot.hardware.gltransport";
+        pipeBlockModeProp = "androidboot.qemu.pipe.block.mode";
+        asgBackoffitersProp = "androidboot.asg.backoffiters";
+        asgBackoffincrementProp = "androidboot.asg.backoffincrement";
         qemuDrawFlushIntervalProp =
                 "androidboot.qemu.gltransport.drawFlushInterval";
         qemuOpenglesVersionProp = "androidboot.opengles.version";
@@ -226,6 +304,7 @@ std::vector<std::pair<std::string, std::string>> getUserspaceBootProperties(
         androidQemudProp = nullptr;  // deprecated
         qemuHwcodecAvcdecProp = "androidboot.qemu.hwcodec.avcdec";
         qemuHwcodecHevcdecProp = "androidboot.qemu.hwcodec.hevcdec";
+        qemuHwcodecMvhevcdecProp = "androidboot.qemu.hwcodec.mvhevcdec";
         qemuHwcodecVpxdecProp = "androidboot.qemu.hwcodec.vpxdec";
         androidbootLogcatProp = "androidboot.logcat";
         adbKeyProp = "androidboot.qemu.adb.pubkey";
@@ -251,6 +330,7 @@ std::vector<std::pair<std::string, std::string>> getUserspaceBootProperties(
         qemuVsyncProp = "qemu.vsync";
         qemuGltransportNameProp = "qemu.gltransport";
         hwGltransportNameProp = nullptr;
+        pipeBlockModeProp = nullptr;
         qemuDrawFlushIntervalProp = "qemu.gltransport.drawFlushInterval";
         qemuOpenglesVersionProp = "qemu.opengles.version";
         qemuUirendererProp = "qemu.uirenderer";
@@ -265,6 +345,7 @@ std::vector<std::pair<std::string, std::string>> getUserspaceBootProperties(
         androidQemudProp = "android.qemud";
         qemuHwcodecAvcdecProp = "qemu.hwcodec.avcdec";
         qemuHwcodecHevcdecProp = "qemu.hwcodec.hevcdec";
+        qemuHwcodecMvhevcdecProp = "qemu.hwcodec.mvhevcdec";
         qemuHwcodecVpxdecProp = "qemu.hwcodec.vpxdec";
         androidbootLogcatProp = nullptr;
         adbKeyProp = nullptr;
@@ -311,7 +392,7 @@ std::vector<std::pair<std::string, std::string>> getUserspaceBootProperties(
         fc::setEnabledOverride(fc::GuestAngle, true);
     }
     if (fc::isEnabled(fc::GuestAngle)) {
-        params.push_back({"androidboot.hardwareegl", "angle"});
+        params.push_back({"androidboot.hardwareegl", "guest_angle"});
 
         if (!fc::isEnabled(fc::Vulkan)) {
             // Cannot use GuestAngle without Vulkan enabled
@@ -355,24 +436,24 @@ std::vector<std::pair<std::string, std::string>> getUserspaceBootProperties(
                 // created even without the above extensions.
                 // TODO(b/238024366): this may not fit into character
                 // limitations
-                const char* extensionLimitStr = "exposeN*";
-                const int MAX_PARAM_LENGTH = 92;
-                const bool safeToAdd =
-                        (angle_overrides_disabled.size() +
-                         strlen(extensionLimitStr)) < MAX_PARAM_LENGTH;
-                if (safeToAdd) {
-                    if (angle_overrides_disabled.size()) {
-                        angle_overrides_disabled += ":";
-                    }
-                    angle_overrides_disabled += extensionLimitStr;
-                } else {
-                    WARN("Cannot add angle boot parameter '%s', character "
-                         "limit exceeded (len=%u max=%u).",
-                         extensionLimitStr,
-                         angle_overrides_disabled.size() +
-                                 strlen(extensionLimitStr),
-                         MAX_PARAM_LENGTH);
-                }
+                // const char* extensionLimitStr = "exposeN*";
+                // const int MAX_PARAM_LENGTH = 92;
+                // const bool safeToAdd =
+                //         (angle_overrides_disabled.size() +
+                //          strlen(extensionLimitStr)) < MAX_PARAM_LENGTH;
+                // if (safeToAdd) {
+                //     if (angle_overrides_disabled.size()) {
+                //         angle_overrides_disabled += ":";
+                //     }
+                //     angle_overrides_disabled += extensionLimitStr;
+                // } else {
+                //     WARN("Cannot add angle boot parameter '%s', character "
+                //          "limit exceeded (len=%u max=%u).",
+                //          extensionLimitStr,
+                //          angle_overrides_disabled.size() +
+                //                  strlen(extensionLimitStr),
+                //          MAX_PARAM_LENGTH);
+                // }
             }
         }
 
@@ -423,6 +504,19 @@ std::vector<std::pair<std::string, std::string>> getUserspaceBootProperties(
             params.push_back(
                     {"androidboot.hardware.angle_feature_overrides_enabled",
                      angle_overrides_enabled});
+        }
+
+        if (hw && hw->hw_gpu_device_profile_enabled) {
+            if (hw->hw_gpu_device_profile_gl_vendor &&
+                hw->hw_gpu_device_profile_gl_vendor[0]) {
+                params.push_back({"androidboot.hardware.angle_gl_vendor",
+                                  hw->hw_gpu_device_profile_gl_vendor});
+            }
+            if (hw->hw_gpu_device_profile_gl_renderer &&
+                hw->hw_gpu_device_profile_gl_renderer[0]) {
+                params.push_back({"androidboot.hardware.angle_gl_renderer",
+                                  hw->hw_gpu_device_profile_gl_renderer});
+            }
         }
     }
 
@@ -517,46 +611,31 @@ std::vector<std::pair<std::string, std::string>> getUserspaceBootProperties(
             {qemuDrawFlushIntervalProp,
              StringFormat("%u", hw->hw_gltransport_drawFlushInterval)});
 
+    if (pipeBlockModeProp) {
+        params.push_back(
+                {pipeBlockModeProp,
+                 hw->hw_gltransport_pipe_blockMode ? "1" : "0"});
+    }
+
+    if (!strcmp(hw->hw_gltransport, "asg")) {
+        params.push_back({asgBackoffitersProp, StringFormat("%u", hw->hw_gltransport_asg_backoffiters)});
+        params.push_back({asgBackoffincrementProp, StringFormat("%u", hw->hw_gltransport_asg_backoffincrement)});
+    }
+
     // OpenGL ES related setup
     // 1. Set opengles.version and set Skia as UI renderer if
     // GLESDynamicVersion = on (i.e., is a reasonably good driver)
     params.push_back({qemuOpenglesVersionProp,
                       StringFormat("%d", bootPropOpenglesVersion)});
 
-    const char* qemuUirendererPropValue = nullptr;
-    const char* qemuRenderenginePropValue = nullptr;
+    const char* qemuUirendererPropValue = "skiavk";
+    const char* qemuRenderenginePropValue = "skiavkthreaded";
     if (opts->systemui_renderer) {
         // Enforce user given renderer backend parameter, this path is not
         // guaranteed to work but will give users an option to select different
         // backend in case of any issues.
         qemuUirendererPropValue = opts->systemui_renderer;
         qemuRenderenginePropValue = opts->systemui_renderer;
-    } else {
-        // SkiaVK requires multiple graphics queues and it works better with
-        // GuestAngle. This behavior requires system image to support overriding
-        // hwui and renderengine backends, which is only guaranteed to be supported
-        // on XR and API level 36+ AVD images. Some AVD images with API level 34
-        // will also support it.
-        const bool avdSupportsSkiaVk =
-                ((apiLevel >= 34 && fc::isEnabled(fc::GuestAngle)) ||
-                 apiLevel >= 36);
-        const bool gpuSupportsSkiaVk = fc::isEnabled(fc::Vulkan);
-        // TODO(b/394566319): InternalEmulationFailure errors when skiavk is
-        // used without minigbm on Windows
-        // Always enable skiavk when GuestAngle is used.
-        const bool systemSupportsSkiaVk =
-                fc::isEnabled(fc::Minigbm) || fc::isEnabled(fc::GuestAngle);
-
-        const bool enableSkiaVk =
-                avdSupportsSkiaVk && gpuSupportsSkiaVk && systemSupportsSkiaVk;
-        if (enableSkiaVk) {
-            qemuUirendererPropValue = "skiavk";
-            qemuRenderenginePropValue = "skiavk";
-        }
-    }
-
-    if (fc::isEnabled(fc::GLESDynamicVersion) && !qemuUirendererPropValue) {
-        qemuUirendererPropValue = "skiagl";
     }
 
     if (qemuUirendererPropValue) {
@@ -691,6 +770,13 @@ std::vector<std::pair<std::string, std::string>> getUserspaceBootProperties(
         params.push_back({qemuHwcodecAvcdecProp, "2"});
         params.push_back({qemuHwcodecHevcdecProp, "2"});
         params.push_back({qemuHwcodecVpxdecProp, "2"});
+#if defined(__APPLE__)
+        params.push_back({qemuHwcodecMvhevcdecProp, "2"});
+#else
+        if (isCudaNvdecAvailable()) {
+            params.push_back({qemuHwcodecMvhevcdecProp, "2"});
+        }
+#endif
     }
 
     if (fc::isEnabled(fc::SupportPixelFold)) {

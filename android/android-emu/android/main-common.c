@@ -16,11 +16,6 @@
 #include <inttypes.h>                                       // for PRIu64
 #include <limits.h>                                         // for PATH_MAX
 
-#include <openssl/evp.h>
-#include <openssl/pem.h>
-#include <openssl/sha.h>
-#include <openssl/rsa.h>
-
 #include "android/avd/info.h"                               // for avdInfo_g...
 #include "android/avd/util.h"                               // for AVD_PHONE
 #include "aemu/base/gl_object_counter.h"                 // for android_g...
@@ -55,9 +50,6 @@
 #include "android/utils/system.h"                           // for AFREE
 #include "android/utils/x86_cpuid.h"                        // for android_g...
 #include "android/version.h"                                // for EMULATOR_...
-
-//include obfuscation config , create in android-emu.cmake's obfuscator.cmake
-#include "obfuscation_config.h"
 
 struct QAndroidEmulatorWindowAgent;
 #ifdef _WIN32
@@ -585,115 +577,6 @@ FILE* utf8_fopen(const char* filename, const char* mode) {
 }
 #endif
 
-static char* getFileSha256Sum(const char* filePath) {
-    int shaDigestLen = 32;
-    FILE *file = utf8_fopen(filePath, "rb");
-    if (!file) {
-        perror("utf8_fopen");
-        return NULL;
-    }
-
-    char buffer[1024];
-    SHA256_CTX sha256;
-    SHA256_Init(&sha256);
-
-    size_t bytes_read;
-    while ((bytes_read = fread(buffer, 1, sizeof(buffer), file))) {
-        SHA256_Update(&sha256, buffer, bytes_read);
-    }
-
-    unsigned char hash[shaDigestLen];
-    SHA256_Final(hash, &sha256);
-
-    char* hashStr = (char *)malloc(shaDigestLen * 2 + 1);
-    memset(hashStr, 0 , shaDigestLen * 2 + 1);
-    for(int i = 0; i < shaDigestLen; i++) {
-        sprintf(hashStr + i * 2, "%02x", hash[i]);
-    }
-    fclose(file);
-
-    return hashStr;
-}
-
-int verify_signature(const char* pubkey_path, const char* signature_path, const char* filepath) {
-
-    //FILE* pubkey_file = utf8_fopen(pubkey_path, "rb");
-    FILE* signature_file = utf8_fopen(signature_path, "rb");
-    FILE* data_file = utf8_fopen(filepath, "rb");
-
-
-    if (signature_file == NULL || data_file == NULL) {
-        derror("Failed to open files:%s; or %s.\n", signature_path, filepath);
-        return -1;
-    }
-
-    //for release version, used by external users, only rls branch use this key
-    const char* releasepubKey = OBFUSCATE_STR("-----BEGIN PUBLIC KEY-----\n"
-        "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3KDUj7CK8JkQnbYy1vAF\n"
-        "wVOSuRYYkkQ1GDE7wZQVyo8LRv8x+OIMSGTV+RQNelsnZ+KBulEaWW13dmvkLSMf\n"
-        "VElpqa3I0vTc36N+3nUTya6Yd4/nYU4kRB1SnoVcLK+dBL71Rv7T95AvPUCynfkv\n"
-        "6EA1nKFiZ1i3HyzeKp6hqQ0d7/JwoJ9D1KDnOy9AayWyYys96PAqDjaNuRhlinQR\n"
-        "hU28nsLKpkexIWrg0HYtCejxLmkLYRuy0GSILJghMVkzyD0XQyCr7JjwgJA1ErSj\n"
-        "rZMjn81iPOSIsc92NjRHsQAzOxdVd6ES5iJwg0OiHjjNYo59wj8ZEnpEnEOm54PG\n"
-        "oQIDAQAB\n"
-        "-----END PUBLIC KEY-----\n");
-
-    //for daily developer use, main and mol branch use this key
-    const char* debugPubKey = OBFUSCATE_STR("-----BEGIN PUBLIC KEY-----\n"
-        "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3x8nWH3VqJ7Wm31RqRgb\n"
-        "DusVBESEXqnmVUswBZEf+oBfN9sr5Rn3lptcWxOufYt8CMegZwwnRbLRdNzOy4xL\n"
-        "VP6GXCE8fnLejSrqDjrKGeQfzfoIc1t+sYraOsbABaNn5zhWP0fq2Uda/+SiD6e/\n"
-        "YyiAMMiyDwRJjd6JgxJMzSr9289Vl7wIE1DsWol9QVtMEv9Pi/zEAdLvVMoDNxDf\n"
-        "KTTx35DoBegL5XecGhLLprDh7yYnzxCxOM9/vXa70mSvxOvOUQkh2Ytw5HqqYLv9\n"
-        "UOMXSty2B6nwUzjI9NNfztlSyBqD3mZWgmAfed7YpHkveGH7Skgv58SzZkKd5GRJ\n"
-        "MQIDAQAB\n"
-        "-----END PUBLIC KEY-----\n");
-
-    const char* pubkey = DEOBFUSCATE_STR(debugPubKey);
-    if(strcmp(EMULATOR_VERSION_IS_RELEASE, "1") == 0) {
-        pubkey = DEOBFUSCATE_STR(releasepubKey);
-        D("main-common use release version\n");
-    } else {
-        D("main-common use debug version\n");
-    }
-
-    BIO* bio = BIO_new_mem_buf(pubkey, -1);
-    RSA* rsa_pubkey = PEM_read_bio_RSA_PUBKEY(bio, NULL, NULL, NULL);
-
-
-    //RSA* rsa_pubkey = PEM_read_RSA_PUBKEY(pubkey_file, NULL, NULL, NULL);
-
-    if (rsa_pubkey == NULL) {
-        //fclose(pubkey_file);
-        fclose(signature_file);
-        fclose(data_file);
-        printf("Failed to read public key.\n");
-        return -1;
-    }
-
-    unsigned char buffer[4096];
-    unsigned char hash[SHA256_DIGEST_LENGTH];
-    SHA256_CTX sha256;
-    SHA256_Init(&sha256);
-
-    int bytes;
-    while ((bytes = fread(buffer, 1, sizeof(buffer), data_file)) != 0)
-        SHA256_Update(&sha256, buffer, bytes);
-    SHA256_Final(hash, &sha256);
-
-    unsigned char* signature = (unsigned char*)malloc(RSA_size(rsa_pubkey));
-    fread(signature, 1, RSA_size(rsa_pubkey), signature_file);
-
-    int status = RSA_verify(NID_sha256, hash, SHA256_DIGEST_LENGTH, signature, RSA_size(rsa_pubkey), rsa_pubkey);
-
-    free(signature);
-    RSA_free(rsa_pubkey);
-    //fclose(pubkey_file);
-    fclose(signature_file);
-    fclose(data_file);
-
-    return status;
-}
 /*
  * handleCommonEmulatorOptions
  *
@@ -716,10 +599,11 @@ int verify_signature(const char* pubkey_path, const char* signature_path, const 
  * hw_sdCard_path
  * hw_ramSize
  */
-static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
-                                                 AndroidHwConfig* hw,
-                                                 AvdInfo* avd,
-                                                 bool is_qemu2) {
+static EmulatorStartupError emulator_handleCommonEmulatorOptions(
+        AndroidOptions* opts,
+        AndroidHwConfig* hw,
+        AvdInfo* avd,
+        bool is_qemu2) {
     int forceArmv7 = 0;
 
     // Kernel options
@@ -745,14 +629,15 @@ static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
                 } else {
                     derror("ANDROID_SDK_ROOT is undefined");
                 }
-                return false;
+                return EMULATOR_STARTUP_ERROR_KERNEL_MISSING;
             }
             D("autoconfig: -kernel %s", kernelFile);
         }
         if (!path_exists(kernelFile)) {
             derror("Invalid or missing kernel image file: %s", kernelFile);
+            str_reset(&hw->kernel_path, kernelFile);
             free(kernelFile);
-            return false;
+            return EMULATOR_STARTUP_ERROR_KERNEL_INVALID;
         }
 
         str_reset_nocopy(&hw->kernel_path, kernelFile);
@@ -775,108 +660,6 @@ static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
             !memcmp(kernelFile + kernelFileLen - 6, "-armv7", 6)) {
             forceArmv7 = 1;
         }
-    }
-
-    //check file
-    {
-        char* imageverifyFile = avdInfo_getImageverifyImgPath(avd);
-        char* imageverifySigFile = avdInfo_getImageverifySigPath(avd);
-        //char* publicPemFile = avdInfo_getPublicPemPath(avd);
-
-        if(!imageverifyFile || !imageverifySigFile) {
-            if(!imageverifyFile){
-                derror("fail: not find imageverify.img");
-            }
-            if(!imageverifySigFile) {
-                derror("fail: not find imageverify.sig");
-            }
-            return false;
-        }
-
-        int status = verify_signature(NULL, imageverifySigFile, imageverifyFile);
-        if(status != 1) {
-            derror("verify signature fail");
-            return false;
-        } else {
-            D("verify sinatrue success\n");
-        }
-
-        char* kernelFile = avdInfo_getRanchuKernelPath(avd);
-        char* ramDiskFile = avdInfo_getRamdiskPath(avd);
-        char* verifiedBootFile = avdInfo_getVerifiedBootParamsPath(avd);
-        if(!kernelFile || !ramDiskFile || !verifiedBootFile) {
-            if(!kernelFile) {
-                derror("fail: not find kernelfile");
-            }
-            if(!ramDiskFile) {
-                derror("fail: not find ramDiskFile");
-            }
-            if(!verifiedBootFile) {
-                derror("fail: not find verifiedBootFile");
-            }
-            return false;
-        }
-
-        char baseKernelHash[256] = {0};
-        char baseRamDiskHash[256] = {0};
-        char baseVerifyBootHash[256] = {0};
-        FILE *file = utf8_fopen(imageverifyFile, "r");
-        if (file == NULL) {
-            derror("Failed to open the imageverify.img  %s", imageverifyFile);
-            return false;
-        }
-        fgets(baseKernelHash, 256, file);
-        fgets(baseRamDiskHash, 256, file);
-        fgets(baseVerifyBootHash, 256, file);
-        baseKernelHash[strcspn(baseKernelHash, "\n")] = '\0';
-        baseRamDiskHash[strcspn(baseRamDiskHash, "\n")] = '\0';
-        baseVerifyBootHash[strcspn(baseVerifyBootHash, "\n")] = '\0';
-        fclose(file);
-
-        char* kernelHash = getFileSha256Sum(kernelFile);
-        if(kernelHash) {
-            int rv = strcmp(baseKernelHash, kernelHash);
-            free(kernelHash);
-            if(rv != 0) {
-                derror("kernelHash check fail, baseKernelHash is:%s\n "
-                       "kernel file is:%s;\n hash sha256sum:%s", baseKernelHash, kernelFile, kernelHash);
-                return false;
-            }
-        } else {
-            derror("kernelHash check fail, get %s; sha256sum fail", kernelFile);
-            return false;
-        }
-
-
-        char* ramdiskHash = getFileSha256Sum(ramDiskFile);
-        if(ramdiskHash) {
-            int rv = strcmp(baseRamDiskHash, ramdiskHash);
-            free(ramdiskHash);
-            if(rv != 0) {
-                derror("ramdiskHash check fail, baseKernelHash is:%s\n "
-                       "ramDiskFile file is:%s;\n hash sha256sum:%s", baseRamDiskHash, ramDiskFile, ramdiskHash);
-                return false;
-            }
-        } else {
-            derror("ramdiskHash check fail, get %s; sha256sum fail", ramDiskFile);
-            return false;
-        }
-
-        char* verifiedBootHash = getFileSha256Sum(verifiedBootFile);
-        if(verifiedBootHash) {
-            int rv = strcmp(baseVerifyBootHash, verifiedBootHash);
-            free(verifiedBootHash);
-            if(rv != 0) {
-                derror("verifiedBootHash check fail, baseKernelHash is:%\n "
-                       "verifiedBootFile file is:%s;\n hash sha256sum:%s", baseVerifyBootHash, verifiedBootFile, verifiedBootHash);
-                return false;
-            }
-        } else {
-            derror("verifiedBootHash check fail, get %s; sha256sum fail", verifiedBootFile);
-            return false;
-        }
-
-        D("sha256sum check success");
     }
 
     /* If the target ABI is armeabi-v7a, we can auto-detect the cpu model
@@ -929,7 +712,7 @@ static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
     if (!android_getKernelVersion(hw->kernel_path, &kernelVersion)) {
         derror("Can't get kernel version from the kernel image file: '%s'",
                hw->kernel_path);
-        return false;
+        return EMULATOR_STARTUP_ERROR_UNKNOWN;
     }
 
     // make sure we're using the proper engine (qemu1/qemu2) for the kernel
@@ -939,14 +722,14 @@ static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
                "Please make sure you've got updated system images and do not "
                "force the specific "
                "kernel image together with the engine version");
-        return false;
+        return EMULATOR_STARTUP_ERROR_UNKNOWN;
     } else if (!is_qemu2 && kernelVersion >= KERNEL_VERSION_3_10_0) {
         char* kernel_file = path_basename(hw->kernel_path);
         if (kernel_file && !strcmp(kernel_file, "kernel-ranchu")) {
             derror("This kernel requires the new emulation engine\n"
                    "Please do not force the specific kernel image together "
                    "with the engine version");
-            return false;
+            return EMULATOR_STARTUP_ERROR_UNKNOWN;
         }
         free(kernel_file);
     }
@@ -1055,7 +838,7 @@ static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
     if (opts->sysdir != NULL) {
         if (!path_exists(opts->sysdir)) {
             derror("Directory does not exist: %s", opts->sysdir);
-            return false;
+            return EMULATOR_STARTUP_ERROR_UNKNOWN;
         }
     }
 
@@ -1121,7 +904,7 @@ static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
 
         if (path_get_size(systemImage, &systemBytes) < 0) {
             derror("Missing system image: %s", systemImage);
-            return false;
+            return EMULATOR_STARTUP_ERROR_UNKNOWN;
         }
 
         hw->disk_systemPartition_size = _adjustPartitionSize(
@@ -1196,7 +979,7 @@ static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
         if (vendorImage) {
             if (path_get_size(vendorImage, &vendorBytes) < 0) {
                 derror("Missing vendor image: %s", vendorImage);
-                return false;
+                return EMULATOR_STARTUP_ERROR_UNKNOWN;
             }
 
             hw->disk_vendorPartition_size = _adjustPartitionSize(
@@ -1227,7 +1010,7 @@ static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
                 dataImage = avdInfo_getDefaultDataImagePath(avd);
                 if (dataImage == NULL) {
                     derror("No data image path for this configuration!");
-                    return false;
+                    return EMULATOR_STARTUP_ERROR_UNKNOWN;
                 }
                 opts->wipe_data = 1;
                 break;
@@ -1244,7 +1027,7 @@ static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
             initImage = ASTRDUP(opts->initdata);
             if (!path_exists(initImage)) {
                 derror("Invalid initial data image path: %s", initImage);
-                return false;
+                return EMULATOR_STARTUP_ERROR_UNKNOWN;
             }
         } else {
             initImage = avdInfo_getDataInitImagePath(avd);
@@ -1317,7 +1100,7 @@ static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
 
         if (sizeMB < 0 || *end != 0) {
             derror("-cache-size must be followed by a positive integer");
-            return false;
+            return EMULATOR_STARTUP_ERROR_UNKNOWN;
         }
         hw->disk_cachePartition_size = (uint64_t)sizeMB * ONE_MB;
     }
@@ -1404,7 +1187,7 @@ static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
         if ((strcmp(opts->selinux, "permissive") != 0) &&
             (strcmp(opts->selinux, "disabled") != 0)) {
             derror("-selinux must be \"disabled\" or \"permissive\"");
-            return false;
+            return EMULATOR_STARTUP_ERROR_UNKNOWN;
         }
 
         // SELinux 'disabled' mode is no longer supported starting with M.
@@ -1426,7 +1209,7 @@ static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
         long ramSize = strtol(opts->memory, &end, 0);
         if (ramSize < 0 || *end != 0) {
             derror("-memory must be followed by a positive integer");
-            return false;
+            return EMULATOR_STARTUP_ERROR_UNKNOWN;
         }
         hw->hw_ramSize = ramSize;
     }
@@ -1605,7 +1388,7 @@ static bool emulator_handleCommonEmulatorOptions(AndroidOptions* opts,
         dwarning("System image is writable");
     }
 
-    return true;
+    return EMULATOR_STARTUP_ERROR_NONE;
 }
 
 const char* getAcceleratorEnableParam(AndroidCpuAccelerator accel_type) {
@@ -1857,7 +1640,8 @@ bool emulator_parseCommonCommandLineOptions(int* p_argc,
                                             AndroidOptions* opts,
                                             AndroidHwConfig* hw,
                                             AvdInfo** the_avd,
-                                            int* exit_status) {
+                                            int* exit_status,
+                                            EmulatorStartupError* startup_error) {
     *exit_status = 1;
 
     if (android_parse_options(p_argc, p_argv, opts) < 0) {
@@ -2158,7 +1942,12 @@ bool emulator_parseCommonCommandLineOptions(int* p_argc,
         str_reset(&hw->hw_cpu_arch, targetArch);
     }
 
-    if (!emulator_handleCommonEmulatorOptions(opts, hw, avd, is_qemu2)) {
+    const EmulatorStartupError commonOptionsStartupError =
+            emulator_handleCommonEmulatorOptions(opts, hw, avd, is_qemu2);
+    if (commonOptionsStartupError != EMULATOR_STARTUP_ERROR_NONE) {
+        if (startup_error && *startup_error == EMULATOR_STARTUP_ERROR_NONE) {
+            *startup_error = commonOptionsStartupError;
+        }
         return false;
     }
 

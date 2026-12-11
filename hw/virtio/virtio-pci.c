@@ -4,11 +4,15 @@
  * Copyright IBM, Corp. 2007
  * Copyright (c) 2009 CodeSourcery
  *
- * Authors:Anthony Liguori   <aliguori@us.ibm.com>
- *         Paul Brook        <paul@codesourcery.com>
+ * Authors:
+ *  Anthony Liguori   <aliguori@us.ibm.com>
+ *  Paul Brook        <paul@codesourcery.com>
  *
- * This work is licensed under the GNU GPL license version 2 or later.
+ * This work is licensed under the terms of the GNU GPL, version 2.  See
+ * the COPYING file in the top-level directory.
  *
+ * Contributions after 2012-01-13 are licensed under the terms of the
+ * GNU GPL, version 2 or (at your option) any later version.
  */
 
 #include "qemu/osdep.h"
@@ -2310,6 +2314,10 @@ static const TypeInfo virtio_vsock_pci_info = {
 /* virtio-balloon-pci */
 
 static Property virtio_balloon_pci_properties[] = {
+    DEFINE_PROP_BIT("ioeventfd", VirtIOPCIProxy, flags,
+                    VIRTIO_PCI_FLAG_USE_IOEVENTFD_BIT, true),
+    DEFINE_PROP_UINT32("vectors", VirtIOPCIProxy, nvectors,
+                       DEV_NVECTORS_UNSPECIFIED),
     DEFINE_PROP_UINT32("class", VirtIOPCIProxy, class_code, 0),
     DEFINE_PROP_END_OF_LIST(),
 };
@@ -2322,6 +2330,9 @@ static void virtio_balloon_pci_realize(VirtIOPCIProxy *vpci_dev, Error **errp)
     if (vpci_dev->class_code != PCI_CLASS_OTHERS &&
         vpci_dev->class_code != PCI_CLASS_MEMORY_RAM) { /* qemu < 1.1 */
         vpci_dev->class_code = PCI_CLASS_OTHERS;
+    }
+    if (vpci_dev->nvectors == DEV_NVECTORS_UNSPECIFIED) {
+        vpci_dev->nvectors = 2;
     }
 
     qdev_set_parent_bus(vdev, BUS(&vpci_dev->bus));

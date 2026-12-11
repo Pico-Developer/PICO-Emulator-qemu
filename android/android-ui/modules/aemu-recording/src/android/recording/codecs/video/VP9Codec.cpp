@@ -11,12 +11,12 @@
 
 #include "android/recording/codecs/video/VP9Codec.h"
 
-#include <stddef.h>                      // for NULL
 #include <algorithm>                     // for min
 #include <utility>                       // for move
 
 #include "aemu/base/Log.h"            // for LOG, LogMessage, LogStream
 #include "android/base/system/System.h"  // for System
+#include "android/recording/codecs/VideoColorProfile.h"
 
 extern "C" {
 #include <libavutil/dict.h>              // for av_dict_set, av_dict_free
@@ -27,8 +27,9 @@ struct SwsContext;
 
 #include "android/recording/ffmpegdefs.h"
 
-#define STREAM_PIX_FMT AV_PIX_FMT_YUV420P /* default pix_fmt */
-#define SCALE_FLAGS SWS_BICUBIC
+static const AVPixelFormat kStreamPixFmt = AV_PIX_FMT_YUV420P;
+static const int kScaleFlags = SWS_BICUBIC;
+static const int kMaxEncodingThreads = 8;
 
 namespace android {
 namespace recording {
@@ -51,6 +52,11 @@ VP9Codec::~VP9Codec() {}
 bool VP9Codec::configAndOpenEncoder(const AVFormatContext* oc,
                                     AVCodecContext* c,
                                     AVStream* stream) const {
+    if (oc == NULL || c == NULL || stream == NULL) {
+        return false;
+    }
+    const VideoColorProfile color_profile =
+            GetPlatformRecordingVideoColorProfile();
     stream->id = oc->nb_streams - 1;
 
     c->codec_id = mCodecId;
@@ -58,21 +64,22 @@ bool VP9Codec::configAndOpenEncoder(const AVFormatContext* oc,
     c->width = mParams.width;
     c->height = mParams.height;
     c->thread_count =
-            std::min(8, android::base::System::get()->getCpuCoreCount() * 2);
+            std::min(kMaxEncodingThreads,
+                     android::base::System::get()->getCpuCoreCount() * 2);
 
-    // If you use a .WEBM container, the stream time base will automatically get changed
-    // to a millisecond time base. Even so, let's explicitly set it anyways just in case
-    // webm changes the format down the road.
+    // WEBM may replace the stream time base with milliseconds, but initialize
+    // it explicitly here so the encoder starts from a known value.
     stream->time_base = (AVRational){1, 1000};
-    // This time base should match up with the timebase we use when we get the timestamp
-    // for the frames (getHighResTimeUs()). In this case, it's the microsecond time base.
+    // This time base should match the timestamps from getHighResTimeUs(),
+    // which uses microseconds.
     c->time_base = (AVRational){1, 1000000};
     stream->avg_frame_rate = (AVRational){static_cast<int>(mParams.fps), 1};
     c->framerate = stream->avg_frame_rate;
 
     // Key frame spacing
     c->gop_size = mParams.intra_spacing;
-    c->pix_fmt = STREAM_PIX_FMT;
+    c->pix_fmt = kStreamPixFmt;
+    ApplyVideoColorProfileToCodecContext(color_profile, c);
 
     if (oc->oformat->flags & AVFMT_GLOBALHEADER) {
         c->flags |= AV_CODEC_FLAG_GLOBAL_HEADER;
@@ -82,7 +89,7 @@ bool VP9Codec::configAndOpenEncoder(const AVFormatContext* oc,
         c->strict_std_compliance = FF_COMPLIANCE_EXPERIMENTAL;
     }
 
-    AVDictionary* opts = nullptr;
+    AVDictionary* opts = NULL;
     av_dict_set(&opts, "deadline", "realtime", 0);
     av_dict_set(&opts, "cpu-used", "8", 0);
 
@@ -107,14 +114,23 @@ double VP9Codec::getScale() const {
 }
 
 bool VP9Codec::initSwxContext(const AVCodecContext* c,
-                                    SwsContext** swsCxt) const {
+                              SwsContext** swsCxt) const {
+    if (c == NULL || swsCxt == NULL) {
+        return false;
+    }
+    const VideoColorProfile color_profile =
+            GetPlatformRecordingVideoColorProfile();
     *swsCxt =
             sws_getContext(mFbWidth, mFbHeight, mFbFormat, c->width, c->height,
-                           c->pix_fmt, SCALE_FLAGS, NULL, NULL, NULL);
+                           c->pix_fmt, kScaleFlags, NULL, NULL, NULL);
 
-    if (*swsCxt == nullptr) {
+    if (*swsCxt == NULL) {
         LOG(ERROR) << "Could not initialize the conversion context";
         return false;
+    }
+
+    if (!ApplyVideoColorProfileToSwsContext(color_profile, *swsCxt)) {
+        LOG(WARNING) << "Could not configure VP9 recording colorspace details";
     }
 
     return true;

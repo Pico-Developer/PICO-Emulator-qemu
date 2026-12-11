@@ -170,6 +170,8 @@ struct audio_pcm_ops {
     int  (*run_in)  (HWVoiceIn *hw);
     int  (*read)    (SWVoiceIn *sw, void *buf, int size);
     int  (*ctl_in)  (HWVoiceIn *hw, int cmd, ...);
+
+    int  (*is_drained_out)(HWVoiceOut *hw);
 };
 
 struct capture_callback {

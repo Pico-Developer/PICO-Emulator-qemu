@@ -130,7 +130,7 @@ Please restart your PC for the change to take effect</source>
         <translation type="unfinished">Pico 模拟器需要开启 Hyper-V,否则可能发生异常</translation>
     </message>
     <message>
-        <location filename="../mainwindow.cpp" line="311"/>
+        <location filename="../mainwindow.cpp" line="310"/>
         <source>Windows Hypervisor Platform not available
  current window version is %1
  please update to Windows 10 1803 or later</source>
@@ -139,7 +139,16 @@ Please restart your PC for the change to take effect</source>
 请更新到windows10 1803 或更高版本</translation>
     </message>
     <message>
-        <location filename="../mainwindow.cpp" line="319"/>
+        <location filename="../mainwindow.cpp" line="318"/>
+        <source>Detected that CPU virtualization is not enabled, please confirm whether virtualization is enabled in the BIOS</source>
+        <translation type="unfinished">检测到 CPU 虚拟化功能不可用，请确认 BIOS 中虚拟化功能是否开启</translation>
+    </message>
+    <message>
+        <source>Please confirm whether virtualization is enabled in the BIOS</source>
+        <translation type="obsolete">请确认BISO中虚拟化功能是否开启</translation>
+    </message>
+    <message>
+        <location filename="../mainwindow.cpp" line="326"/>
         <source>Automatic enable of Hyper-V failed, please close emulator and open the website for config manually.</source>
         <translation type="unfinished">自动开启 Hyper-V 失败，请关闭模拟器并打开网址进行手动配置。</translation>
     </message>
@@ -148,7 +157,7 @@ Please restart your PC for the change to take effect</source>
         <translation type="obsolete">自动开启Hyper-V失败，请关闭模拟器并打开网站手动操作。</translation>
     </message>
     <message>
-        <location filename="../mainwindow.cpp" line="320"/>
+        <location filename="../mainwindow.cpp" line="327"/>
         <source>open website</source>
         <translation type="unfinished">打开网址</translation>
     </message>

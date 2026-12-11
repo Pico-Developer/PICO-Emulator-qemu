@@ -1057,7 +1057,7 @@ static void _hwSensors_init(HwSensors* h) {
             h, PHYSICAL_PARAMETER_PRESSURE, &kPressure, 1u,
             PHYSICAL_INTERPOLATION_SMOOTH);  // One "standard atmosphere"
 
-    const float kProximity = 1.F;
+    const float kProximity = 0.F;
     _hwSensors_setPhysicalParameterValue(h, PHYSICAL_PARAMETER_PROXIMITY,
                                          &kProximity, 1u,
                                          PHYSICAL_INTERPOLATION_STEP);

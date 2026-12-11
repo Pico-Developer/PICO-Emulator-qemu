@@ -241,7 +241,7 @@ void MediaVpxVideoHelper::fetchAllFrames() {
         const unsigned int colorspace = 2;  // unspecified, dont care for now
 
         mSavedDecodedFrames.push_back(MediaSnapshotState::FrameInfo{
-                std::move(byteBuffer), std::vector<uint32_t>{}, (int)mImg->d_w,
+                std::move(byteBuffer), std::vector<uint64_t>{}, (int)mImg->d_w,
                 (int)mImg->d_h, (uint64_t)(mImg->user_priv),
                 ColorAspects{color_primaries, color_range, color_trc,
                              colorspace}});

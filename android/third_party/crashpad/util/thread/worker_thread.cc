@@ -69,6 +69,7 @@ void WorkerThread::Start(double initial_work_delay) {
   DCHECK(!impl_);
   DCHECK(!running_);
 
+  printf("worker_thread.cc Start\n");
   running_ = true;
   impl_.reset(new internal::WorkerThreadImpl(this, initial_work_delay));
   impl_->Start();
@@ -82,9 +83,11 @@ void WorkerThread::Stop() {
     return;
 
   running_ = false;
-
+  printf("worker_thread.cc Stop send SignalSemaphore\n");
   impl_->SignalSemaphore();
+  printf("worker_thread.cc Stop Join\n");
   impl_->Join();
+  printf("worker_thread.cc Stop reset\n");
   impl_.reset();
 }
 

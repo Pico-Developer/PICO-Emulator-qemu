@@ -85,6 +85,12 @@ tcuMemcpyHtoAAsync                    *cuMemcpyHtoAAsync;
 tcuMemcpyAtoHAsync                    *cuMemcpyAtoHAsync;
 tcuMemcpy2DAsync                      *cuMemcpy2DAsync;
 tcuMemcpy3DAsync                      *cuMemcpy3DAsync;
+tcuImportExternalMemory               *cuImportExternalMemory;
+tcuMipmappedArrayGetLevel             *cuMipmappedArrayGetLevel;
+tcuExternalMemoryGetMappedBuffer      *cuExternalMemoryGetMappedBuffer;
+tcuMipmappedArrayDestroy              *cuMipmappedArrayDestroy;
+tcuExternalMemoryGetMappedMipmappedArray *cuExternalMemoryGetMappedMipmappedArray;
+tcuDestroyExternalMemory        *cuDestroyExternalMemory;
 tcuMemcpy                             *cuMemcpy;
 tcuMemcpyPeer                         *cuMemcpyPeer;
 tcuMemsetD8                           *cuMemsetD8;
@@ -497,6 +503,12 @@ CUresult CUDAAPI cuInit(unsigned int Flags, int cudaVersion, void *pHandleDriver
         GET_PROC_V2(cuCtxPushCurrent);
         GET_PROC_V2(cuStreamDestroy);
         GET_PROC_V2(cuEventDestroy);
+        GET_PROC(cuImportExternalMemory);
+        GET_PROC(cuMipmappedArrayGetLevel);
+        GET_PROC(cuExternalMemoryGetMappedBuffer);
+        GET_PROC(cuExternalMemoryGetMappedMipmappedArray);
+        GET_PROC(cuMipmappedArrayDestroy);
+        GET_PROC(cuDestroyExternalMemory);
     }
 
     if (cudaVersion >= 3020)

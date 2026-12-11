@@ -116,44 +116,46 @@ ExtendedWindowGrpc::ExtendedWindowGrpc(EmulatorQtWindow* eW, ToolWindow* tW)
                 mEmulatorWindow->getAdbInterface());
     }
 
-    connect(mExtendedUi->settingsPage, SIGNAL(frameAlwaysChanged(bool)), this,
-            SLOT(switchFrameAlways(bool)));
+    connect(mExtendedUi->settingsPage, &SettingsPage::frameAlwaysChanged, this,
+            &ExtendedWindowGrpc::switchFrameAlways);
 
-    connect(mExtendedUi->settingsPage, SIGNAL(onTopChanged(bool)), this,
-            SLOT(switchOnTop(bool)));
-
-    connect(mExtendedUi->settingsPage,
-            SIGNAL(onForwardShortcutsToDeviceChanged(int)), mEmulatorWindow,
-            SLOT(setForwardShortcutsToDevice(int)));
-
-    connect(mExtendedUi->settingsPage, SIGNAL(themeChanged(SettingsTheme)),
-            this, SLOT(switchToTheme(SettingsTheme)));
-
-    connect(mToolWindow, SIGNAL(themeChanged(SettingsTheme)), this,
-            SLOT(switchToTheme(SettingsTheme)), Qt::DirectConnection);
-
-    connect(mExtendedUi->settingsPage, SIGNAL(disableMouseWheelChanged(bool)),
-            this, SLOT(disableMouseWheel(bool)));
-
-    connect(mExtendedUi->settingsPage, SIGNAL(disablePinchToZoomChanged(bool)),
-            this, SLOT(disablePinchToZoom(bool)));
+    connect(mExtendedUi->settingsPage, &SettingsPage::onTopChanged, this,
+            &ExtendedWindowGrpc::switchOnTop);
 
     connect(mExtendedUi->settingsPage,
-            SIGNAL(pauseAvdWhenMinimizedChanged(bool)), this,
-            SLOT(pauseAvdWhenMinimized(bool)));
+            &SettingsPage::onForwardShortcutsToDeviceChanged, mEmulatorWindow,
+            &EmulatorQtWindow::setForwardShortcutsToDevice);
+
+    connect(mExtendedUi->settingsPage, &SettingsPage::themeChanged, this,
+            &ExtendedWindowGrpc::switchToTheme);
+
+    connect(mToolWindow, &ToolWindow::themeChanged, this,
+            &ExtendedWindowGrpc::switchToTheme, Qt::DirectConnection);
+
+    connect(mExtendedUi->settingsPage, &SettingsPage::disableMouseWheelChanged,
+            this, &ExtendedWindowGrpc::disableMouseWheel);
 
     connect(mExtendedUi->settingsPage,
-            SIGNAL(enableClipboardSharingChanged(bool)), mToolWindow,
-            SLOT(switchClipboardSharing(bool)));
-    connect(mToolWindow, SIGNAL(haveClipboardSharingKnown(bool)),
-            mExtendedUi->settingsPage, SLOT(setHaveClipboardSharing(bool)));
+            &SettingsPage::disablePinchToZoomChanged, this,
+            &ExtendedWindowGrpc::disablePinchToZoom);
+
+    connect(mExtendedUi->settingsPage,
+            &SettingsPage::pauseAvdWhenMinimizedChanged, this,
+            &ExtendedWindowGrpc::pauseAvdWhenMinimized);
+
+    connect(mExtendedUi->settingsPage,
+            &SettingsPage::enableClipboardSharingChanged, mToolWindow,
+            &ToolWindow::switchClipboardSharing);
+    connect(mToolWindow, &ToolWindow::haveClipboardSharingKnown,
+            mExtendedUi->settingsPage,
+            &SettingsPage::setHaveClipboardSharing);
 
     connect(mExtendedUi->recordAndPlaybackPage,
-            SIGNAL(ensureVirtualSceneWindowCreated()), mToolWindow,
-            SLOT(ensureVirtualSceneWindowCreated()));
+            &RecordAndPlaybackPage::ensureVirtualSceneWindowCreated,
+            mToolWindow, &ToolWindow::ensureVirtualSceneWindowCreated);
 
-    connect(mExtendedUi->virtualSensorsPage, SIGNAL(windowVisible()), this,
-            SLOT(hideRotationButtons()));
+    connect(mExtendedUi->virtualSensorsPage, &VirtualSensorsPage::windowVisible,
+            this, &ExtendedWindowGrpc::hideRotationButtons);
     // clang-format off
     mPaneButtonMap = {
         {PANE_IDX_CAR,           mExtendedUi->carDataButton},
@@ -364,9 +366,9 @@ ExtendedWindowGrpc::ExtendedWindowGrpc(EmulatorQtWindow* eW, ToolWindow* tW)
     }
 #endif
 
-    connect(mExtendedUi->location_page, SIGNAL(targetHeadingChanged(double)),
+    connect(mExtendedUi->location_page, &LocationPage::targetHeadingChanged,
             mExtendedUi->virtualSensorsPage,
-            SLOT(setTargetHeadingDegrees(double)));
+            &VirtualSensorsPage::setTargetHeadingDegrees);
 
     const auto enableClipboardSharing =
             settings.value(Ui::Settings::CLIPBOARD_SHARING, true).toBool();
@@ -494,27 +496,30 @@ void ExtendedWindowGrpc::showPane(ExtendedWindowPane pane) {
 
 void ExtendedWindowGrpc::connectVirtualSceneWindow(
         VirtualSceneControlWindow* virtualSceneWindow) {
-    connect(virtualSceneWindow, SIGNAL(virtualSceneControlsEngaged(bool)),
+    connect(virtualSceneWindow,
+            &VirtualSceneControlWindow::virtualSceneControlsEngaged,
             mExtendedUi->virtualSensorsPage,
-            SLOT(onVirtualSceneControlsEngaged(bool)));
+            &VirtualSensorsPage::onVirtualSceneControlsEngaged);
 
     // The virtual scene control window aggregates metrics when the virtual
     // scene is active. Route orientation changes and virtual sensors page
     // events to the control window. Events are discarded unless the window
     // is active.
     connect(mExtendedUi->virtualSensorsPage,
-            SIGNAL(coarseOrientationChanged(SkinRotation)), virtualSceneWindow,
-            SLOT(orientationChanged(SkinRotation)));
-    connect(mExtendedUi->virtualSensorsPage, SIGNAL(windowVisible()),
-            virtualSceneWindow, SLOT(virtualSensorsPageVisible()));
+            &VirtualSensorsPage::coarseOrientationChanged, virtualSceneWindow,
+            &VirtualSceneControlWindow::orientationChanged);
+    connect(mExtendedUi->virtualSensorsPage, &VirtualSensorsPage::windowVisible,
+            virtualSceneWindow,
+            &VirtualSceneControlWindow::virtualSensorsPageVisible);
     connect(mExtendedUi->virtualSensorsPage,
-            SIGNAL(virtualSensorsInteraction()), virtualSceneWindow,
-            SLOT(virtualSensorsInteraction()));
+            &VirtualSensorsPage::virtualSensorsInteraction, virtualSceneWindow,
+            &VirtualSceneControlWindow::virtualSensorsInteraction);
     connect(mExtendedUi->recordAndPlaybackPage,
-            SIGNAL(setRecordingStateSignal(bool)), virtualSceneWindow,
-            SLOT(setRecordingState(bool)));
-    connect(virtualSceneWindow, SIGNAL(on_recOngoingButton_clicked()), this,
-            SLOT(showMacroRecordPage()));
+            &RecordAndPlaybackPage::setRecordingStateSignal,
+            virtualSceneWindow, &VirtualSceneControlWindow::setRecordingState);
+    connect(virtualSceneWindow,
+            &VirtualSceneControlWindow::on_recOngoingButton_clicked, this,
+            &ExtendedWindowGrpc::showMacroRecordPage);
 }
 
 void ExtendedWindowGrpc::closeEvent(QCloseEvent* e) {
@@ -625,12 +630,9 @@ void ExtendedWindowGrpc::switchOnTop(bool isOnTop) {
     mToolWindow->notifySwitchOnTop();
 }
 
-void ExtendedWindowGrpc::switchToTheme(SettingsTheme theme) {
-    // Switch to the icon images that are appropriate for this theme.
-    adjustAllButtonsForTheme(theme);
-
+void ExtendedWindowGrpc::switchToTheme(SettingsTheme theme) { 
     // Set the Qt style.
-
+    
     // The first part is based on the display's pixel density.
     // Most displays give 1.0; high density displays give 2.0.
     const double densityFactor = devicePixelRatioF();

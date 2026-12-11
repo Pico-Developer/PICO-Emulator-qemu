@@ -14,8 +14,7 @@
 #include "aemu/base/Compiler.h"
 #include "aemu/base/Optional.h"
 #include "android/base/system/System.h"
-#include "snapshot/common.h"
-
+#include "host-common/snapshot_common.h"
 #include "host-common/vm_operations.h"
 #include "host-common/window_agent.h"
 
@@ -78,6 +77,8 @@ public:
 
     void setDiskSpaceCheck(bool enable);
 
+    bool isDiskSpaceCheckEnabled() const;
+
     // related to downloadable snapshot
     enum class SnapshotAvdSource { NoSource = 0, Downloaded = 1, Local = 2 };
     void setSnapshotAvdSource(SnapshotAvdSource src);
@@ -135,6 +136,7 @@ public:
 
     // Returns an empty string if the AVD was Cold Booted
     const std::string& loadedSnapshotFile() { return mLoadedSnapshotFile; }
+    bool loadSucceeded() const;
 
     base::System::Duration lastLoadUptimeMs() const {
         return mLastLoadUptimeMs;

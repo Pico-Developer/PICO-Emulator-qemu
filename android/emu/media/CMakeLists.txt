@@ -10,6 +10,8 @@ android_add_library(
       android/emulation/H264PingInfoParser.cpp
       android/emulation/HevcNaluParser.cpp
       android/emulation/HevcPingInfoParser.cpp
+      android/emulation/MvHevcNaluParser.cpp
+      android/emulation/MvHevcPingInfoParser.cpp
       android/emulation/MediaFfmpegVideoHelper.cpp
       android/emulation/MediaFfmpegVideoHelper2.cpp
       android/emulation/MediaH264Decoder.cpp
@@ -18,6 +20,9 @@ android_add_library(
       android/emulation/MediaHevcDecoder.cpp
       android/emulation/MediaHevcDecoderDefault.cpp
       android/emulation/MediaHevcDecoderGeneric.cpp
+      android/emulation/MediaMvHevcDecoder.cpp
+      android/emulation/MediaMvHevcDecoderDefault.cpp
+      android/emulation/MediaMvHevcDecoderGeneric.cpp
       android/emulation/MediaHostRenderer.cpp
       android/emulation/MediaSnapshotHelper.cpp
       android/emulation/MediaSnapshotState.cpp
@@ -31,17 +36,20 @@ android_add_library(
   WINDOWS android/emulation/dynlink_cuda.cpp
           android/emulation/dynlink_nvcuvid.cpp
           android/emulation/MediaCudaDriverHelper.cpp
+          android/emulation/MediaCudaMvHevcVideoHelper.cpp
           android/emulation/MediaCudaUtils.cpp
           android/emulation/MediaCudaVideoHelper.cpp
           android/emulation/MediaFfmpegVideoHwUtils.c
   LINUX android/emulation/dynlink_cuda.cpp
         android/emulation/dynlink_nvcuvid.cpp
         android/emulation/MediaCudaDriverHelper.cpp
+        android/emulation/MediaCudaMvHevcVideoHelper.cpp
         android/emulation/MediaCudaUtils.cpp
         android/emulation/MediaCudaVideoHelper.cpp
         android/emulation/MediaFfmpegVideoHwUtils.c
   DARWIN android/emulation/MediaH264DecoderVideoToolBox.cpp
          android/emulation/MediaVideoToolBoxHevcVideoHelper.cpp
+         android/emulation/MediaVideoToolBoxMvHevcVideoHelper.cpp
          android/emulation/MediaVideoToolBoxUtils.cpp
          android/emulation/MediaVideoToolBoxVideoHelper.cpp
   DEPS aemu-gl-init

@@ -73,6 +73,7 @@ void Logger::log(const std::string &message)
         logFile.flush();
 #ifdef DEBUG_TO_STD
         std::cout << oss.str();
+        std::flush(std::cout);
 #endif
     }
 }

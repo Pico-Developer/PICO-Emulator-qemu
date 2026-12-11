@@ -21,12 +21,36 @@
 #include "exec/memory.h"
 #endif
 
+#if defined(__APPLE__) && (defined(__aarch64__) || defined(__arm64__))
+#include <Availability.h>
+#if defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && (__MAC_OS_X_VERSION_MAX_ALLOWED >= 150000)
+#define HVF_HAVE_VGIC 1
+#else
+#define HVF_HAVE_VGIC 0
+#endif
+#else
+#define HVF_HAVE_VGIC 0
+#endif
+
 /* Returns 1 if HVF is available and enabled, 0 otherwise. */
 int hvf_enabled(void);
 
 /* Disable HVF if |disable| is 1, otherwise, enable it iff it is supported by the host CPU.
  * Use hvf_enabled() after this to get the result. */
 void hvf_disable(int disable);
+
+/* Returns 1 if HVF kernel irqchip (Apple vGIC) is enabled, 0 otherwise. */
+int hvf_irqchip_in_kernel(void);
+
+/* Returns 1 if HVF nested virtualization is enabled, 0 otherwise. */
+int hvf_nested_virt_enabled(void);
+
+/* Called from machine property setters, before HVF is initialised. */
+void hvf_nested_virt_enable(bool nested_virt);
+
+/* Abort on HVF errors (used by multiple subsystems, e.g. vGIC). */
+void assert_hvf_ok_full(int r, const char *func, int line);
+#define assert_hvf_ok(r) assert_hvf_ok_full((r), __func__, __LINE__)
 
 /* Returns non-0 if the host CPU supports the VMX "unrestricted guest" feature which
  * allows the virtual CPU to directly run in "real mode". If true, this allows QEMU to run
@@ -52,10 +76,31 @@ void* hvf_gpa2hva(uint64_t gpa, bool* found);
 int hvf_hva2gpa(void* hva, uint64_t length, int max,
                 uint64_t* gpa, uint64_t* size);
 
+typedef struct HVFReclaimStats {
+    uint64_t reclaim_bytes;
+    uint64_t restore_bytes;
+    uint64_t reset_restore_bytes;
+    uint64_t active_bytes;
+    uint64_t reclaim_count;
+    uint64_t restore_count;
+    uint64_t reset_restore_count;
+    uint64_t align_fail_count;
+    uint64_t overlap_fail_count;
+    uint64_t mmap_fail_count;
+    uint64_t unmap_fail_count;
+    uint64_t zero_map_fail_count;
+    uint64_t restore_unmap_fail_count;
+    uint64_t restore_map_fail_count;
+} HVFReclaimStats;
+
 int hvf_map_safe(void* hva, uint64_t gpa, uint64_t size, uint64_t flags);
 int hvf_unmap_safe(uint64_t gpa, uint64_t size);
 int hvf_protect_safe(uint64_t gpa, uint64_t size, uint64_t flags);
 int hvf_remap_safe(void* hva, uint64_t gpa, uint64_t size, uint64_t flags);
+bool hvf_reclaim_guest_pages(void *hva, uint64_t gpa, uint64_t size);
+bool hvf_restore_reclaimed_guest_page(uint64_t gpa);
+void hvf_reset_reclaimed_guest_pages(void);
+void hvf_get_reclaim_stats(HVFReclaimStats *stats);
 
 void hvf_irq_deactivated(int cpu, int irq);
 

@@ -85,7 +85,7 @@ public:
         // Queued connections schedule themselves to run on the target thread's
         // event loop, so this is exactly what we need for the Task
         // implementation.
-        connect(this, SIGNAL(runCallback()), this, SLOT(onRunCallback()),
+        connect(this, &TaskImpl::runCallback, this, &TaskImpl::onRunCallback,
                 Qt::QueuedConnection);
     }
 

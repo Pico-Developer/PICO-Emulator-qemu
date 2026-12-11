@@ -127,6 +127,7 @@ bool NotifyServer::MachMessageServerFunction(
         return true;
       }
 
+      printf("notify_server.cc::MachMessageServerFunction msgh id is MACH_NOTIFY_PORT_DELETED\n");
       using Reply = __Reply__mach_notify_port_deleted_t;
       Reply* out_reply = reinterpret_cast<Reply*>(out_header);
       out_reply->RetCode =
@@ -146,6 +147,7 @@ bool NotifyServer::MachMessageServerFunction(
         return true;
       }
 
+      printf("notify_server.cc::MachMessageServerFunction msgh id is MACH_NOTIFY_PORT_DESTROYED\n");
       using Reply = __Reply__mach_notify_port_destroyed_t;
       Reply* out_reply = reinterpret_cast<Reply*>(out_header);
       out_reply->RetCode =
@@ -166,6 +168,7 @@ bool NotifyServer::MachMessageServerFunction(
         return true;
       }
 
+      printf("notify_server.cc::MachMessageServerFunction msgh id is MACH_NOTIFY_NO_SENDERS\n");
       using Reply = __Reply__mach_notify_no_senders_t;
       Reply* out_reply = reinterpret_cast<Reply*>(out_header);
       out_reply->RetCode =
@@ -185,6 +188,7 @@ bool NotifyServer::MachMessageServerFunction(
         return true;
       }
 
+      printf("notify_server.cc::MachMessageServerFunction msgh id is MACH_NOTIFY_SEND_ONCE\n");
       using Reply = __Reply__mach_notify_send_once_t;
       Reply* out_reply = reinterpret_cast<Reply*>(out_header);
       out_reply->RetCode =
@@ -203,6 +207,7 @@ bool NotifyServer::MachMessageServerFunction(
         return true;
       }
 
+      printf("notify_server.cc::MachMessageServerFunction msgh id is MACH_NOTIFY_DEAD_NAME\n");
       using Reply = __Reply__mach_notify_dead_name_t;
       Reply* out_reply = reinterpret_cast<Reply*>(out_header);
       out_reply->RetCode =

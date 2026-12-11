@@ -33,7 +33,7 @@ typedef struct virtio_balloon_stat_modern {
 
 typedef struct VirtIOBalloon {
     VirtIODevice parent_obj;
-    VirtQueue *ivq, *dvq, *svq;
+    VirtQueue *ivq, *dvq, *svq, *reporting_vq;
     uint32_t num_pages;
     uint32_t actual;
     uint64_t stats[VIRTIO_BALLOON_S_NR];
@@ -42,7 +42,18 @@ typedef struct VirtIOBalloon {
     QEMUTimer *stats_timer;
     int64_t stats_last_update;
     int64_t stats_poll_interval;
+    int64_t report_log_last_ms;
+    uint64_t report_log_count;
+    uint64_t report_log_in_num;
+    uint64_t report_log_reported_bytes;
+    uint64_t report_log_madvise_ok_bytes;
+    uint64_t report_log_madvise_fail_bytes;
+    uint64_t report_log_bad_addr_bytes;
+    uint64_t report_log_unaligned_bytes;
+    uint64_t report_log_skipped_bytes;
+    uint64_t report_log_hvf_reclaim_bytes;
     uint32_t host_features;
+    uint32_t poison_val;
 } VirtIOBalloon;
 
 #endif

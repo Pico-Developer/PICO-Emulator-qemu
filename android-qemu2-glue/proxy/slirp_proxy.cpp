@@ -60,11 +60,19 @@ using MapType = Globals::MapType;
 static void android_tcp_proxy_event(void* opaque, int fd, ProxyEvent event) {
     MapType* map = &sGlobals->mMap;
     auto it = map->find(opaque);
-    DCHECK(it != map->end());
+    if (it == map->end()) {
+        if (event == PROXY_EVENT_CONNECTED) {
+            socket_close(fd);
+        }
+        return;
+    }
+
+    const auto info = it->second;
+    map->erase(it);
     if (event != PROXY_EVENT_CONNECTED) {
         fd = -1;
     }
-    it->second.connect_func(opaque, fd, it->second.af);
+    info.connect_func(opaque, fd, info.af);
 }
 
 static bool android_proxy_try_connect(const struct sockaddr_storage *addr,

@@ -103,7 +103,7 @@ static bool cpu_thread_is_idle(CPUState *cpu)
         return true;
     }
     if (!cpu->halted || cpu_has_work(cpu) ||
-        kvm_halt_in_kernel()) {
+        kvm_halt_in_kernel() || whpx_apic_in_platform()) {
         return false;
     }
     return true;
@@ -1783,14 +1783,14 @@ static void qemu_cpu_kick_thread(CPUState *cpu)
 {
 #ifndef _WIN32
     int err;
+    bool already_kicked = atomic_mb_read(&cpu->thread_kicked);
 
-    if (cpu->thread_kicked) {
-        return;
-    }
-    cpu->thread_kicked = true;
-    err = pthread_kill(cpu->thread->thread, SIG_IPI);
-    if (err) {
-        exit(1);
+    if (!already_kicked) {
+        atomic_mb_set(&cpu->thread_kicked, true);
+        err = pthread_kill(cpu->thread->thread, SIG_IPI);
+        if (err) {
+            exit(1);
+        }
     }
 #ifdef __APPLE__
     // On OS X, the signal isn't caught reliably during shutdown.

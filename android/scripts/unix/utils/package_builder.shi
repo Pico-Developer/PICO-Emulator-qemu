@@ -625,7 +625,7 @@ EOF
     done
     run $(program_directory)/gen-android-sdk-toolchain.sh \
             --aosp-dir="$2" \
-            --aosp-clang_ver=clang-r487747c \
+            --aosp-clang_ver=clang-r530567 \
             --host=$_SHU_BUILDER_CURRENT_HOST \
             --verbosity=$(get_verbosity) \
             --binprefix=${_SHU_BUILDER_GNU_CONFIG_HOST_PREFIX:--} \

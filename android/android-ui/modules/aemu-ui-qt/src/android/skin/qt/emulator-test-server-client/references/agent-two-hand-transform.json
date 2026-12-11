@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "requestId": "agent-two-hand-transform-example",
+  "op": "run_hand_action",
+  "modePolicy": "ensure_eye_hand",
+  "action": {
+    "type": "two_hand_transform",
+    "profile": "bimanual_smooth",
+    "center": {"x": 0.5, "y": 0.52},
+    "startSpan": 0.24,
+    "endSpan": 0.58,
+    "startAngleDegrees": -12,
+    "endAngleDegrees": 28,
+    "depthMeters": 0.5,
+    "entryMs": 500,
+    "settleMs": 66,
+    "graspHoldMs": 99,
+    "transformMs": 1800,
+    "releaseHoldMs": 99,
+    "segments": 14,
+    "entrySpanScale": 1.28,
+    "entryOffsetY": 0.07
+  }
+}

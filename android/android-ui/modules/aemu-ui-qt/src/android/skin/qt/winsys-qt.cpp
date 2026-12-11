@@ -39,6 +39,7 @@
 #include <QStringList>
 #include <QThread>
 #include <QVariant>
+#include <QtConcurrent/qtconcurrentrun.h>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -869,43 +870,14 @@ extern void skin_winsys_start(bool no_window) {
         g->app->setAttribute(Qt::AA_CompressHighFrequencyEvents);
         g->app->setAttribute(Qt::AA_CompressTabletEvents);
 
+        QtConcurrent::run([] {              
+            const auto supportedFormats = QImageReader::supportedImageFormats();
+            Q_UNUSED(supportedFormats);
+        });
         androidQtDefaultInit();
         EmulatorQtWindow::create();
+
         LANGUAGE_MANAGER->detectAndSetLanguage();
-
-#ifdef __APPLE__
-        // On OS X, Qt automatically generates an application menu with a "Quit"
-        // item. For whatever reason, the auto-generated "quit" does not work,
-        // or works intermittently.
-        // For that reason, we explicitly create a "Quit" action for Qt to use
-        // instead of the auto-generated one, and set it up to correctly quit
-        // the emulator.
-        // Note: the objects pointed to by quitMenu, quitAction and mainBar will
-        // remain for the entire lifetime of the application so we don't bother
-        // cleaning them up.
-        QMenu* quitMenu = new QMenu(nullptr);
-        QAction* quitAction =
-                new QAction(g->app->tr("Quit Emulator"), quitMenu);
-        QMenuBar* mainBar = new QMenuBar(nullptr);
-
-        // make sure we never try to call into a dangling pointer, and also
-        // that we don't hold it alive just because of a signal connection
-        const auto winPtr = EmulatorQtWindow::getInstancePtr();
-        const auto winWeakPtr = std::weak_ptr<EmulatorQtWindow>(winPtr);
-        QObject::connect(quitAction, &QAction::triggered, [winWeakPtr] {
-            if (const auto win = winWeakPtr.lock()) {
-                win->requestClose();
-            }
-        });
-        quitMenu->addAction(quitAction);
-        mainBar->addMenu(quitMenu);
-        quitMenu->setAsDockMenu();
-        // Hide icon on macOS dock in embedded emulator mode.
-        if (getConsoleAgents()
-                    ->settings->android_cmdLineOptions()
-                    ->qt_hide_window)
-            System::get()->hideDockIcon();
-#endif
     }
 }
 

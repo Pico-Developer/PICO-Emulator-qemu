@@ -12,27 +12,28 @@
 
 #include "android/skin/qt/emulator-qt-window.h"
 
+#include "aemu/base/Optional.h"
 #include "aemu/base/async/ThreadLooper.h"
 #include "aemu/base/files/PathUtils.h"
+#include "aemu/base/gtop.h"
 #include "aemu/base/memory/LazyInstance.h"
 #include "aemu/base/memory/ScopedPtr.h"
-#include "aemu/base/Optional.h"
-#include "aemu/base/gtop.h"
 #include "aemu/base/synchronization/Lock.h"
 #include "aemu/base/system/Win32Utils.h"
 #include "aemu/base/threads/Async.h"
-#include "android/emu/check/include/android/emulation/compatibility_check.h"
-#include "android/emulation/control/globals_agent.h"
-#include "android_modem_v2.h"
+#include "aemu/base/trackingEvent.h"
 #include "android/android.h"
 #include "android/avd/info.h"
 #include "android/base/files/IniFile.h"
 #include "android/base/system/System.h"
+#include "android/camera/camera-capture.h"
 #include "android/cmdline-option.h"
 #include "android/console.h"
 #include "android/cpu_accelerator.h"
 #include "android/crashreport/CrashReporter.h"
+#include "android/emu/check/include/android/emulation/compatibility_check.h"
 #include "android/emulation/compatibility_check.h"
+#include "android/emulation/control/globals_agent.h"
 #include "android/emulation/control/user_event_agent.h"
 #include "android/emulator-window.h"
 #include "android/hw-sensors.h"
@@ -49,23 +50,25 @@
 #include "android/skin/qt/event-serializer.h"
 #include "android/skin/qt/extended-pages/car-cluster-connector/car-cluster-connector.h"
 #include "android/skin/qt/extended-pages/common.h"
+#include "android/skin/qt/extended-pages/advanced-settings-data-manager.h"
 #include "android/skin/qt/extended-pages/microphone-page.h"
 #include "android/skin/qt/extended-pages/multi-display-page.h"
 #include "android/skin/qt/extended-pages/settings-page.h"
 #include "android/skin/qt/extended-pages/snapshot-page-grpc.h"
 #include "android/skin/qt/extended-pages/snapshot-page.h"
 #include "android/skin/qt/extended-pages/telephony-page.h"
-#include "android/skin/qt/FramelessDetector.h"
+#include "android/skin/qt/external-font-loader.h"
+#include "android/skin/qt/language-manager.h"
 #include "android/skin/qt/multi-display-widget.h"
 #include "android/skin/qt/qt-keycode.h"
-#include "android/skin/qt/external-font-loader.h"
-#include "android/skin/qt/multi-display-widget.h"
 #include "android/skin/qt/qt-settings.h"
-#include "android/skin/qt/QtLooper.h"
 #include "android/skin/qt/qt-style-helper.h"
-#include "android/skin/qt/qt-tooltip-delegate.h"
+#include "android/skin/qt/recording-crop-overlay.h"
 #include "android/skin/qt/screen-mask.h"
+#include "android/skin/qt/screen-off-mask-overlay.h"
+#include "android/skin/qt/screenshot-manager.h"
 #include "android/skin/qt/stylesheet.h"
+#include "android/skin/qt/system-event-observer.h"
 #include "android/skin/qt/winsys-qt.h"
 #include "android/skin/rect.h"
 #include "android/skin/winsys.h"
@@ -81,10 +84,15 @@
 #include "host-common/MultiDisplay.h"
 #include "host-common/crash-handler.h"
 #include "host-common/multi_display_agent.h"
-#include "host-common/MultiDisplay.h"
+#include "host-common/opengles.h"
 #include "host-common/opengl/emugl_config.h"
-#include "snapshot/common.h"
+#include "host-common/snapshot_common.h"
 #include "studio_stats.pb.h"
+#if ENABLE_HANDTRACKING
+#include "android/skin/qt/handtracking/HandTrackingManager.h"
+#include "android/skin/qt/handtracking/HandRuntimeConfig.h"
+#endif
+#include "android/skin/qt/pico-eyehand-simulator.h"
 
 #define DEBUG 1
 
@@ -99,20 +107,28 @@
 #define SHOWOVERLAY 0
 #endif
 
+#ifndef AEMU_ENABLE_WHEEL_SWIPE_SCROLL
+#define AEMU_ENABLE_WHEEL_SWIPE_SCROLL 0
+#endif
+
 #include <QBitmap>
 #include <QCheckBox>
+#include <QColor>
 #include <QCursor>
-#include <QElapsedTimer>
-#include <Qt>
-#include <QInputDevice>
+#include <QDateTime>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QGestureEvent>
 #include <QIcon>
+#include <QInputDevice>
 #include <QLabel>
 #include <QMouseEvent>
+#include <QMetaObject>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPixmap>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QScreen>
@@ -122,7 +138,9 @@
 #include <QTabletEvent>
 #include <QToolTip>
 #include <QTouchEvent>
+#include <QVBoxLayout>
 #include <QWindow>
+#include <Qt>
 #include <QtCore>
 #include <QtMath>
 
@@ -135,8 +153,9 @@
 #endif
 
 #include <algorithm>
-#include <array>
+#include <atomic>
 #include <cmath>
+#include <istream>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -157,6 +176,15 @@ using android::base::AutoLock;
 using android::base::c_str;
 using android::base::kNullopt;
 using android::base::LazyInstance;
+
+#if ENABLE_HANDTRACKING
+static void syncHandtrackingRuntimeConfigForAvd() {
+    HandRuntimeConfig::loadPersistentSettings();
+    camera_set_raw_frame_enabled(
+            HandRuntimeConfig::isHostHandtrackingEnabled() ||
+            HandRuntimeConfig::isGuestHandtrackingEnabled());
+}
+#endif
 using android::base::Lock;
 using android::base::makeOptional;
 using android::base::PathUtils;
@@ -170,6 +198,64 @@ using android::emulation::AvdCompatibilityManager;
 using android::virtualscene::TextureUtils;
 
 namespace {
+
+using AdbCommandArgs = std::vector<std::string>;
+
+template <typename Fn>
+void forEachUserScreenMaskToolWindow(QWidget* leftToolWindow,
+                                     QWidget* bottomToolWindow,
+                                     Fn&& fn) {
+    QWidget* const toolWindows[] = {leftToolWindow, bottomToolWindow};
+    for (QWidget* toolWindow : toolWindows) {
+        if (!toolWindow) {
+            continue;
+        }
+        fn(toolWindow);
+    }
+}
+
+constexpr int kRuntimeSnapshotCleanupTimeoutMs = 3000;
+constexpr int kRuntimeSnapshotCleanupWaitMs = 3500;
+constexpr char kWorldSpaceContainerSizeLevel[] =
+        "worldspace_container_size_level";
+constexpr char kDefaultWorldSpaceContainerSize[] =
+        "container_size_emulator";
+const AdbCommandArgs kRuntimeSnapshotCleanupCommand = {
+        "shell",
+        "for p in $(pm list packages -3 | cut -d: -f2); do am force-stop $p; "
+        "done; "
+        "for p in $(pm list packages | grep '^package:com.picovr' | cut -d: "
+        "-f2); do am force-stop $p; done; "
+        "for p in $(pm list packages | grep '^package:com.picoxr' | "
+        "grep -vE '^package:(com\\.picoxr\\.systemui|"
+        "com\\.picoxr\\.launcher)$' | cut -d: -f2); do "
+        "am force-stop $p; "
+        "done; "};
+
+qint64 runSnapshotCleanupCommand(android::emulation::AdbInterface* adb) {
+    std::atomic<bool> finished{false};
+    QElapsedTimer timer;
+    timer.start();
+    adb->runAdbCommand(
+            kRuntimeSnapshotCleanupCommand,
+            [&finished,
+             &timer](const android::emulation::OptionalAdbCommandResult&
+                             result) {
+                dinfo("snapshot_cleanup elapsed_ms=%d",
+                      static_cast<int>(timer.elapsed()));
+                finished.store(true);
+            },
+            kRuntimeSnapshotCleanupTimeoutMs, false);
+    while (!finished.load() &&
+           timer.elapsed() < kRuntimeSnapshotCleanupWaitMs) {
+        QCoreApplication::processEvents();
+    }
+    const qint64 elapsedMs = timer.elapsed();
+    if (!finished.load()) {
+        dinfo("snapshot_cleanup timeout_ms=%d", static_cast<int>(elapsedMs));
+    }
+    return elapsedMs;
+}
 
 #define QT_TO_LINUX_KEY(x, y) \
     { Qt::Key_##x, LINUX_KEY_##y }
@@ -299,6 +385,16 @@ static SkinEvent createMouseTrackingSkinEvent(SkinEventType eventType) {
     auto event = createSkinEvent(eventType);
     event.u.mouse.display_id = 0;
     return event;
+}
+
+long long reportKeypointTime(const char* eventName) {
+    const auto durationSeconds = static_cast<long long>(
+            android::base::System::get()->getProcessTimes().wallClockMs / 1000);
+    const std::string eventJson =
+            "{\"" + std::string(eventName) + "\":\"" +
+            std::to_string(durationSeconds) + "\"}";
+    android::base::tracking_event_send(4, eventJson);
+    return durationSeconds;
 }
 
 }  // namespace
@@ -521,9 +617,86 @@ SkinEvent EmulatorQtWindow::createSkinEventScreenChanged() {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
+EmulatorQtWindow::WarningBoxes EmulatorQtWindow::createWarningBoxes(
+        QWidget* parent) {
+    return WarningBoxes{
+            OnDemandMessageBox(
+                    PEMessageBox::Warning,
+                    tr("Windows 32-bit Deprecation"),
+                    tr("We strongly recommend using the 64-bit version "
+                       "of the Windows emulator; the 32-bit version is deprecated "
+                       "and will be removed soon."),
+                    PEMessageBox::Ok,
+                    parent),
+            OnDemandMessageBox(
+                    PEMessageBox::Warning,
+                    tr("Recommended AVD"),
+                    tr("Running an x86 based Android Virtual Device (AVD) is "
+                       "10x faster.<br/>"
+                       "We strongly recommend creating a new AVD."),
+                    PEMessageBox::Ok,
+                    parent),
+            OnDemandMessageBox([parent] {
+                return std::make_tuple(
+                        PEMessageBox::Warning, EmulatorQtWindow::tr("GPU Driver Issue"),
+                        EmulatorQtWindow::tr("Your GPU driver information:\n\n"
+                                             "%1\n"
+                                             "Some users have experienced emulator "
+                                             "stability issues with this driver "
+                                             "version.  As a result, we're "
+                                             "selecting a compatibility renderer.  "
+                                             "Please check with your manufacturer "
+                                             "to see if there is an updated "
+                                             "driver available.")
+                                .arg(QString::fromStdString(globalGpuInfoList().dump())),
+                        PEMessageBox::Ok, parent);
+            }),
+            OnDemandMessageBox(PEMessageBox::Warning,
+                               tr("Detected ADB"),
+                               tr("Warning"),
+                               PEMessageBox::Ok,
+                               parent),
+            OnDemandMessageBox(
+                    PEMessageBox::Warning,
+                    tr("Incompatible Software Detected"),
+                    tr("Vanguard anti-cheat software is detected on your "
+                       "system. It is known to have compatibility issues "
+                       "with Android emulator. It is recommended to uninstall "
+                       "or deactivate Vanguard anti-cheat software while "
+                       "running Android emulator."),
+                    PEMessageBox::Ok,
+                    parent),
+            OnDemandMessageBox(
+                    PEMessageBox::Warning,
+                    tr("Intel HAXM is deprecated"),
+                    tr("Intel has ceased support for Intel HAXM. And your "
+                       "system has Intel HAXM installed. Emulator still "
+                       "works with Intel HAXM for compatibility reasons but "
+                       "the support will be removed later. Please install "
+                       "Android Emulator hypervisor driver from SDK manager. "
+                       "You don't have to remove Intel HAXM if other software "
+                       "in your system relies on it or you have another copy "
+                       "of the emulator whose version is 32.x.x or below. "
+                       "Starting from version 33.x.x, the emulator will use "
+                       "the Android Emulator hypervisor driver by default if "
+                       "it is installed."),
+                    PEMessageBox::Ok,
+                    parent),
+            OnDemandMessageBox(
+                    PEMessageBox::Warning,
+                    tr("Emulator Running in Nested Virtualization"),
+                    tr("Emulator is running using nested virtualization. "
+                       "This is not recommended. It may not work at all. "
+                       "And typically the performance is not quite good."),
+                    PEMessageBox::Ok,
+                    parent)};
+}
+
 void EmulatorQtWindow::create() {
     sInstance.get() = Ptr(new EmulatorQtWindow());
 }
+
+bool EmulatorQtWindow::mObserverAdded = false;
 
 EmulatorQtWindow::EmulatorQtWindow(QWidget* parent)
     : QFrame(parent),
@@ -535,6 +708,9 @@ EmulatorQtWindow::EmulatorQtWindow(QWidget* parent)
       mContainer(this),
       mOverlay(this, &mContainer),
       mPicoOverlay(this, &mContainer),
+#if ENABLE_HANDTRACKING
+      mSkeletonView(this, &mContainer),
+#endif
       mZoomFactor(1.0),
       mInZoomMode(false),
       mNextIsZoom(false),
@@ -545,71 +721,7 @@ EmulatorQtWindow::EmulatorQtWindow(QWidget* parent)
       mSkinGapBottom(0),
       mSkinGapLeft(0),
       mMainLoopThread(nullptr),
-      mWin32WarningBox(
-              PEMessageBox::Warning,
-              tr("Windows 32-bit Deprecation"),
-              tr("We strongly recommend using the 64-bit version "
-                 "of the Windows emulator; the 32-bit version is deprecated "
-                 "and will be removed soon."),
-              PEMessageBox::Ok,
-              this),
-      mAvdWarningBox(PEMessageBox::Warning,
-                     tr("Recommended AVD"),
-                     tr("Running an x86 based Android Virtual Device (AVD) is "
-                        "10x faster.<br/>"
-                        "We strongly recommend creating a new AVD."),
-                     PEMessageBox::Ok,
-                     this),
-      mGpuWarningBox([this] {
-          return std::make_tuple(
-                  PEMessageBox::Warning, tr("GPU Driver Issue"),
-                  tr("Your GPU driver information:\n\n"
-                     "%1\n"
-                     "Some users have experienced emulator stability issues "
-                     "with this driver version.  As a result, we're "
-                     "selecting a compatibility renderer.  Please check with "
-                     "your manufacturer to see if there is an updated "
-                     "driver available.")
-                          .arg(QString::fromStdString(
-                                  globalGpuInfoList().dump())),
-                  PEMessageBox::Ok, this);
-      }),
-      mAdbWarningBox(PEMessageBox::Warning,
-                     tr("Detected ADB"),
-                     tr("Warning"),
-                     PEMessageBox::Ok,
-                     this),
-      mVgkWarningBox(PEMessageBox::Warning,
-                     tr("Incompatible Software Detected"),
-                     tr("Vanguard anti-cheat software is detected on your "
-                        "system. It is known to have compatibility issues "
-                        "with Android emulator. It is recommended to uninstall "
-                        "or deactivate Vanguard anti-cheat software while "
-                        "running Android emulator."),
-                     PEMessageBox::Ok,
-                     this),
-      mHaxmWarningBox(PEMessageBox::Warning,
-                     tr("Intel HAXM is deprecated"),
-                     tr("Intel has ceased support for Intel HAXM. And your "
-                        "system has Intel HAXM installed. Emulator still "
-                        "works with Intel HAXM for compatibility reasons but "
-                        "the support will be removed later. Please install "
-                        "Android Emulator hypervisor driver from SDK manager. "
-                        "You don't have to remove Intel HAXM if other software "
-                        "in your system relies on it or you have another copy "
-                        "of the emulator whose version is 32.x.x or below. "
-                        "Starting from version 33.x.x, the emulator will use "
-                        "the Android Emulator hypervisor driver by default if "
-                        "it is installed."),
-                     PEMessageBox::Ok,
-                     this),
-      mNestedWarningBox(PEMessageBox::Warning,
-                        tr("Emulator Running in Nested Virtualization"),
-                        tr("Emulator is running using nested virtualization. "
-                           "This is not recommended. It may not work at all. "
-                           "And typically the performance is not quite good."),
-                        PEMessageBox::Ok,
-                        this),
+      mWarningBoxes(createWarningBoxes(this)),
 
       mEventLogger(
               std::make_shared<UIEventRecorder<android::base::CircularBuffer>>(
@@ -642,8 +754,9 @@ EmulatorQtWindow::EmulatorQtWindow(QWidget* parent)
                          dialog->setRange(0, 0);  // Makes it a "busy" dialog
                          dialog->setModal(true);
                          dialog->close();
-                         QObject::connect(dialog, SIGNAL(canceled()), this,
-                                          SLOT(slot_installCanceled()));
+                         QObject::connect(
+                                 dialog, &PicoProgressDialog::canceled, this,
+                                 &EmulatorQtWindow::slot_installCanceled);
                      }),
       mPushDialog(this,
                   [this](PicoProgressDialog* dialog) {
@@ -651,17 +764,21 @@ EmulatorQtWindow::EmulatorQtWindow(QWidget* parent)
                       dialog->setLabelText(tr("Copying files..."));
                       dialog->setRange(0, kPushProgressBarMax);
                       dialog->close();
-                      QObject::connect(dialog, SIGNAL(canceled()), this,
-                                       SLOT(slot_adbPushCanceled()));
+                      QObject::connect(
+                              dialog, &PicoProgressDialog::canceled, this,
+                              &EmulatorQtWindow::slot_adbPushCanceled);
                   }),
-      mStartedAdbStopProcess(false),
-      mHaveBeenFrameless(false) {
+    mStartedAdbStopProcess(false),
+    mHaveBeenFrameless(false) {
     qRegisterMetaType<QPainter::CompositionMode>();
     qRegisterMetaType<SkinRotation>();
     qRegisterMetaType<SkinGenericFunction>();
     qRegisterMetaType<RunOnUiThreadFunc>();
     qRegisterMetaType<Ui::OverlayMessageType>();
     qRegisterMetaType<Ui::OverlayChildWidget::DismissFunc>();
+#if ENABLE_HANDTRACKING
+    qRegisterMetaType<HandSkeletonOverlayMessage>();
+#endif
 
     if (EmulatorSkin::getInstance()->isPortrait()) {
         mOrientation = !strcasecmp(getConsoleAgents()
@@ -716,6 +833,39 @@ EmulatorQtWindow::EmulatorQtWindow(QWidget* parent)
         mCarClusterWindow = new CarClusterWindow(this, &mContainer);
         mCarClusterConnector = new CarClusterConnector(mCarClusterWindow);
     }
+
+    QObject::connect(&mContainer, &EmulatorContainer::screenMaskGeometryChanged,
+                     this, &EmulatorQtWindow::updateUserScreenMaskGeometry);
+    QObject::connect(&mContainer, &EmulatorContainer::screenMaskGeometryChanged,
+                     this, &EmulatorQtWindow::updateRecordingCropOverlay);
+    mRecordingCropOverlay = new RecordingCropOverlay(&mContainer);
+    mUserScreenMask = new ScreenOffMaskOverlay(&mContainer);
+    updateUserScreenMaskTexts();
+    QObject::connect(LANGUAGE_MANAGER, &LanguageManager::languageChanged, this,
+                     [this](const QString&) { updateUserScreenMaskTexts(); });
+    QObject::connect(mUserScreenMask, &ScreenOffMaskOverlay::clicked, this,
+                     &EmulatorQtWindow::slotUserScreenMaskClicked);
+    mUserScreenMask->hideOverlay();
+    // 浮层创建后再连接录屏状态，并同步当前状态。
+    auto& recordingMng = RecordingManager::instance();
+    connect(&recordingMng, &RecordingManager::stateChanged, this,
+            &EmulatorQtWindow::onRecordingStateChanged);
+    onRecordingStateChanged(recordingMng.state());
+    mDelayedUserScreenMaskHideTimer.setSingleShot(true);
+    QObject::connect(&mDelayedUserScreenMaskHideTimer, &QTimer::timeout, this,
+                     [this]() {
+                         if (mUserScreenMaskVisible) {
+                             setUserScreenMaskVisible(false);
+                         }
+                     });
+    mGuestDisplayRequestTimeoutTimer.setSingleShot(true);
+    QObject::connect(&mGuestDisplayRequestTimeoutTimer, &QTimer::timeout, this,
+                     [this]() {
+                         if (hasPendingGuestDisplayRequest()) {
+                             completeGuestDisplayRequest(
+                                     DisplayPowerResult::kFailed);
+                         }
+                     });
 
     this->setAcceptDrops(true);
     QObject::connect(this, &EmulatorQtWindow::showVirtualSceneControls,
@@ -776,6 +926,8 @@ EmulatorQtWindow::EmulatorQtWindow(QWidget* parent)
                      &EmulatorQtWindow::slot_updateRotation);
     QObject::connect(this, &EmulatorQtWindow::runOnUiThread, this,
                      &EmulatorQtWindow::slot_runOnUiThread);
+    QObject::connect(this, &EmulatorQtWindow::guestFirstFrameReceived, this,
+                     [this]() { runFirstShowChecks(); }, Qt::QueuedConnection);
     QObject::connect(this, &EmulatorQtWindow::showMessage, this,
                      &EmulatorQtWindow::slot_showMessage);
     QObject::connect(this, &EmulatorQtWindow::showMessageWithDismissCallback,
@@ -785,16 +937,17 @@ EmulatorQtWindow::EmulatorQtWindow(QWidget* parent)
                      this, &EmulatorQtWindow::slot_clearInstance);
 
     QObject::connect(mContainer.horizontalScrollBar(),
-                     SIGNAL(valueChanged(int)), this,
-                     SLOT(slot_horizontalScrollChanged(int)));
-    QObject::connect(mContainer.verticalScrollBar(), SIGNAL(valueChanged(int)),
-                     this, SLOT(slot_verticalScrollChanged(int)));
-    QObject::connect(mContainer.horizontalScrollBar(),
-                     SIGNAL(rangeChanged(int, int)), this,
-                     SLOT(slot_scrollRangeChanged(int, int)));
+                     &QScrollBar::valueChanged, this,
+                     &EmulatorQtWindow::slot_horizontalScrollChanged);
     QObject::connect(mContainer.verticalScrollBar(),
-                     SIGNAL(rangeChanged(int, int)), this,
-                     SLOT(slot_scrollRangeChanged(int, int)));
+                     &QScrollBar::valueChanged, this,
+                     &EmulatorQtWindow::slot_verticalScrollChanged);
+    QObject::connect(mContainer.horizontalScrollBar(),
+                     &QScrollBar::rangeChanged, this,
+                     &EmulatorQtWindow::slot_scrollRangeChanged);
+    QObject::connect(mContainer.verticalScrollBar(),
+                     &QScrollBar::rangeChanged, this,
+                     &EmulatorQtWindow::slot_scrollRangeChanged);
 
     bool onTop = settings.value(Ui::Settings::ALWAYS_ON_TOP, false).toBool();
     setOnTop(onTop);
@@ -852,8 +1005,8 @@ EmulatorQtWindow::EmulatorQtWindow(QWidget* parent)
     setFrameAlways(mFrameAlways);
 
     mWheelScrollTimer.setInterval(15);
-    connect(&mWheelScrollTimer, SIGNAL(timeout()), this,
-            SLOT(wheelScrollTimeout()));
+    connect(&mWheelScrollTimer, &QTimer::timeout, this,
+            &EmulatorQtWindow::wheelScrollTimeout);
 
     mIgnoreWheelEvent =
             settings.value(Ui::Settings::DISABLE_MOUSE_WHEEL, false).toBool();
@@ -887,10 +1040,10 @@ EmulatorQtWindow::EmulatorQtWindow(QWidget* parent)
                     if (mShouldShowSnapshotModalOverlay) {
                         mContainer.showModalOverlay(
                                 op == Snapshotter::Operation::Save
-                                        ? tr("Saving state...")
-                                        : tr("Loading state..."));
+                                        ? tr("Saving snapshot...")
+                                        : tr("Loading snapshot..."));
                         if (op == Snapshotter::Operation::Save) {
-                            mContainer.setModalOverlayFunc(tr("CANCEL"), [] {
+                            mContainer.setModalOverlayFunc(tr("Cancel"), [] {
                                 androidSnapshot_cancelSave();
                             });
                         }
@@ -916,10 +1069,23 @@ EmulatorQtWindow::EmulatorQtWindow(QWidget* parent)
                 }
             });
         } else if (stage == Snapshotter::Stage::End) {
-            runOnUiThread([this, op]() {
+            const bool snapshotLoadFailed =
+                    op == Snapshotter::Operation::Load && isSnapshotLoadFailed();
+            runOnUiThread([this, op, snapshotLoadFailed]() {
                 AutoLock lock(mSnapshotStateLock);
                 mShouldShowSnapshotModalOverlay = false;
                 mContainer.hideModalOverlay();
+#if ENABLE_HANDTRACKING
+                if (op == Snapshotter::Operation::Load &&
+                    !snapshotLoadFailed && mPicoUiCommandHandle) {
+                    mPicoUiCommandHandle->syncGuestHandModelVisibility();
+                }
+#endif
+                if (op == Snapshotter::Operation::Load && snapshotLoadFailed &&
+                    !android_hasGuestPostedAFrame()) {
+                    showStartupOverlay();
+                    ensureFirstFrameListener();
+                }
                 if (mToolWindow) {
                     mToolWindow->setEnabled(true);
                 }
@@ -996,6 +1162,11 @@ EmulatorQtWindow::EmulatorQtWindow(QWidget* parent)
     //）--> )
     m_nKeyMap[65289] = QPair<int, QString>(Qt::Key_ParenRight, ")");
 #endif
+
+#if ENABLE_HANDTRACKING
+    setHandtrackingFocused(
+            QGuiApplication::applicationState() == Qt::ApplicationActive);
+#endif
 }
 
 EmulatorQtWindow::Ptr EmulatorQtWindow::getInstancePtr() {
@@ -1007,6 +1178,11 @@ EmulatorQtWindow* EmulatorQtWindow::getInstance() {
 }
 
 EmulatorQtWindow::~EmulatorQtWindow() {
+    dinfo("EmulatorQtWindow::~EmulatorQtWindow");
+    mFirstFrameListener.reset();
+    mContainer.hideStartupOverlay();
+    mDelayedUserScreenMaskHideTimer.stop();
+    mGuestDisplayRequestTimeoutTimer.stop();
     if (mApkInstallCommand) {
         mApkInstallCommand->cancel();
     }
@@ -1039,14 +1215,26 @@ EmulatorQtWindow::~EmulatorQtWindow() {
     mContainer.hideModalOverlay();
     lock.unlock();
 
-    if (mMainLoopThread) {
-        mMainLoopThread->quit();
-        mMainLoopThread->wait();
-        mMainLoopThread->deleteLater();
+#ifndef __linux__
+    if (mObserverAdded) {
+        removeSystemEventObserver();
+        mObserverAdded = false;
     }
-
+#endif
     stopThread();
 }
+#if ENABLE_HANDTRACKING
+void EmulatorQtWindow::setHandtrackingFocused(bool focused) {
+    const bool effectiveFocused = focused && !mUserScreenMaskVisible;
+    if (HandRuntimeConfig::isEmulatorWindowFocused() == effectiveFocused) {
+        return;
+    }
+    HandRuntimeConfig::setEmulatorWindowFocused(effectiveFocused);
+    if (mHandTracking) {
+        mHandTracking->onEmulatorWindowFocusChanged();
+    }
+}
+#endif
 
 void EmulatorQtWindow::focusOutEvent(QFocusEvent* event) {
     for (auto& key : mHeldModifiers) {
@@ -1061,7 +1249,6 @@ void EmulatorQtWindow::focusOutEvent(QFocusEvent* event) {
 void EmulatorQtWindow::activateToolWindows() {
     mLeftToolWindow->setEnabled(true);
     mBottomToolWindow->setEnabled(true);
-    doResize(mContainer.size() - QSize(1, 1));
 }
 
 void EmulatorQtWindow::closeToolWindowTimers() {
@@ -1107,6 +1294,19 @@ void EmulatorQtWindow::initializeToolWindows() {
             return;  // Exit if the guest boot is not complete
         }
 
+        reportKeypointTime("boot_complete_time");
+
+        if (getConsoleAgents()->settings->android_qemu_mode()) {
+            (*mAdbInterface)->enqueueCommand(
+                    {"shell", "settings", "put", "system",
+                     kWorldSpaceContainerSizeLevel,
+                     kDefaultWorldSpaceContainerSize});
+        }
+
+#if ENABLE_HANDTRACKING
+        syncHandtrackingRuntimeConfigForAvd();
+        applyRuntimeHandtrackingState(true);
+#endif
         activateToolWindows();
         closeToolWindowTimers();
     });
@@ -1130,42 +1330,54 @@ void EmulatorQtWindow::slot_getLastWindowRect(int* x,
     auto avdPath = path_getAvdContentPath(hwConfig->avd_name);
     QString windowCfgPath = QDir(avdPath).filePath(kWinCfgFile);
 
-    // Read window position and size, with defaults
+    // Read window position and size from config file
     QSettings setting(windowCfgPath, QSettings::IniFormat);
     *x = setting.value(kKeyWindowX, 0).toInt();
     *y = setting.value(kKeyWindowY, 0).toInt();
-    *w = setting.value(kKeyWindowW, INT32_MAX).toInt();
-    *h = setting.value(kKeyWindowH, INT32_MAX).toInt();
+    *w = setting.value(kKeyWindowW, -1).toInt();
+    *h = setting.value(kKeyWindowH, -1).toInt();
 
-    // Traverse all screen size to find out which screen the window is on
-    bool isWindowOnScreen = false;
-    QList<QScreen*> screenList = qApp->screens();
-    foreach (auto screen, screenList) {
-        const auto& geometry = screen->geometry();
-        printf("Geometry rect(x:%d,y:%d, w:%d, h:%d)\n", geometry.x(),
-               geometry.y(), geometry.width(), geometry.height());
-        if (geometry.contains(QRect(*x, *y, *w, *h))) {
-            isWindowOnScreen = true;
-            break;
+    bool useDefaultSize = false;
+    QRect screenGeo = qApp->primaryScreen()->availableGeometry();
+
+    // Check if config is valid
+    if (*w <= 0 || *h <= 0) {
+        useDefaultSize = true;
+    } else {
+        // Check if window is on any screen
+        QList<QScreen*> screenList = qApp->screens();
+        bool isWindowOnScreen = false;
+        foreach (auto screen, screenList) {
+            const auto& geometry = screen->geometry();
+            dinfo("Geometry rect(x:%d,y:%d, w:%d, h:%d)", geometry.x(),
+                  geometry.y(), geometry.width(), geometry.height());
+            if (geometry.contains(QRect(*x, *y, *w, *h))) {
+                isWindowOnScreen = true;
+                break;
+            }
+        }
+        if (!isWindowOnScreen) {
+            useDefaultSize = true;
         }
     }
 
-    if (!isWindowOnScreen) {
-        // Handle case where window is off-screen
+    if (useDefaultSize) {
+        // Use default size based on primary screen (80% of screen)
         qreal dpr = qApp->primaryScreen()->devicePixelRatio();
-        QRect screenGeo = qApp->primaryScreen()->availableGeometry();
         *x = screenGeo.x();
         *y = screenGeo.y();
         *w = getConsoleAgents()->settings->hw()->hw_lcd_width / dpr;
         *h = getConsoleAgents()->settings->hw()->hw_lcd_height / dpr;
-        // Limit initial window size to 80% of the screen
-        *w = (*w >= screenGeo.width() * 0.8) ? screenGeo.width() * 0.8 : *w;
-        *h = (*h >= screenGeo.height() * 0.8) ? screenGeo.height() * 0.8 : *h;
-        printf("On primary screen => rect(x:%d,y:%d, w:%d, h:%d), dpr(%f)\n",
-               *x, *y, *w, *h, dpr);
+        dinfo("On primary screen => rect(x:%d,y:%d, w:%d, h:%d), dpr(%f)", *x,
+              *y, *w, *h, dpr);
     }
 
-    printf("Emulator read => (x:%d,y:%d, w:%d, h:%d)\n", *x, *y, *w, *h);
+    // Always limit window size to 80% of primary screen (for both config and
+    // default)
+    *w = (*w >= screenGeo.width() * 0.8) ? screenGeo.width() * 0.8 : *w;
+    *h = (*h >= screenGeo.height() * 0.8) ? screenGeo.height() * 0.8 : *h;
+
+    dinfo("Emulator read => (x:%d,y:%d, w:%d, h:%d)", *x, *y, *w, *h);
 }
 
 void EmulatorQtWindow::saveWindowRectToFile() {
@@ -1199,7 +1411,7 @@ void EmulatorQtWindow::showWin32DeprecationWarning() {
         return;
     }
 
-    mWin32WarningBox->show();
+    mWarningBoxes.win32->show();
 #endif
 }
 
@@ -1250,15 +1462,16 @@ void EmulatorQtWindow::showAvdArchWarning() {
 
     QSettings settings;
     if (settings.value(Ui::Settings::SHOW_AVD_ARCH_WARNING, true).toBool()) {
-        QObject::connect(mAvdWarningBox.ptr(),
-                         SIGNAL(buttonClicked(QAbstractButton*)), this,
-                         SLOT(slot_avdArchWarningMessageAccepted()));
+        QObject::connect(mWarningBoxes.avd.ptr(), &PEMessageBox::buttonClicked,
+                         this,
+                         &EmulatorQtWindow::
+                                 slot_avdArchWarningMessageAccepted);
 
         QCheckBox* checkbox = new QCheckBox(tr("Never show this again."));
         checkbox->setCheckState(Qt::Unchecked);
-        mAvdWarningBox->setWindowModality(Qt::NonModal);
-        mAvdWarningBox->setCheckBox(checkbox);
-        mAvdWarningBox->show();
+        mWarningBoxes.avd->setWindowModality(Qt::NonModal);
+        mWarningBoxes.avd->setCheckBox(checkbox);
+        mWarningBoxes.avd->show();
     }
 }
 
@@ -1277,15 +1490,15 @@ void EmulatorQtWindow::showGpuWarning() {
 
     QSettings settings;
     if (settings.value(Ui::Settings::SHOW_GPU_WARNING, true).toBool()) {
-        QObject::connect(mGpuWarningBox.ptr(),
-                         SIGNAL(buttonClicked(QAbstractButton*)), this,
-                         SLOT(slot_gpuWarningMessageAccepted()));
+        QObject::connect(mWarningBoxes.gpu.ptr(), &PEMessageBox::buttonClicked,
+                         this,
+                         &EmulatorQtWindow::slot_gpuWarningMessageAccepted);
 
         QCheckBox* checkbox = new QCheckBox(tr("Never show this again."));
         checkbox->setCheckState(Qt::Unchecked);
-        mGpuWarningBox->setWindowModality(Qt::NonModal);
-        mGpuWarningBox->setCheckBox(checkbox);
-        mGpuWarningBox->show();
+        mWarningBoxes.gpu->setWindowModality(Qt::NonModal);
+        mWarningBoxes.gpu->setCheckBox(checkbox);
+        mWarningBoxes.gpu->show();
     }
 }
 
@@ -1295,7 +1508,7 @@ void EmulatorQtWindow::slot_startupTick() {
 }
 
 void EmulatorQtWindow::slot_avdArchWarningMessageAccepted() {
-    QCheckBox* checkbox = mAvdWarningBox->checkBox();
+    QCheckBox* checkbox = mWarningBoxes.avd->checkBox();
     if (checkbox->checkState() == Qt::Checked) {
         QSettings settings;
         settings.setValue(Ui::Settings::SHOW_AVD_ARCH_WARNING, false);
@@ -1303,7 +1516,7 @@ void EmulatorQtWindow::slot_avdArchWarningMessageAccepted() {
 }
 
 void EmulatorQtWindow::slot_gpuWarningMessageAccepted() {
-    QCheckBox* checkbox = mGpuWarningBox->checkBox();
+    QCheckBox* checkbox = mWarningBoxes.gpu->checkBox();
     if (checkbox->checkState() == Qt::Checked) {
         QSettings settings;
         settings.setValue(Ui::Settings::SHOW_GPU_WARNING, false);
@@ -1324,7 +1537,39 @@ void EmulatorQtWindow::killAdbServerProcess() {
                             5000);
 }
 
+bool EmulatorQtWindow::shouldCleanupAppsBeforeSnapshotClose() const {
+    const char* avdPath = path_getAvdContentPath(
+            getConsoleAgents()->settings->hw()->avd_name);
+    if (!avdPath) {
+        return false;
+    }
+
+    const QString avdSettingsFile =
+            QString::fromUtf8(avdPath) +
+            QString(Ui::Settings::PER_AVD_SETTINGS_NAME);
+    free((void*)avdPath);
+
+    QSettings avdSpecificSettings(avdSettingsFile, QSettings::IniFormat);
+    const auto snapshotType = static_cast<Ui::Settings::SnapshotType>(
+            avdSpecificSettings
+                    .value(Ui::Settings::SNAPSHOT_TYPE,
+                           static_cast<int>(Ui::Settings::SnapshotType::None))
+                    .toInt());
+    return snapshotType == Ui::Settings::SnapshotType::Base;
+}
+
+void EmulatorQtWindow::cleanupAppsBeforeSnapshotClose() {
+    QElapsedTimer totalTimer;
+    totalTimer.start();
+    const qint64 totalCommandElapsedMs =
+            runSnapshotCleanupCommand(*mAdbInterface);
+    dinfo("snapshot_cleanup total_elapsed_ms=%d wall_elapsed_ms=%d",
+          static_cast<int>(totalCommandElapsedMs),
+          static_cast<int>(totalTimer.elapsed()));
+}
+
 void EmulatorQtWindow::closeEvent(QCloseEvent* event) {
+    dinfo("EmulatorQtWindow::closeEvent");
     // make sure to use the close button on tool window
     if (isMainThreadRunning() && !mToolWindow->closeButtonClicked()) {
         mToolWindow->on_close_button_clicked();
@@ -1348,11 +1593,6 @@ void EmulatorQtWindow::closeEvent(QCloseEvent* event) {
     for (auto const& iter : mMultiDisplayWindow) {
         if (iter.second != nullptr)
             iter.second->setEnabled(false);
-    }
-
-    if (mPicoExtendWindow.hasInstance()) {
-        mPicoExtendWindow->setEnabled(false);
-        mPicoExtendWindow.clear();
     }
 
     saveMultidisplayToConfig();
@@ -1502,14 +1742,40 @@ void EmulatorQtWindow::keyPressEvent(QKeyEvent* event) {
             event->nativeVirtualKey(), event->nativeModifiers(),
             m_nKeyMap[event->key()].second,
             event->isAutoRepeat(), event->count(), event->device());
-        mPicoUiCommandHandle->isKeyboardInputOpen()
-            ? handleKeyEvent(kEventKeyDown, ne)
-            : mPicoUiCommandHandle->handleQtKeyEvent(&ne);
+        const int trackedKey = ne.key();
+        const bool keyboardOpen = mPicoUiCommandHandle->isKeyboardInputOpen();
+        if (!ne.isAutoRepeat()) {
+            if (keyboardOpen) {
+                mKeysForwardedWithKeyboardInputOpen.insert(trackedKey);
+            }
+        }
+        if (mKeysForwardedWithKeyboardInputOpen.count(trackedKey) > 0 ||
+            keyboardOpen) {
+            handleKeyEvent(kEventKeyDown, ne);
+        } else {
+            if (!mToolWindow->handleVirtualSceneKeyEvent(
+                        ne, QtKeyEventSource::EmulatorWindow)) {
+                mPicoUiCommandHandle->handleQtKeyEvent(&ne);
+            }
+        }
     } else {
 #endif
-        mPicoUiCommandHandle->isKeyboardInputOpen()
-            ? handleKeyEvent(kEventKeyDown, *event)
-            : mPicoUiCommandHandle->handleQtKeyEvent(event);
+        const int trackedKey = event->key();
+        const bool keyboardOpen = mPicoUiCommandHandle->isKeyboardInputOpen();
+        if (!event->isAutoRepeat()) {
+            if (keyboardOpen) {
+                mKeysForwardedWithKeyboardInputOpen.insert(trackedKey);
+            }
+        }
+        if (mKeysForwardedWithKeyboardInputOpen.count(trackedKey) > 0 ||
+            keyboardOpen) {
+            handleKeyEvent(kEventKeyDown, *event);
+        } else {
+            if (!mToolWindow->handleVirtualSceneKeyEvent(
+                        *event, QtKeyEventSource::EmulatorWindow)) {
+                mPicoUiCommandHandle->handleQtKeyEvent(event);
+            }
+        }
 #ifdef __APPLE__
     }
 #endif
@@ -1523,14 +1789,38 @@ void EmulatorQtWindow::keyReleaseEvent(QKeyEvent* event) {
             event->nativeVirtualKey(), event->nativeModifiers(),
             m_nKeyMap[event->key()].second,
             event->isAutoRepeat(), event->count(), event->device());
-        mPicoUiCommandHandle->isKeyboardInputOpen()
-            ? handleKeyEvent(kEventKeyUp, ne)
-            : mPicoUiCommandHandle->handleQtKeyEvent(&ne);
+        const int trackedKey = ne.key();
+        const bool wasForwardedWithKeyboardOpen =
+                (mKeysForwardedWithKeyboardInputOpen.count(trackedKey) > 0);
+        if (wasForwardedWithKeyboardOpen ||
+            mPicoUiCommandHandle->isKeyboardInputOpen()) {
+            handleKeyEvent(kEventKeyUp, ne);
+            if (wasForwardedWithKeyboardOpen && !ne.isAutoRepeat()) {
+                mKeysForwardedWithKeyboardInputOpen.erase(trackedKey);
+            }
+        } else {
+            if (!mToolWindow->handleVirtualSceneKeyEvent(
+                        ne, QtKeyEventSource::EmulatorWindow)) {
+                mPicoUiCommandHandle->handleQtKeyEvent(&ne);
+            }
+        }
     } else {
 #endif
-        mPicoUiCommandHandle->isKeyboardInputOpen()
-            ? handleKeyEvent(kEventKeyUp, *event)
-            : mPicoUiCommandHandle->handleQtKeyEvent(event);
+        const int trackedKey = event->key();
+        const bool wasForwardedWithKeyboardOpen =
+                (mKeysForwardedWithKeyboardInputOpen.count(trackedKey) > 0);
+        if (wasForwardedWithKeyboardOpen ||
+            mPicoUiCommandHandle->isKeyboardInputOpen()) {
+            handleKeyEvent(kEventKeyUp, *event);
+            if (wasForwardedWithKeyboardOpen && !event->isAutoRepeat()) {
+                mKeysForwardedWithKeyboardInputOpen.erase(trackedKey);
+            }
+        } else {
+            if (!mToolWindow->handleVirtualSceneKeyEvent(
+                        *event, QtKeyEventSource::EmulatorWindow)) {
+                mPicoUiCommandHandle->handleQtKeyEvent(event);
+            }
+        }
 #ifdef __APPLE__
     }
 #endif
@@ -1552,6 +1842,14 @@ void EmulatorQtWindow::mouseMoveEvent(QMouseEvent* event) {
     // The motion event will interfere with the swipe gesture being synthesized.
     if (mWheelScrollTimer.isActive())
         return;
+
+    if (event->source() == Qt::MouseEventSynthesizedByApplication) {
+        SkinEventType eventType = translateMouseEventType(
+                kEventMouseMotion, event->button(), event->buttons());
+        handleMouseEvent(eventType, getSkinMouseButton(event), event->pos(),
+                         event->globalPos());
+        return;
+    }
 
     mPicoUiCommandHandle->handleQtMouseEvent(event);
 
@@ -1970,13 +2268,127 @@ void EmulatorQtWindow::paintEvent(QPaintEvent*) {
 #endif
 }
 
+QRect EmulatorQtWindow::guestDisplayGlobalRect() const {
+    if (!mDeviceGeometry.isValid()) {
+        return {};
+    }
+
+    const QRect displayGlobal(mContainer.mapToGlobal(mDeviceGeometry.topLeft()),
+                              mDeviceGeometry.size());
+    return displayGlobal;
+}
+
+void EmulatorQtWindow::onRecordingStateChanged(RecordingManager::State state) {
+    setRecordingCropOverlay(state == RecordingManager::State::Recording &&
+                            RecordingManager::instance().centerCrop());
+}
+
+void EmulatorQtWindow::setRecordingCropOverlay(bool enabled) {
+    mRecordingCropRequested = enabled;
+    updateRecordingCropOverlay();
+}
+
+void EmulatorQtWindow::updateRecordingCropOverlay() {
+    if (!mRecordingCropOverlay) {
+        return;
+    }
+
+    const QRect displayRect = guestDisplayGlobalRect();
+    const QRect visibleRect = mContainer.screenMaskGlobalRect();
+    const bool visible = mRecordingCropRequested && !mUserScreenMaskVisible &&
+                         mContainer.isVisible() &&
+                         displayRect.intersects(visibleRect);
+    if (!visible) {
+        mRecordingCropOverlay->hide();
+        return;
+    }
+
+    mRecordingCropOverlay->showForDisplay(displayRect, visibleRect);
+    mRecordingCropOverlay->raise();
+    raisePicoUiWindowsAboveOverlays(true);
+}
+
+void EmulatorQtWindow::updateUserScreenMaskGeometry() {
+    if (!(mUserScreenMask && mUserScreenMaskVisible)) {
+        return;
+    }
+    const int bottomReservedHeight =
+            mBottomToolWindow ? mBottomToolWindow->height() : 0;
+    mUserScreenMask->setBottomReservedHeight(bottomReservedHeight);
+    mUserScreenMask->setGeometry(mContainer.screenMaskGlobalRect());
+}
+
+void EmulatorQtWindow::refreshUserScreenMaskGeometry() {
+    updateUserScreenMaskGeometry();
+    QTimer::singleShot(0, this, [this]() {
+        if (mUserScreenMaskVisible) {
+            updateUserScreenMaskGeometry();
+        }
+    });
+}
+
+void EmulatorQtWindow::raiseUserScreenMaskToolWindows() {
+    raisePicoUiWindowsAboveOverlays(mUserScreenMaskVisible);
+}
+
+void EmulatorQtWindow::raisePicoUiWindowsAboveOverlays(bool needsNativeAdopt) {
+    forEachUserScreenMaskToolWindow(
+            mLeftToolWindow, mBottomToolWindow,
+            [](QWidget* toolWindow) { toolWindow->raise(); });
+
+#ifdef __APPLE__
+    if (!needsNativeAdopt) {
+        return;
+    }
+    WId nativeWid = (WId)getNSWindow((void*)mContainer.effectiveWinId());
+    if (!nativeWid) {
+        return;
+    }
+    forEachUserScreenMaskToolWindow(
+            mLeftToolWindow, mBottomToolWindow, [&](QWidget* toolWindow) {
+                if (!toolWindow->isVisible()) {
+                    return;
+                }
+                mContainer.windowAdoptShow(nativeWid, toolWindow);
+            });
+#endif
+}
+
+void EmulatorQtWindow::updateUserScreenMaskToolWindowState() {
+    const bool blocked = mUserScreenMaskVisible ||
+                         mPendingGuestDisplayRequest ==
+                                 GuestDisplayPowerRequest::kSleep;
+    forEachUserScreenMaskToolWindow(
+            mLeftToolWindow, mBottomToolWindow, [&](QWidget* toolWindow) {
+                toolWindow->setEnabled(!blocked);
+            });
+}
+
+void EmulatorQtWindow::updateUserScreenMaskTexts() {
+    if (!mUserScreenMask) {
+        return;
+    }
+    mUserScreenMask->setTitleText(tr("Display Suspended"));
+    mUserScreenMask->setSubtitleText(tr("Tap anywhere to wake display"));
+}
+
+void EmulatorQtWindow::slotUserScreenMaskClicked() {
+    raiseUserScreenMaskToolWindows();
+    requestGuestDisplayWake();
+}
+
 void EmulatorQtWindow::raise() {
     mContainer.raise();
-    mLeftToolWindow->raise();
-    mBottomToolWindow->raise();
+    if (mRecordingCropOverlay && mRecordingCropOverlay->isVisible()) {
+        mRecordingCropOverlay->raise();
+    }
+    if (mUserScreenMask && mUserScreenMaskVisible) {
+        mUserScreenMask->raise();
+    }
     if (mCarClusterWindow) {
         mCarClusterWindow->raise();
     }
+    raiseUserScreenMaskToolWindows();
 }
 
 void EmulatorQtWindow::show() {
@@ -1985,6 +2397,11 @@ void EmulatorQtWindow::show() {
     }
     mContainer.show();
     QFrame::show();
+    updateRecordingCropOverlay();
+    if (!isSnapshotStartup()) {
+        showStartupOverlay();
+    }
+    ensureFirstFrameListener();
 
     if (mContainer.isVisible()) {
         mLeftToolWindow->show();
@@ -2007,10 +2424,78 @@ void EmulatorQtWindow::show() {
                      &EmulatorQtWindow::onScreenConfigChanged);
 }
 
+void EmulatorQtWindow::showStartupOverlay() {
+    if (mFirstFrameReceived.load()) {
+        return;
+    }
+
+    mContainer.showStartupOverlay(tr("Emulator is starting. Please wait"));
+}
+
+void EmulatorQtWindow::ensureFirstFrameListener() {
+    if (mFirstFrameReceived.load() || mFirstFrameListener) {
+        return;
+    }
+
+    const auto& renderer = android_getOpenglesRenderer();
+    if (!renderer.get()) {
+        QTimer::singleShot(100, this, [this]() { ensureFirstFrameListener(); });
+        return;
+    }
+
+    mFirstFrameListener =
+            std::make_unique<android::base::RaiiEventListener<
+                    gfxstream::Renderer, gfxstream::FrameBufferChangeEvent>>(
+                    renderer.get(),
+                    [this](const gfxstream::FrameBufferChangeEvent event) {
+                        if (event.change !=
+                            gfxstream::FrameBufferChange::FrameReady) {
+                            return;
+                        }
+                        if (mFirstFrameReceived.exchange(true)) {
+                            return;
+                        }
+
+                        const auto durationSeconds =reportKeypointTime("first_frame_show_time");
+                        INFO("BOOT_MILESTONE | phase=ANDROID_GUEST_FIRST_FRAME_READY | duration_s=%lld | detail=Received first guest frame callback", durationSeconds);
+                        emit guestFirstFrameReceived();
+                        emit runOnUiThread(
+                                [this]() { hideStartupOverlayOnFirstFrame(); });
+                    });
+}
+
+void EmulatorQtWindow::hideStartupOverlayOnFirstFrame() {
+    mContainer.hideStartupOverlay();
+    mFirstFrameListener.reset();
+}
+
+bool EmulatorQtWindow::isSnapshotStartup() const {
+    const auto opts = getConsoleAgents()->settings->android_cmdLineOptions();
+    return opts && !opts->no_snapshot_load;
+}
+
+bool EmulatorQtWindow::isSnapshotLoadFailed() const {
+    return !android::snapshot::Snapshotter::get().loadSucceeded();
+}
+
 void EmulatorQtWindow::setOnTop(bool onTop) {
     setFrameOnTop(&mContainer, onTop);
     setFrameOnTop(mLeftToolWindow, onTop);
     setFrameOnTop(mBottomToolWindow, onTop);
+    if (mUserScreenMask) {
+        Qt::WindowFlags flags = mUserScreenMask->windowFlags();
+        if (onTop) {
+            flags |= Qt::WindowStaysOnTopHint;
+        } else {
+            flags &= ~Qt::WindowStaysOnTopHint;
+        }
+        mUserScreenMask->setWindowFlags(flags);
+        if (mUserScreenMaskVisible) {
+            updateUserScreenMaskGeometry();
+            mUserScreenMask->show();
+            raiseUserScreenMaskToolWindows();
+        }
+    }
     if (mCarClusterWindow) {
         setFrameOnTop(mCarClusterWindow, onTop);
     }
@@ -2216,7 +2701,6 @@ void EmulatorQtWindow::stopThread() {
 void EmulatorQtWindow::updateTheme(const QString& styleSheet) {
     mLeftToolWindow->updateTheme(styleSheet);
     mBottomToolWindow->updateTheme(styleSheet);
-    QtToolTipDelegate::instance().updateTheme(styleSheet);
 }
 
 void EmulatorQtWindow::startThread(StartFunction f, int argc, char** argv) {
@@ -2251,6 +2735,23 @@ void EmulatorQtWindow::startThread(StartFunction f, int argc, char** argv) {
 }
 
 void EmulatorQtWindow::slot_clearInstance() {
+    
+    dinfo("EmulatorQtWindow::slot_clearInstance");
+    skin_winsys_save_window_pos();
+    saveWindowRectToFile();
+
+    // The QEMU main loop stops and destroys the renderer before this window.
+    // Unregister while the renderer and its FrameBuffer are still alive.
+    mFirstFrameListener.reset();
+
+    // Force kill any parallel tasks that may be running, as this can make Qt
+    // hang on exit.
+    System::get()->cleanupWaitingPids();
+    if(mMainLoopThread && mMainLoopThread->isRunning()) {
+        requestClose();
+        mMainLoopThread->wait();
+    }
+
 #ifndef __APPLE__
     if (mToolWindow) {
         delete mToolWindow;
@@ -2262,16 +2763,6 @@ void EmulatorQtWindow::slot_clearInstance() {
     }
 #endif
 
-    skin_winsys_save_window_pos();
-    saveWindowRectToFile();
-
-    // Force kill any parallel tasks that may be running, as this can make Qt
-    // hang on exit.
-    System::get()->cleanupWaitingPids();
-    if(mMainLoopThread && mMainLoopThread->isRunning()) {
-        requestClose();
-        mMainLoopThread->wait();
-    }
     sInstance.get().reset();
 }
 
@@ -2491,18 +2982,25 @@ void EmulatorQtWindow::slot_releaseBitmap(SkinSurface* s,
 }
 
 void EmulatorQtWindow::slot_requestClose(QSemaphore* semaphore) {
+    dinfo("EmulatorQtWindow::slot_requestClose");
+#if ENABLE_HANDTRACKING
+    if (mHandTracking) {
+        LOG(WARNING) << "HandTrackingManager stopping";
+        mHandTracking->stop();
+    }
+#endif
     if (isMainThreadRunning() && !mToolWindow->closeButtonClicked()) {
         mToolWindow->on_close_button_clicked();
     }
     QSemaphoreReleaser semReleaser(semaphore);
-
-    if (mPicoExtendWindow.hasInstance()) {
-        mPicoExtendWindow->setEnabled(false);
-        mPicoExtendWindow.clear();
-    }
-
     mToolWindow->shouldClose();
     if (isMainThreadRunning()) {
+        if (shouldCleanupAppsBeforeSnapshotClose()) {
+            mPicoUiCommandHandle->handleUICommand(
+                    QtUICommand::OPA_CAMERA_RESET);
+            cleanupAppsBeforeSnapshotClose();
+        }
+
         using android::snapshot::Snapshotter;
         Snapshotter::get().stopVulkanAppsIfApplicable();
         queueQuitEvent();
@@ -2510,20 +3008,36 @@ void EmulatorQtWindow::slot_requestClose(QSemaphore* semaphore) {
 #if defined(__WIN32) || defined(__linux__)
     android::base::shutdownNvml();
 #endif
-    System::get()->waitAndKillSelf();
 
+    const bool disableQuickboot =
+            getConsoleAgents()->settings->hw()->fastboot_forceColdBoot;
+    const int waitBeforeKillSeconds =
+            disableQuickboot ? System::DEFAULT_WAIT_TIME_BEFORE_KILL_IN_SECONDS
+                           : System::DEFAULT_SNAPSHOT_WAIT_TIME_BEFORE_KILL_IN_SECONDS;
+    std::string avdNameForWaitAndKill;
+    if (AdvancedSettingsDataManager::instance()
+                .shouldPassAvdNameOnRestartClose()) {
+        if (const AvdInfo* avd = getConsoleAgents()->settings->avdInfo()) {
+            if (const char* avdName = avdInfo_getName(avd)) {
+                avdNameForWaitAndKill = avdName;
+            }
+        }
+    }
+    System::get()->waitAndKillSelf(waitBeforeKillSeconds, avdNameForWaitAndKill);
+#ifdef Q_OS_WIN32
     killAdbServerProcess();
+#endif
 }
 
 void EmulatorQtWindow::slot_requestUpdate(QRect rect, QSemaphore* semaphore) {
     QSemaphoreReleaser semReleaser(semaphore);
-    if (!mBackingSurface)
+    if (!mBackingSurface || !mBackingSurface->bitmap) {
         return;
-    if (!mBackingSurface->bitmap)
-        return;
+    }
     if (!mBackingSurface->bitmap->size().width() ||
-        !mBackingSurface->bitmap->size().height())
+        !mBackingSurface->bitmap->size().height()) {
         return;
+    }
 
     QRect r(rect.x() * mBackingSurface->w /
                     mBackingSurface->bitmap->size().width(),
@@ -2540,6 +3054,7 @@ void EmulatorQtWindow::slot_setDeviceGeometry(QRect rect,
                                               QSemaphore* semaphore) {
     QSemaphoreReleaser semReleaser(semaphore);
     mDeviceGeometry = rect;
+    updateRecordingCropOverlay();
 }
 
 void EmulatorQtWindow::slot_setWindowPos(int x, int y, QSemaphore* semaphore) {
@@ -2609,6 +3124,25 @@ void EmulatorQtWindow::slot_setWindowTitle(QString title,
     (*mAdbInterface)->setSerialNumberPort(android_serial_number_port);
 }
 
+void EmulatorQtWindow::runFirstShowChecks() {
+    if (mClosed) {
+        return;
+    }
+    // If the user isn't using an x86 AVD, make sure it's because their machine
+    // doesn't support CPU acceleration. If it does, recommend switching to an
+    // x86 AVD. This cannot be done on the construction of the window since the
+    // Qt UI thread has not been properly initialized yet.
+    showWin32DeprecationWarning();
+    showAvdArchWarning();
+    checkShouldShowGpuWarning();
+    showGpuWarning();
+    checkAdbVersionAndWarn();
+    checkVgkAndWarn();
+    checkHaxmAndWarn();
+    checkNestedAndWarn();
+    displayCheckWarnings();
+}
+
 void EmulatorQtWindow::slot_showWindow(SkinSurface* surface,
                                        QRect rect,
                                        QSemaphore* semaphore) {
@@ -2633,24 +3167,20 @@ void EmulatorQtWindow::slot_showWindow(SkinSurface* surface,
     }
 
     showNormal();
-    setFixedSize(rect.size() - QSize(4, 4));
-
-    if (rect.width() < mContainer.minimumWidth() ||
-        rect.height() < mContainer.minimumHeight()) {
+    QSize minContentSize = mContainer.minimumSize();
+#ifndef __APPLE__
+    minContentSize.rheight() -= mContainer.titleBarHeight();
+#endif
+    if (rect.width() < minContentSize.width() ||
+        rect.height() < minContentSize.height()) {
         // We're trying to go smaller than the container will allow.
-        // Increase our size to the container's minimum.
-        double horizIncreaseFactor =
-                (double)(mContainer.minimumWidth()) / rect.width();
-        double vertIncreaseFactor =
-                (double)(mContainer.minimumHeight()) / rect.height();
-        if (horizIncreaseFactor > vertIncreaseFactor) {
-            rect.setWidth(mContainer.minimumWidth());
-            rect.setHeight((int)(horizIncreaseFactor * rect.height()));
-        } else {
-            rect.setWidth((int)(vertIncreaseFactor * rect.width()));
-            rect.setHeight(mContainer.minimumHeight());
-        }
+        // Clamp each axis independently here. The outer container already
+        // enforces the minimum drag size; preserving aspect ratio at this point
+        // can grow the other axis by 1-2 px and cause a visible release bounce.
+        rect.setWidth(std::max(rect.width(), minContentSize.width()));
+        rect.setHeight(std::max(rect.height(), minContentSize.height()));
     }
+    setFixedSize(rect.size());
 
     // If this was the result of a zoom, don't change the overall window size,
     // and adjust the scroll bars to reflect the desired focus point.
@@ -2658,10 +3188,23 @@ void EmulatorQtWindow::slot_showWindow(SkinSurface* surface,
         mContainer.stopResizeTimer();
         recenterFocusPoint();
     } else if (!mNextIsZoom) {
-        mContainer.resize(rect.size() + QSize(0, 32));
+#ifdef __APPLE__
+        mContainer.resize(rect.size());
+#else
+        mContainer.resize(rect.size() + QSize(0, mContainer.titleBarHeight()));
+#endif
     }
-    mNextIsZoom = false;
 
+    if (mFirstShowWindowCall) {
+        int lastX = 0;
+        int lastY = 0;
+        int lastW = 0;
+        int lastH = 0;
+        slot_getLastWindowRect(&lastX, &lastY, &lastW, &lastH, nullptr);
+        mContainer.move(lastX, lastY);
+    }
+
+    mNextIsZoom = false;
     maskWindowFrame();
     show();
 
@@ -2676,20 +3219,8 @@ void EmulatorQtWindow::slot_showWindow(SkinSurface* surface,
         mContainer.setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     }
 
-    // If the user isn't using an x86 AVD, make sure it's because their machine
-    // doesn't support CPU acceleration. If it does, recommend switching to an
-    // x86 AVD. This cannot be done on the construction of the window since the
-    // Qt UI thread has not been properly initialized yet.
     if (mFirstShowWindowCall) {
-        showWin32DeprecationWarning();
-        showAvdArchWarning();
-        checkShouldShowGpuWarning();
-        showGpuWarning();
-        checkAdbVersionAndWarn();
-        checkVgkAndWarn();
-        checkHaxmAndWarn();
-        checkNestedAndWarn();
-        displayCheckWarnings();
+        INFO("BOOT_MILESTONE | phase=UI_WINDOW_SHOW | detail=Main emulator window first shown");
         mFirstShowWindowCall = false;
     }
 }
@@ -2700,17 +3231,46 @@ void EmulatorQtWindow::onScreenChanged(QScreen* newScreen) {
         queueSkinEvent(createSkinEventScreenChanged());
         mCurrentScreen = newScreen;
     }
+    if (mUserScreenMaskVisible) {
+        refreshUserScreenMaskGeometry();
+    }
+    QTimer::singleShot(0, this, [this]() { updateRecordingCropOverlay(); });
 }
 
 void EmulatorQtWindow::onScreenConfigChanged() {
     auto newScreen = window()->windowHandle()
                              ? window()->windowHandle()->screen()
                              : nullptr;
+
     if (newScreen != mCurrentScreen) {
         D("%s: kEventScreenChanged", __FUNCTION__);
         queueSkinEvent(createSkinEventScreenChanged());
         mCurrentScreen = newScreen;
     }
+    if (mUserScreenMaskVisible) {
+        refreshUserScreenMaskGeometry();
+    }
+    QTimer::singleShot(0, this, [this]() { updateRecordingCropOverlay(); });
+}
+
+void EmulatorQtWindow::scheduleScreenConfigurationResize() {
+    if (mClosed || mInZoomMode) {
+        return;
+    }
+
+    // Windows updates the top-level widget geometry during a DPI change, but
+    // that path does not produce the mouse-release sequence used by the
+    // normal resize handler. Defer until the new viewport geometry is live
+    // and reuse the same scale calculation as a manual border resize.
+    QTimer::singleShot(0, this, [this] {
+        if (!mClosed && !mInZoomMode) {
+            doResize(mContainer.viewportSize(), true);
+        }
+    });
+}
+
+void EmulatorQtWindow::handleNativeDpiChanged() {
+    scheduleScreenConfigurationResize();
 }
 
 void EmulatorQtWindow::showEvent(QShowEvent* event) {
@@ -2729,15 +3289,26 @@ void EmulatorQtWindow::showEvent(QShowEvent* event) {
                             ->test_quitAfterBootTimeOut);
         }
         mFirstShowEvent = false;
+#ifndef __linux__
+        if (!mObserverAdded) {
+            addSystemEventObserver((void*)getWindowId(), updateSystemTime);
+            mObserverAdded = true;
+        }
+#endif
     }
+#if ENABLE_HANDTRACKING
+    syncHandtrackingRuntimeConfigForAvd();
+#endif
 }
 
 void EmulatorQtWindow::slot_horizontalScrollChanged(int value) {
     simulateScrollBarChanged(value, mContainer.verticalScrollBar()->value());
+    updateRecordingCropOverlay();
 }
 
 void EmulatorQtWindow::slot_verticalScrollChanged(int value) {
     simulateScrollBarChanged(mContainer.horizontalScrollBar()->value(), value);
+    updateRecordingCropOverlay();
 }
 
 void EmulatorQtWindow::slot_scrollRangeChanged(int min, int max) {
@@ -2745,28 +3316,162 @@ void EmulatorQtWindow::slot_scrollRangeChanged(int min, int max) {
                              mContainer.verticalScrollBar()->value());
 }
 
-void EmulatorQtWindow::screenshot() {
-    QString savePath = getScreenshotSaveDirectory();
-    if (savePath.isEmpty()) {
-        showErrorDialog(tr("The screenshot save location is not set.<br/>"
-                           "Check the settings page and ensure the directory "
-                           "exists and is writeable."),
-                        tr("Screenshot"));
+bool EmulatorQtWindow::screenshot(const QString& filePath,
+                                  QString* outputFilePath,
+                                  QString* error,
+                                  std::optional<bool> force16By9) {
+    ScreenshotManager::Result result;
+    QString captureError;
+    if (!ScreenshotManager::instance().capture(
+                ScreenshotManager::Source::Ui, filePath, force16By9, &result,
+                &captureError)) {
+        if (error) {
+            *error = captureError;
+        } else {
+            showErrorDialog(captureError, tr("Screenshot"));
+        }
+        return false;
+    }
+
+    if (outputFilePath) {
+        *outputFilePath = result.filePath;
+    }
+    mOverlay.showAsFlash();
+    if (mLeftToolWindow) {
+        mLeftToolWindow->showScreenShotWindow(
+                result.filePath, result.previewImage, result.force16By9);
+    }
+    return true;
+}
+
+namespace {
+constexpr int kGuestScreenStateRequestTimeoutMs = 2000;
+constexpr int kWakeScreenMaskHideTimeoutMs = 300;
+}  // namespace
+
+void EmulatorQtWindow::requestGuestDisplaySleep(
+        DisplayPowerCallback callback) {
+    requestGuestDisplayPower(GuestDisplayPowerRequest::kSleep,
+                             std::move(callback));
+}
+
+void EmulatorQtWindow::requestGuestDisplayWake(
+        DisplayPowerCallback callback) {
+    requestGuestDisplayPower(GuestDisplayPowerRequest::kWake,
+                             std::move(callback));
+}
+
+void EmulatorQtWindow::requestGuestDisplayPower(
+        GuestDisplayPowerRequest request, DisplayPowerCallback callback) {
+    if (hasPendingGuestDisplayRequest()) {
+        if (callback) {
+            callback(DisplayPowerResult::kRejected);
+        }
         return;
     }
 
-    std::string fileName;
-    if (!android::emulation::captureScreenshot(savePath.toStdString().c_str(),
-                                               &fileName)) {
-        showErrorDialog(tr("Screenshot failed"), tr("Screenshot"));
-    } else {
-        // Display the flash animation immediately as feedback - if it fails, an
-        // error dialog will indicate as such.
-        mOverlay.showAsFlash();
+    mPendingGuestDisplayRequest = request;
+    mPendingGuestDisplayCallback = std::move(callback);
+    updateUserScreenMaskToolWindowState();
+
+    const bool screenOn = request == GuestDisplayPowerRequest::kWake;
+    if (!screenOn) {
+        mDelayedUserScreenMaskHideTimer.stop();
+    }
+    mGuestDisplayRequestTimeoutTimer.stop();
+
+    if (!mPicoUiCommandHandle ||
+        !mPicoUiCommandHandle->requestGuestScreenPower(screenOn)) {
+        mDelayedUserScreenMaskHideTimer.stop();
+        completeGuestDisplayRequest(DisplayPowerResult::kFailed);
+        return;
     }
 
-    emit screenShotImage(QString::fromStdString(fileName));
+    mGuestDisplayRequestTimeoutTimer.start(kGuestScreenStateRequestTimeoutMs);
 }
+
+bool EmulatorQtWindow::hasPendingGuestDisplayRequest() const {
+    return mPendingGuestDisplayRequest != GuestDisplayPowerRequest::kNone;
+}
+
+void EmulatorQtWindow::completeGuestDisplayRequest(
+        DisplayPowerResult result) {
+    const bool isWakeRequest =
+            mPendingGuestDisplayRequest == GuestDisplayPowerRequest::kWake;
+    mGuestDisplayRequestTimeoutTimer.stop();
+    if (isWakeRequest && result != DisplayPowerResult::kCompleted) {
+        mDelayedUserScreenMaskHideTimer.stop();
+    }
+    mPendingGuestDisplayRequest = GuestDisplayPowerRequest::kNone;
+    updateUserScreenMaskToolWindowState();
+
+    auto callback = std::move(mPendingGuestDisplayCallback);
+    mPendingGuestDisplayCallback = {};
+    if (callback) {
+        callback(result);
+    }
+}
+
+void EmulatorQtWindow::handleGuestDisplayStateChanged(bool screenOn) {
+    if (!screenOn) {
+        mDelayedUserScreenMaskHideTimer.stop();
+#if ENABLE_HANDTRACKING
+        hideHandTrackingDebugWindow();
+#endif
+        setUserScreenMaskVisible(true);
+    } else if (mUserScreenMaskVisible) {
+        mDelayedUserScreenMaskHideTimer.start(kWakeScreenMaskHideTimeoutMs);
+    } else {
+        mDelayedUserScreenMaskHideTimer.stop();
+    }
+    const bool isWakeRequest =
+            mPendingGuestDisplayRequest == GuestDisplayPowerRequest::kWake;
+    if (hasPendingGuestDisplayRequest() && isWakeRequest == screenOn) {
+        completeGuestDisplayRequest(DisplayPowerResult::kCompleted);
+    }
+}
+
+void EmulatorQtWindow::setUserScreenMaskVisible(bool visible) {
+    if (!mUserScreenMask) {
+        return;
+    }
+
+    if (mUserScreenMaskVisible == visible) {
+        if (mUserScreenMaskVisible) {
+#if ENABLE_HANDTRACKING
+            hideHandTrackingDebugWindow();
+#endif
+            updateUserScreenMaskGeometry();
+        }
+        updateRecordingCropOverlay();
+        return;
+    }
+
+    mUserScreenMaskVisible = visible;
+#if ENABLE_HANDTRACKING
+    setHandtrackingFocused(
+            QGuiApplication::applicationState() == Qt::ApplicationActive &&
+            !(mContainer.windowState() & Qt::WindowMinimized));
+#endif
+    if (mUserScreenMaskVisible) {
+#if ENABLE_HANDTRACKING
+        hideHandTrackingDebugWindow();
+#endif
+        const int bottomReservedHeight =
+                mBottomToolWindow ? mBottomToolWindow->height() : 0;
+        mUserScreenMask->setBottomReservedHeight(bottomReservedHeight);
+        mUserScreenMask->showAtGlobalRect(mContainer.screenMaskGlobalRect());
+        refreshUserScreenMaskGeometry();
+        raise();
+    } else {
+        mUserScreenMask->hideOverlay();
+        raiseUserScreenMaskToolWindows();
+    }
+
+    updateRecordingCropOverlay();
+    updateUserScreenMaskToolWindowState();
+}
+
 void EmulatorQtWindow::slot_installCanceled() {
     if (mApkInstallCommand && mApkInstallCommand->inFlight()) {
         mApkInstallCommand->cancel();
@@ -2926,7 +3631,6 @@ void EmulatorQtWindow::doResize(const QSize& size, bool isKbdShortcut) {
     int titleHeight = mContainer.titleBarHeight();
     QSize maxScreenSize(screenGeo.size() - QSize(0, titleHeight));
     QSize maxWindowSize = layoutSize.scaled(maxScreenSize, Qt::KeepAspectRatio);
-
     QSize tempSize = size;
     tempSize.setWidth(qMin(size.width(), maxWindowSize.width()));
     tempSize.setHeight(qMin(size.height(), maxWindowSize.height()));
@@ -3067,8 +3771,12 @@ void EmulatorQtWindow::resizeAndChangeAspectRatio(bool isFolded) {
     setDisplayRegionAndUpdate(0, 0, backingSize.width(), backingSize.height());
     simulateSetScale(std::max(.2, (double)scale));
     QRect containerGeo = mContainer.geometry();
+    int extraHeight = 0;
+#ifndef __APPLE__
+    extraHeight = mContainer.titleBarHeight();
+#endif
     mContainer.setGeometry(containerGeo.x(), containerGeo.y(),
-                           windowGeo.width(), windowGeo.height());
+                           windowGeo.width(), windowGeo.height() + extraHeight);
 }
 
 void EmulatorQtWindow::resizeAndChangeAspectRatio(int x,
@@ -3102,8 +3810,12 @@ void EmulatorQtWindow::resizeAndChangeAspectRatio(int x,
     setDisplayRegionAndUpdate(x, y, backingSize.width(), backingSize.height());
     simulateSetScale(std::max(.2, (double)scale));
     QRect containerGeo = mContainer.geometry();
+    int extraHeight = 0;
+#ifndef __APPLE__
+    extraHeight = mContainer.titleBarHeight();
+#endif
     mContainer.setGeometry(containerGeo.x(), containerGeo.y(),
-                           windowGeo.width(), windowGeo.height());
+                           windowGeo.width(), windowGeo.height() + extraHeight);
 }
 
 SkinMouseButtonType EmulatorQtWindow::getSkinMouseButton(
@@ -3219,10 +3931,14 @@ void EmulatorQtWindow::forwardKeyEventToEmulator(SkinEventType type,
     Qt::KeyboardModifiers modifiers = event.modifiers();
     if (modifiers & Qt::ShiftModifier)
         keyData.mod |= kKeyModLShift;
-    if (modifiers & Qt::ControlModifier)
-        keyData.mod |= kKeyModLCtrl;
-    if (modifiers & Qt::AltModifier)
-        keyData.mod |= kKeyModLAlt;
+
+    // In Pico emulator, Shift is used as input method switch,
+    // so only forward Shift key without other modifiers.
+
+    // if (modifiers & Qt::ControlModifier)
+    //     keyData.mod |= kKeyModLCtrl;
+    // if (modifiers & Qt::AltModifier)
+    //     keyData.mod |= kKeyModLAlt;
 
     queueSkinEvent(std::move(skin_event));
 }
@@ -3454,15 +4170,12 @@ void EmulatorQtWindow::simulateWindowMoved(const QPoint& pos) {
     queueSkinEvent(std::move(event));
 
     mOverlay.move(mContainer.mapToGlobal(QPoint()));
-    mPicoOverlay.move(mContainer.mapToGlobal(QPoint()));
-
-    mLeftToolWindow->dockMainWindow();
-    mBottomToolWindow->dockMainWindow();
+    mPicoOverlay.move(mapToGlobal(QPoint()));
 }
 
 void EmulatorQtWindow::simulateZoomedWindowResized(const QSize& size) {
     mOverlay.resize(size);
-    mPicoOverlay.resize(size);
+    mPicoOverlay.resize(this->size());
 
     if (!mInZoomMode) {
         return;
@@ -3543,6 +4256,14 @@ PicoExtendedWindow* EmulatorQtWindow::picoExtendedWindow() {
     return mPicoExtendWindow.ptr();
 }
 
+void EmulatorQtWindow::closeExtendWindow() {
+    if (mPicoExtendWindow.hasInstance()) {
+        mPicoExtendWindow->setEnabled(false);
+        mPicoExtendWindow->closeHandTrackingDebugDialog();
+        mPicoExtendWindow.clear();
+    }
+}
+
 PicoUiCommandHandle* EmulatorQtWindow::picoUiCommandHandle() const {
     return mPicoUiCommandHandle;
 }
@@ -3575,6 +4296,84 @@ QRect EmulatorQtWindow::deviceGeometry() const {
 
 android::emulation::AdbInterface* EmulatorQtWindow::getAdbInterface() const {
     return (*mAdbInterface);
+}
+
+void EmulatorQtWindow::setWindowScale(const QString& value) {
+    if (!getConsoleAgents()->settings->android_qemu_mode()) {
+        emit windowScaleChangeFailed();
+        return;
+    }
+
+    auto* const adb = getAdbInterface();
+    if (!adb) {
+        emit windowScaleChangeFailed();
+        return;
+    }
+
+    QPointer<EmulatorQtWindow> window(this);
+    adb->enqueueCommand(
+            {"shell", "settings", "put", "system",
+             kWorldSpaceContainerSizeLevel, value.toStdString()},
+            [window, value](
+                    const android::emulation::OptionalAdbCommandResult&
+                            result) {
+                const bool succeeded = result && result->exit_code == 0;
+                if (!window) {
+                    return;
+                }
+                QMetaObject::invokeMethod(
+                        window.data(),
+                        [window, value, succeeded] {
+                            if (!window) {
+                                return;
+                            }
+                            if (succeeded) {
+                                window->verifyWindowScale(value);
+                            } else {
+                                emit window->windowScaleChangeFailed();
+                            }
+                        },
+                        Qt::QueuedConnection);
+            });
+}
+
+void EmulatorQtWindow::verifyWindowScale(const QString& expectedValue) {
+    auto* const adb = getAdbInterface();
+    if (!adb) {
+        emit windowScaleChangeFailed();
+        return;
+    }
+
+    QPointer<EmulatorQtWindow> window(this);
+    adb->enqueueCommand(
+            {"shell", "settings", "get", "system",
+             kWorldSpaceContainerSizeLevel},
+            [window, expectedValue](
+                    const android::emulation::OptionalAdbCommandResult&
+                            result) {
+                std::string output;
+                if (result && result->exit_code == 0 && result->output) {
+                    std::getline(*result->output, output);
+                }
+                if (!window) {
+                    return;
+                }
+                QMetaObject::invokeMethod(
+                        window.data(),
+                        [window, expectedValue,
+                         actualValue =
+                                 QString::fromStdString(output).trimmed()] {
+                            if (!window) {
+                                return;
+                            }
+                            if (actualValue == expectedValue) {
+                                emit window->windowScaleChanged(actualValue);
+                            } else {
+                                emit window->windowScaleChangeFailed();
+                            }
+                        },
+                        Qt::QueuedConnection);
+            });
 }
 
 void EmulatorQtWindow::toggleZoomMode() {
@@ -3850,6 +4649,7 @@ void EmulatorQtWindow::wheelEvent(QWheelEvent* event) {
         skin_event.u.rotary_input.delta = event->angleDelta().y() / 8;
         queueSkinEvent(std::move(skin_event));
     } else {
+#if AEMU_ENABLE_WHEEL_SWIPE_SCROLL
         // For most mice, 1 wheel click = 15 degrees
         const int delta = event->angleDelta().y() * 120 / 15;
         const auto pos = event->position();
@@ -3874,6 +4674,23 @@ void EmulatorQtWindow::wheelEvent(QWheelEvent* event) {
         } else {
             mSwipeGesture->moveMore(scaledDelta);
         }
+#else
+        // VR/HMD recording stability: disable synthesized swipe scrolling.
+        // This branch is only used when guest input device does not support
+        // wheel/rotary events; legacy behavior synthesizes a swipe gesture
+        // driven by mWheelScrollTimer (Down + periodic Motion + Up).
+        //
+        // In our HMD workflow we don't need this emulation, and it can
+        // interfere with real mouse motion handling (mouseMoveEvent is
+        // suppressed while timer is active) and introduce cursor/recording
+        // artifacts (jitter or jumps). Stop and clear any in-flight gesture
+        // state and return without injecting guest scrolling input.
+        if (mWheelScrollTimer.isActive()) {
+            mWheelScrollTimer.stop();
+        }
+        mSwipeGesture.reset();
+        return;
+#endif
     }
 }
 
@@ -3902,12 +4719,12 @@ void EmulatorQtWindow::checkAdbVersionAndWarn() {
         settings.value(Ui::Settings::AUTO_FIND_ADB, true).toBool()) {
         std::string adb_path = (*mAdbInterface)->detectedAdbPath();
         if (adb_path.empty()) {
-            mAdbWarningBox->setText(
+            mWarningBoxes.adb->setText(
                     tr("Could not automatically detect an ADB binary. Some "
                        "emulator functionality will not work until a custom "
                        "path to ADB  is added. "));
         } else {
-            mAdbWarningBox->setText(
+            mWarningBoxes.adb->setText(
                     tr("The ADB binary found at %1 is obsolete and has serious"
                        "performance problems. Please update to a newer "
                        "version.")
@@ -3915,21 +4732,21 @@ void EmulatorQtWindow::checkAdbVersionAndWarn() {
         }
         QSettings settings;
         if (settings.value(Ui::Settings::SHOW_ADB_WARNING, true).toBool()) {
-            QObject::connect(mAdbWarningBox.ptr(),
-                             SIGNAL(buttonClicked(QAbstractButton*)), this,
-                             SLOT(slot_adbWarningMessageAccepted()));
+            QObject::connect(
+                    mWarningBoxes.adb.ptr(), &PEMessageBox::buttonClicked, this,
+                    &EmulatorQtWindow::slot_adbWarningMessageAccepted);
 
             QCheckBox* checkbox = new QCheckBox(tr("Never show this again."));
             checkbox->setCheckState(Qt::Unchecked);
-            mAdbWarningBox->setWindowModality(Qt::NonModal);
-            mAdbWarningBox->setCheckBox(checkbox);
-            mAdbWarningBox->show();
+            mWarningBoxes.adb->setWindowModality(Qt::NonModal);
+            mWarningBoxes.adb->setCheckBox(checkbox);
+            mWarningBoxes.adb->show();
         }
     }
 }
 
 void EmulatorQtWindow::slot_adbWarningMessageAccepted() {
-    QCheckBox* checkbox = mAdbWarningBox->checkBox();
+    QCheckBox* checkbox = mWarningBoxes.adb->checkBox();
     if (checkbox->checkState() == Qt::Checked) {
         QSettings settings;
         settings.setValue(Ui::Settings::SHOW_ADB_WARNING, false);
@@ -3967,20 +4784,20 @@ void EmulatorQtWindow::checkVgkAndWarn() {
 
     QSettings settings;
     if (settings.value(Ui::Settings::SHOW_VGK_WARNING, true).toBool()) {
-        QObject::connect(mVgkWarningBox.ptr(),
-                         SIGNAL(buttonClicked(QAbstractButton*)), this,
-                         SLOT(slot_vgkWarningMessageAccepted()));
+        QObject::connect(mWarningBoxes.vgk.ptr(), &PEMessageBox::buttonClicked,
+                         this,
+                         &EmulatorQtWindow::slot_vgkWarningMessageAccepted);
 
         QCheckBox* checkbox = new QCheckBox(tr("Never show this again."));
         checkbox->setCheckState(Qt::Unchecked);
-        mVgkWarningBox->setWindowModality(Qt::NonModal);
-        mVgkWarningBox->setCheckBox(checkbox);
-        mVgkWarningBox->show();
+        mWarningBoxes.vgk->setWindowModality(Qt::NonModal);
+        mWarningBoxes.vgk->setCheckBox(checkbox);
+        mWarningBoxes.vgk->show();
     }
 }
 
 void EmulatorQtWindow::slot_vgkWarningMessageAccepted() {
-    QCheckBox* checkbox = mVgkWarningBox->checkBox();
+    QCheckBox* checkbox = mWarningBoxes.vgk->checkBox();
     if (checkbox->checkState() == Qt::Checked) {
         QSettings settings;
         settings.setValue(Ui::Settings::SHOW_VGK_WARNING, false);
@@ -3995,20 +4812,20 @@ void EmulatorQtWindow::checkHaxmAndWarn() {
 
     QSettings settings;
     if (settings.value(Ui::Settings::SHOW_HAXM_WARNING, true).toBool()) {
-        QObject::connect(mHaxmWarningBox.ptr(),
-                         SIGNAL(buttonClicked(QAbstractButton*)), this,
-                         SLOT(slot_haxmWarningMessageAccepted()));
+        QObject::connect(mWarningBoxes.haxm.ptr(), &PEMessageBox::buttonClicked,
+                         this,
+                         &EmulatorQtWindow::slot_haxmWarningMessageAccepted);
 
         QCheckBox* checkbox = new QCheckBox(tr("Never show this again."));
         checkbox->setCheckState(Qt::Unchecked);
-        mHaxmWarningBox->setWindowModality(Qt::NonModal);
-        mHaxmWarningBox->setCheckBox(checkbox);
-        mHaxmWarningBox->show();
+        mWarningBoxes.haxm->setWindowModality(Qt::NonModal);
+        mWarningBoxes.haxm->setCheckBox(checkbox);
+        mWarningBoxes.haxm->show();
     }
 }
 
 void EmulatorQtWindow::slot_haxmWarningMessageAccepted() {
-    QCheckBox* checkbox = mHaxmWarningBox->checkBox();
+    QCheckBox* checkbox = mWarningBoxes.haxm->checkBox();
     if (checkbox->checkState() == Qt::Checked) {
         QSettings settings;
         settings.setValue(Ui::Settings::SHOW_HAXM_WARNING, false);
@@ -4048,15 +4865,15 @@ void EmulatorQtWindow::checkNestedAndWarn() {
     }
     QSettings settings;
     if (settings.value(Ui::Settings::SHOW_NESTED_WARNING, true).toBool()) {
-        QObject::connect(mNestedWarningBox.ptr(),
-                         SIGNAL(buttonClicked(QAbstractButton*)), this,
-                         SLOT(slot_nestedWarningMessageAccepted()));
+        QObject::connect(
+                mWarningBoxes.nested.ptr(), &PEMessageBox::buttonClicked, this,
+                &EmulatorQtWindow::slot_nestedWarningMessageAccepted);
 
         QCheckBox* checkbox = new QCheckBox(tr("Never show this again."));
         checkbox->setCheckState(Qt::Unchecked);
-        mNestedWarningBox->setWindowModality(Qt::NonModal);
-        mNestedWarningBox->setCheckBox(checkbox);
-        mNestedWarningBox->show();
+        mWarningBoxes.nested->setWindowModality(Qt::NonModal);
+        mWarningBoxes.nested->setCheckBox(checkbox);
+        mWarningBoxes.nested->show();
     }
 }
 
@@ -4106,7 +4923,7 @@ void EmulatorQtWindow::displayCheckWarnings() {
 }
 
 void EmulatorQtWindow::slot_nestedWarningMessageAccepted() {
-    QCheckBox* checkbox = mNestedWarningBox->checkBox();
+    QCheckBox* checkbox = mWarningBoxes.nested->checkBox();
     if (checkbox->checkState() == Qt::Checked) {
         QSettings settings;
         settings.setValue(Ui::Settings::SHOW_NESTED_WARNING, false);
@@ -4564,6 +5381,12 @@ SkinEventType EmulatorQtWindow::translateMouseEventType(
         return type;
     }
 
+    // Preserve mouse move events (including hover moves) as kEventMouseMotion.
+    // The state machine below is only for press/release translation.
+    if (type == kEventMouseMotion) {
+        return kEventMouseMotion;
+    }
+
     SkinEventType newType = type;
 
     switch (mMouseTouchState) {
@@ -4598,3 +5421,132 @@ SkinEventType EmulatorQtWindow::translateMouseEventType(
 
     return newType;
 }
+
+#if ENABLE_HANDTRACKING
+void EmulatorQtWindow::toggleRuntimeHostHandtracking() {
+    toggleRuntimeGuestHandtracking();
+}
+
+void EmulatorQtWindow::toggleRuntimeGuestHandtracking() {
+    HandRuntimeConfig::setGuestHandtrackingEnabled(
+            !HandRuntimeConfig::isGuestHandtrackingEnabled());
+    applyRuntimeHandtrackingState(true);
+}
+
+void EmulatorQtWindow::reloadRuntimeHandtrackingConfig() {
+    applyRuntimeHandtrackingState(true);
+}
+
+void EmulatorQtWindow::setRuntimeHandtrackingSuppressed(bool suppressed) {
+    if (mRuntimeHandtrackingSuppressed == suppressed) {
+        return;
+    }
+    mRuntimeHandtrackingSuppressed = suppressed;
+    applyRuntimeHandtrackingState(true);
+}
+
+bool EmulatorQtWindow::isRuntimeHandtrackingEnabled() const {
+    if (mRuntimeHandtrackingSuppressed) {
+        return false;
+    }
+    return HandRuntimeConfig::isHostHandtrackingEnabled() ||
+           HandRuntimeConfig::isGuestHandtrackingEnabled();
+}
+
+void EmulatorQtWindow::ensureHandTrackingManager() {
+    if (mHandTracking) {
+        return;
+    }
+
+    mHandTracking = std::make_unique<HandTrackingManager>(this);
+    connect(mHandTracking.get(), &HandTrackingManager::handStateWireReady, this,
+            &EmulatorQtWindow::slot_handStateWire);
+    connect(mHandTracking.get(), &HandTrackingManager::skeletonOverlayPoints,
+            this, &EmulatorQtWindow::slot_updateHandSkeletonOverlay);
+    connect(mHandTracking.get(), &HandTrackingManager::rawDebugLandmarksReady,
+            this, &EmulatorQtWindow::slot_updateHandDebugOverlay);
+    connect(mHandTracking.get(), &HandTrackingManager::cameraFrameSizeReady,
+            this, &EmulatorQtWindow::slot_updateHandCameraFrameSize);
+    LOG(WARNING) << "HandTrackingManager created; waiting for guest boot complete";
+}
+
+void EmulatorQtWindow::applyRuntimeHandtrackingState(bool startIfBootCompleted) {
+    const bool enabled = isRuntimeHandtrackingEnabled();
+    camera_set_raw_frame_enabled(enabled);
+    mSkeletonView.syncHandTrackingDebugWindowState(enabled);
+    if (mPicoUiCommandHandle) {
+        mPicoUiCommandHandle->syncGuestHandModelVisibility();
+    }
+
+    if (!enabled) {
+        if (mHandTracking && mHandTracking->isRunning()) {
+            LOG(WARNING) << "HandTrackingManager stopping due to runtime toggle";
+            mHandTracking->stop();
+        }
+        return;
+    }
+
+    ensureHandTrackingManager();
+    if (!startIfBootCompleted || !getConsoleAgents()->settings->guest_boot_completed()) {
+        return;
+    }
+    if (!mHandTracking->isRunning()) {
+        LOG(WARNING) << "HandTrackingManager starting after runtime toggle";
+        mHandTracking->start();
+    }
+}
+
+void EmulatorQtWindow::slot_handStateWire(QByteArray bytes) {
+    if (!isRuntimeHandtrackingEnabled() ||
+        !HandRuntimeConfig::isGuestHandtrackingEnabled()) {
+        return;
+    }
+    // Keep the latest 3D hand joints available for host gaze projection;
+    // hand model rendering is controlled separately in the guest.
+    if (static_cast<size_t>(bytes.size()) >= sizeof(HandFrameWire)) {
+        const HandFrameWire* frame = reinterpret_cast<const HandFrameWire*>(bytes.constData());
+        mSkeletonView.updateBonePose(frame->left, false);
+        mSkeletonView.updateBonePose(frame->right, true);
+    }
+    getConsoleAgents()->picopipe->sendGuestPicoemuContents(
+        "handstrack", reinterpret_cast<const uint8_t*>(bytes.constData()),
+        static_cast<size_t>(bytes.size()));
+}
+
+void EmulatorQtWindow::slot_updateHandSkeletonOverlay(
+        const HandSkeletonOverlayMessage& message) {
+    if (!isRuntimeHandtrackingEnabled()) {
+        return;
+    }
+    // Do not call showForSkeleton(); let updateBonePose manage visibility and the timer consistently.
+    mSkeletonView.updateView(message);
+}
+
+void EmulatorQtWindow::slot_updateHandDebugOverlay(
+        const QVector<QVector3D>& normalizedLandmarks,
+        float handednessScore,
+        bool isRight) {
+    if (!isRuntimeHandtrackingEnabled()) {
+        return;
+    }
+    mSkeletonView.updateDebugView(normalizedLandmarks,
+                                  handednessScore,
+                                  isRight);
+}
+
+void EmulatorQtWindow::slot_updateHandCameraFrameSize(int frameWidth,
+                                                      int frameHeight) {
+    if (!isRuntimeHandtrackingEnabled()) {
+        return;
+    }
+    mSkeletonView.updateCameraFrameSize(frameWidth, frameHeight);
+}
+
+void EmulatorQtWindow::showHandTrackingDebugWindow() {
+    mSkeletonView.showHandTrackingDebugWindow();
+}
+
+void EmulatorQtWindow::hideHandTrackingDebugWindow() {
+    mSkeletonView.hideDebugCameraDock();
+}
+#endif

@@ -1,11 +1,21 @@
 QComboBox {
     combobox-popup: 0;
-    padding: 4px 4px 4px 8px;
+    padding: 4px 6px;
     border-radius: 6px;
     font-size: 12px;
     font-weight: 500;
+    min-width: 72px;
     color: rgba(255, 255, 255, 0.75);
     background-color: #2c2d2f;
+}
+
+QComboBox:hover {
+    background-color: #3d3d3f;
+}
+
+QComboBox::drop-down {
+    padding-right: 4px;
+    background-color: transparent;
 }
 
 QComboBox::down-arrow {
@@ -14,44 +24,27 @@ QComboBox::down-arrow {
     height: 16px;
 }
 
-QComboBox::drop-down {
-    right: 4px;
-    border: none;
-    subcontrol-origin: padding;
-    subcontrol-position: right;
-    background-color: transparent;
-}
-
-QComboBox QListView {
-    min-width: 100px;
-    outline: 0px;
+QAbstractItemView[QtComboBoxPopupView="true"] {
     padding: 4px;
     margin-top: 4px;
     margin-bottom: 4px;
     border-radius: 6px;
     font-size: 12px;
     font-weight: 400;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.04);
+    color: rgba(255, 255, 255, 0.95);
     background-color: #292a2c;
+    selection-background-color: #564dff;
+    selection-color: rgb(255, 255, 255);
+    alternate-background-color: rgba(255, 255, 255, 0.08);
 }
 
-QComboBox QListView::item {
-    padding: 6px 4px;
-    border-radius: 4px;
+QAbstractItemView[QtComboBoxPopupView="true"]::item {
+    height: 24px;
+    padding: 4px 4px;
+    border-radius: 6px;
     color: rgba(255, 255, 255, 0.95);
     background-color: transparent;
-}
-
-QComboBox QListView::item:hover {
-    background-color: #645bff;
-}
-
-QComboBox QListView::item:selected {
-    background-color: #564dff;
-}
-
-QComboBox QListView::item:pressed {
-    background-color: #7169ff;
 }
 
 QWidget[ColorGroup="ToolWidget"] {
@@ -116,20 +109,42 @@ QWidget[ColorGroup="OperationArea"] QMenu::item:selected {
     background-color: #564dff;
 }
 
-QFrame[ColorGroup="ScreenshotWindow"] {
-    qproperty-borderWidth: 4;
-    qproperty-borderRadius: 16;
-    qproperty-borderColor: rgba(0, 0, 0, 0.5);
+ScreenShotWindow #MainWidget {
+    background-color: #232426;
+    border-radius: 16px;
 }
 
-QFrame[ColorGroup="ScreenshotWindow"] QMenu {
+ScreenShotWindow #ImageLabel {
+    background-color: #232426;
+    border: none;
+}
+
+ScreenShotWindow QPushButton {
+    background-color: #232426;
+    border-radius: 8px;
+    qproperty-iconSize: 24px 24px;
+}
+
+ScreenShotWindow #DelBtn {
+    qproperty-icon: url(:/pico-dark/screenshot_delete);
+}
+
+ScreenShotWindow #OpenBtn {
+    qproperty-icon: url(:/pico-dark/screenshot_open);
+}
+
+ScreenShotWindow QPushButton:hover {
+    background-color: #343537;
+}
+
+ScreenShotWindow QMenu {
     padding: 4px;
     border-radius: 12px;
     background-color: #292a2c;
     border: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-QFrame[ColorGroup="ScreenshotWindow"] QMenu::item {
+ScreenShotWindow QMenu::item {
     width: 120px;
     border-radius: 8px;
     padding: 8px 12px;
@@ -138,14 +153,9 @@ QFrame[ColorGroup="ScreenshotWindow"] QMenu::item {
     background-color: transparent;
 }
 
-QFrame[ColorGroup="ScreenshotWindow"] QMenu::item:selected {
+ScreenShotWindow QMenu::item:selected {
     background-color: #564dff;
     color: rgb(255, 255, 255);
-}
-
-QFrame[ColorGroup="ScreenshotWindow"] QMenu::separator {
-    margin: 4px 12px;
-    height: 1px;
 }
 
 QWidget[ShortcutKey="SelfWidget"] {
@@ -257,7 +267,7 @@ QWidget[ControllerGroup="WidgetForm"] {
 
 QLabel[ControllerGroup="LabelToast"] {
     border-radius: 8px;
-    background-color: rgba(255, 255, 255, 0.08);
+    background-color: #333333;
     font-size: 13px;
     font-weight: 600;
     color: rgba(255, 255, 255, 0.95);
@@ -305,7 +315,7 @@ QPushButton[ControllerGroup="BtnSaveKeys"] {
     font-size: 12px;
     font-style: normal;
     font-weight: 400;
-    color: rgba(255, 255, 255, 0.7);
+    color: rgb(255, 255, 255);
     background-color: #564dff;
 }
 
@@ -409,49 +419,53 @@ QWidget[ColorGroup="AlertDialog"] QPushButton[DefaultButton=true]:pressed {
     background-color: #7169ff;
 }
 
-QWidget[BugReportGroup="WidgetForm"] {
-    background-color: #232426;
-    border-bottom-right-radius: 8px;
+QWidget[BugReportGroup=true] #PicoBugReportPage {
+    background-color: transparent;
 }
 
-QCheckBox[BugReportGroup="CheckBox"] {
+QWidget[BugReportGroup=true] QFrame#centralFrame {
+    background-color: #232426;
+    border-radius: 8px;
+}
+
+QWidget[BugReportGroup=true] QCheckBox {
     font-size: 12px;
-    font-style: normal;
     font-weight: 400;
+    margin: 6px 0px 8px 0px;
     color: rgba(255, 255, 255, 0.45);
     background-color: #232426;
 }
 
-QCheckBox[BugReportGroup="CheckBox"]::indicator:checked {
+QWidget[BugReportGroup=true] QCheckBox::indicator {
+    width: 18px;
+    height: 18px;
+}
+
+QWidget[BugReportGroup=true] QCheckBox::indicator:checked {
     image: url(:/pico-dark/check_yes);
-    width: 18px;
-    height: 18px;
 }
 
-QCheckBox[BugReportGroup="CheckBox"]::indicator:unchecked {
+QWidget[BugReportGroup=true] QCheckBox::indicator:unchecked {
     image: url(:/pico-dark/check_no);
-    width: 18px;
-    height: 18px;
 }
 
-QLabel[BugReportGroup="LabelScreenshot"] {
+QWidget[BugReportGroup=true] #screenshotImageLabel {
     border-radius: 8px;
-    background-color: #2c2d2f;
+    background-color: rgba(255, 255, 255, 0.04);
 }
 
-QLabel[BugReportGroup="LabelReproSteps"] {
+QWidget[BugReportGroup=true] #reproStepsLabel {
     font-size: 12px;
-    font-style: normal;
     font-weight: 400;
+    margin: 8px 0px;
     color: rgba(255, 255, 255, 0.45);
     background-color: #232426;
 }
 
-QPlainTextEdit[BugReportGroup="PteReproSteps"] {
+QWidget[BugReportGroup=true] #reproStepsPlainTextEdit {
     border-radius: 8px;
-    padding: 8px 4px 8px 8px;
+    padding: 6px 4px;
     font-size: 11px;
-    font-style: normal;
     font-weight: 400;
     color: rgba(255, 255, 255, 0.95);
     background-color: rgba(255, 255, 255, 0.04);
@@ -459,35 +473,40 @@ QPlainTextEdit[BugReportGroup="PteReproSteps"] {
     selection-color: rgba(255, 255, 255, 0.95);
 }
 
-QLabel[BugReportGroup="LabelStatus"] {
+QWidget[BugReportGroup=true] #contactLineEdit {
+    border-radius: 8px;
+    padding: 0px 12px;
     font-size: 12px;
-    font-style: normal;
     font-weight: 400;
-    color: green;
-    background-color: #232426;
+    color: rgba(255, 255, 255, 0.95);
+    background-color: rgba(255, 255, 255, 0.04);
 }
 
-QPlainTextEdit[BugReportGroup="PteReportData"] {
-    padding: 8px 4px 8px 8px;
+QWidget[BugReportGroup=true] #reportDataPlainTextEdit {
+    padding: 6px 4px;
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 8px;
     font-size: 11px;
-    font-style: normal;
     font-weight: 400;
     color: rgba(255, 255, 255, 0.45);
     background-color: #232426;
 }
 
-QWidget[BugReportGroup="WidgetVersion"] QLabel {
-    border: none;
-    font-size: 11px;
-    font-style: normal;
+QWidget[BugReportGroup=true] #rightWidget QLabel {
+    font-size: 12px;
     font-weight: 400;
     color: rgba(255, 255, 255, 0.75);
     background-color: #232426;
 }
 
-QWidget[BugReportGroup="WidgetForm"] QPushButton {
+QWidget[BugReportGroup=true] #topRightwidget QLabel {
+    font-size: 12px;
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.45);
+    background-color: #232426;
+}
+
+QWidget[BugReportGroup=true] QPushButton {
     border-radius: 8px;
     font-size: 11px;
     font-style: normal;
@@ -496,29 +515,19 @@ QWidget[BugReportGroup="WidgetForm"] QPushButton {
     background-color: #564dff;
 }
 
-QWidget[BugReportGroup="WidgetForm"] QPushButton:hover {
+QWidget[BugReportGroup=true] QPushButton:hover {
     background-color: #645bff;
 }
 
-QWidget[BugReportGroup="WidgetForm"] QPushButton:pressed {
+QWidget[BugReportGroup=true] QPushButton:pressed {
     background-color: #7169ff;
 }
 
-QWidget[BugReportGroup="WidgetForm"] QPushButton:disabled {
+QWidget[BugReportGroup=true] QPushButton:disabled {
     background-color: #37347d;
 }
 
-QLineEdit[BugReportGroup="LineEditContact"] {
-    border-radius: 8px;
-    padding: 8px 8px 8px 8px;
-    font-size: 12px;
-    font-style: normal;
-    font-weight: 400;
-    color: rgba(255, 255, 255, 0.7);
-    background-color: rgba(255, 255, 255, 0.04);
-}
-
-QScrollBar:vertical {
+QWidget[BugReportGroup=true] QScrollBar:vertical {
     width: 4px;
     border-style: flat;
     border-radius: 2px;
@@ -526,7 +535,7 @@ QScrollBar:vertical {
     background-color: transparent;
 }
 
-QScrollBar::handle:vertical {
+QWidget[BugReportGroup=true] QScrollBar::handle:vertical {
     background: rgba(255, 255, 255, 0.20);
     border-radius: 2px;
     width: 4px;
@@ -534,117 +543,137 @@ QScrollBar::handle:vertical {
     border-style: flat;
 }
 
-QScrollBar::handle:vertical:hover {
+QWidget[BugReportGroup=true] QScrollBar::handle:vertical:hover {
     background: rgba(255, 255, 255, 0.44);
 }
 
-QScrollBar::handle:vertical:pressed {
+QWidget[BugReportGroup=true] QScrollBar::handle:vertical:pressed {
     background: rgba(255, 255, 255, 0.44);
 }
 
-QScrollBar::sub-page:vertical {
+QWidget[BugReportGroup=true] QScrollBar::sub-page:vertical {
     background-color: transparent;
     border-style: flat;
 }
 
-QScrollBar::add-page:vertical {
+QWidget[BugReportGroup=true] QScrollBar::add-page:vertical {
     background-color: transparent;
     border-style: flat;
 }
 
-QScrollBar::add-line:vertical {
+QWidget[BugReportGroup=true] QScrollBar::add-line:vertical {
     background-color: transparent;
 }
 
-QScrollBar::sub-line:vertical {
+QWidget[BugReportGroup=true] QScrollBar::sub-line:vertical {
     background-color: transparent;
 }
 
-QWidget[RecordGroup="WidgetForm"] {
-    background-color: transparent;
-}
-
-QWidget[RecordGroup="OverlayWidget"],
-QWidget[RecordGroup="PlaybackWidget"] {
-    background-color:  #232426;
-    border-bottom-left-radius: 8px;
+QWidget[ColorGroup="RecordScreen"] #recordOverlayWidget {
+    background-color: #232426;
     border-bottom-right-radius: 8px;
 }
 
-QWidget[RecordGroup="PlaybackScreen"] {
-    background-color: rgba(0, 0, 0, 0.20);
+QWidget[ColorGroup="RecordScreen"] #playbackWidget {
+    background-color: #1c1d1e;
+    border-bottom-right-radius: 8px;
 }
 
-QLabel[RecordGroup="TimeShowLabel"] {
+QWidget[ColorGroup="RecordScreen"] #recordDotLabel {
+    border-radius: 4px;
+    background-color: #f1453e;
+}
+
+QWidget[ColorGroup="RecordScreen"] #timeElapsedLabel {
     font-size: 12px;
-    font-style: normal;
     font-weight: 500;
     color: rgba(255, 255, 255, 0.75);
-    background-color: #232426;
 }
 
-QLabel[RecordGroup="TimeResLabel"] {
+QWidget[ColorGroup="RecordScreen"] #recordToggleButton,
+QWidget[ColorGroup="RecordScreen"] #recordAgainButton {
+    border-radius: 8px;
     font-size: 12px;
-    font-style: normal;
-    font-weight: 500;
+    font-weight: 400;
     color: rgba(255, 255, 255, 0.75);
-    background-color: transparent;
-}
-
-QPushButton[RecordGroup="PlayStopBtn"] {
-    border: none;
-    background-color: transparent;
-}
-
-QPushButton[RecordGroup="RecSaveBtn"] {
-    border-radius: 8px;
-    font-size: 14px;
-    font-style: normal;
-    font-weight: 400;
-    color: rgba(255, 255, 255, 0.95);
-    background-color: #564dff;
-    border: 1px solid #3d8bff;
-}
-
-QPushButton[RecordGroup="RecSaveBtn"]:hover {
-    background-color: #645bff;
-}
-
-QPushButton[RecordGroup="RecSaveBtn"]:pressed {
-    background-color: #7169ff;
-}
-
-QPushButton[RecordGroup="AgainStartBtn"] {
-    border-radius: 8px;
-    font-size: 12px;
-    font-style: normal;
-    font-weight: 400;
-    color: rgba(255, 255, 255, 0.7);
     background-color: #353637;
 }
 
-QPushButton[RecordGroup="AgainStartBtn"]:hover {
+QWidget[ColorGroup="RecordScreen"] #recordToggleButton:hover,
+QWidget[ColorGroup="RecordScreen"] #recordAgainButton:hover {
     background-color: #454647;
 }
 
-QPushButton[RecordGroup="AgainStartBtn"]:pressed {
+QWidget[ColorGroup="RecordScreen"] #recordToggleButton:pressed,
+QWidget[ColorGroup="RecordScreen"] #recordAgainButton:pressed {
     background-color: #535455;
 }
 
-QPushButton[RecordGroup="FilePathBtn"] {
-    border-radius: 6px;
+QWidget[ColorGroup="RecordScreen"] #videoPlayerWidget {
+    background-color: #1c1d1e;
+}
+
+QWidget[ColorGroup="RecordScreen"] #playStopButton {
+    border: none;
+}
+
+QWidget[ColorGroup="RecordScreen"] bottomAreaWidget {
+    background-color: #232426;
+    border-bottom-right-radius: 8px;
+}
+
+QWidget[ColorGroup="RecordScreen"] #capture16By9CheckBox,
+QWidget[ColorGroup="RecordScreen"] #cursorCheckBox,
+QWidget[ColorGroup="RecordScreen"] #timeResLabel {
+    font-size: 12px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.75);
+    background-color: transparent;
+}
+
+QWidget[ColorGroup="RecordScreen"] #capture16By9CheckBox::indicator:checked,
+QWidget[ColorGroup="RecordScreen"] #cursorCheckBox::indicator:checked {
+    image: url(:/pico-dark/check_yes);
+}
+
+QWidget[ColorGroup="RecordScreen"] #capture16By9CheckBox::indicator:unchecked,
+QWidget[ColorGroup="RecordScreen"] #cursorCheckBox::indicator:unchecked {
+    image: url(:/pico-dark/check_no);
+}
+
+QWidget[ColorGroup="RecordScreen"] #saveVideoButton {
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.95);
+    background-color: #564dff;
+}
+
+QWidget[ColorGroup="RecordScreen"] #saveVideoButton:hover {
+    background-color: #645bff;
+}
+
+QWidget[ColorGroup="RecordScreen"] #saveVideoButton:pressed {
+    background-color: #7169ff;
+}
+
+QWidget[ColorGroup="RecordScreen"] #choosePathButton {
+    padding: 5px;
     font-size: 11px;
     font-weight: 500;
     text-align: left;
+    border-radius: 6px;
     color: rgba(255, 255, 255, 0.75);
-    background-color: #292a2c;
+    background-color: #2c2d2f;
+    qproperty-icon: url(':/pico-dark/resource_folder');
+    qproperty-iconSize: 20px 20px;
 }
 
-QPushButton[RecordGroup="FilePathBtn"]:hover {
+QWidget[ColorGroup="RecordScreen"] #choosePathButton:hover {
     background-color: #454647;
 }
 
-QPushButton[RecordGroup="FilePathBtn"]:pressed {
+QWidget[ColorGroup="RecordScreen"] #choosePathButton:pressed {
     background-color: #535455;
 }
 
@@ -652,7 +681,7 @@ QWidget[ColorGroup="ExtendWindowTitle"] {
     background-color: #232426;
     border-top-left-radius: 8px;
     border-top-right-radius: 8px;
-    border-bottom: 0.5px solid  #313234;
+    border-bottom: 0.5px solid #313234;
 }
 
 QWidget[ColorGroup="ExtendWindowTitle"] QLabel {
@@ -669,7 +698,7 @@ QWidget[ColorGroup="ExtendWindowTitle"] QPushButton {
 QWidget[ColorGroup="ExtendWidgetLeft"] {
     background-color: #202123;
     border-bottom-left-radius: 8px;
-    border-right: 0.5px solid  #313234;
+    border-right: 0.5px solid #313234;
 }
 
 QWidget[ColorGroup="ExtendWidgetLeft"] QPushButton {
@@ -684,13 +713,13 @@ QWidget[ColorGroup="ExtendWidgetLeft"] QPushButton {
     background-color: #202123;
 }
 
-QWidget[ColorGroup="ExtendWidgetLeft"] QPushButton:pressed {
-    background-color: #4D4AF2;
+QWidget[ColorGroup="ExtendWidgetLeft"] QPushButton:hover {
+    background-color: rgba(255, 255, 255, 0.08);
 }
 
 QWidget[ColorGroup="ExtendWidgetLeft"] QPushButton:checked {
     background-color: #4D4AF2;
-    color: rgba(255, 255, 255, 0.85);
+    color: rgba(255, 255, 255, 0.95);
 }
 
 QWidget[ColorGroup="ExtendWidgetLeft"] QPushButton[ExternalButton=true] {
@@ -717,31 +746,66 @@ QWidget[ColorGroup="ExtendSubPage"] {
     background-color: #232426;
 }
 
+QWidget[ColorGroup="DebugPage"] {
+    background-color: #232426;
+}
+
 QWidget[ColorGroup="DebugPage"] QLabel {
+    border: none;
     font-size: 12px;
     font-weight: 500;
     color: rgba(255, 255, 255, 0.45);
 }
 
-QWidget[ColorGroup="DebugPage"] #device_id_lineedit {
-    border-radius: 8px;
-    font-size: 12px;
-    font-weight: 400;
+QWidget[ColorGroup="DebugPage"] #fovValueLabel {
     color: rgba(255, 255, 255, 0.75);
-    background-color: #2c2d2f;
 }
 
-QWidget[ColorGroup="DebugPage"] QWidget#debug_widget {
+QWidget[ColorGroup="DebugPage"] #deviceIdLineEdit {
     border-radius: 8px;
+    font-size: 12px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.70);
+    background-color: #232426;
+    selection-background-color: #7169ff;
+}
+
+QWidget[ColorGroup="DebugPage"] QMenu {
+    padding: 6px;
+    border-radius: 8px;
+    background-color: #373737;
     border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+QWidget[ColorGroup="DebugPage"] QMenu::separator {
+    height: 1px;
+    margin: 2px 0px;
+    background-color: rgba(255, 255, 255, 0.04);
+}
+
+QWidget[ColorGroup="DebugPage"] QMenu::item {
+    width: 100px;
+    padding: 4px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.95);
+    background-color: transparent;
+}
+
+QWidget[ColorGroup="DebugPage"] QMenu::item:disabled,
+QWidget[ColorGroup="DebugPage"] QMenu::item:disabled:selected {
+    color: #7f7f7f;
+    background-color: transparent;
+}
+
+QWidget[ColorGroup="DebugPage"] QMenu::item:selected {
+    background-color: #564dff;
 }
 
 QWidget[ColorGroup="DebugPage"] QCheckBox {
     font-size: 12px;
     font-weight: 400;
-    padding-left: 4px;
     spacing: 8px;
-    height: 24px;
     color: rgba(255, 255, 255, 0.75);
 }
 
@@ -757,21 +821,30 @@ QWidget[ColorGroup="DebugPage"] QCheckBox::indicator:unchecked {
     height: 18px;
 }
 
-QWidget[ColorGroup="DebugPage"] QPushButton {
-    border-radius: 8px;
-    font-size: 12px;
-    font-style: normal;
-    font-weight: 400;
-    color: rgba(255, 255, 255, 0.7);
-    background-color: #353637;
+QWidget[ColorGroup="DebugPage"] CircleTickSlider::groove:horizontal {
+    border-radius: 5px;
+    background: #343537;
 }
 
-QWidget[ColorGroup="DebugPage"] QPushButton:hover {
-    background-color: #454647;
+QWidget[ColorGroup="DebugPage"] CircleTickSlider::sub-page:horizontal,
+QWidget[ColorGroup="DebugPage"] CircleTickSlider::add-page:horizontal {
+    border-radius: 5px;
+    background: transparent;
 }
 
-QWidget[ColorGroup="DebugPage"] QPushButton:pressed {
-    background-color: #535455;
+QWidget[ColorGroup="DebugPage"] CircleTickSlider::handle:horizontal {
+    width: 10px;
+    border-radius: 5px;
+    margin-top: 0px;
+    margin-bottom: 0px;
+    background: rgb(255, 255, 255);
+}
+
+QWidget[ColorGroup="DebugPage"] CircleTickSlider {
+    qproperty-tickRadius: 2;
+    qproperty-hoverTickRadius: 3;
+    qproperty-tickColor: rgba(255, 255, 255, 51);
+    qproperty-hoverTickColor: rgba(255, 255, 255, 180);
 }
 
 QDialog[ColorGroup="TipsInfoDialog"] QWidget#widgetTop {
@@ -825,13 +898,24 @@ QWidget[ColorGroup="TipsInfoDialog"] QPushButton#btnConfirm:pressed {
     background-color: #7169ff;
 }
 
-QWidget[QToolTipWidget=true] QLabel {
-    border-image: none;
+PToolTipLabel QLabel {
     font-size: 12px;
     font-weight: 400;
     border-radius: 8px;
-    padding: 6px 8px 6px 8px;
+    padding: 4px 6px;
+    min-height: 24px;
+    max-height: 24px;
     color: rgba(255, 255, 255, 0.95);
+    background-color: #121315;
+}
+
+QWidget[ColorGroup="DebugPage"] PToolTipLabel QLabel {
+    border-radius: 8px;
+    min-width: 24px;
+    max-width: 24px;
+    min-height: 20px;
+    max-height: 20px;
+    color: rgb(255, 255, 255);
     background-color: #121315;
 }
 
@@ -1132,4 +1216,262 @@ QDialog[ColorGroup="LoginForm"] #ToastLabel {
     font-weight: 700;
     color: rgba(255, 255, 255, 0.95);
     background-color: #333333;
+}
+
+QDialog[ColorGroup="SceneContainer"] #widgetHeader {
+    border-top-left-radius: 8px;
+    border-top-right-radius: 8px;
+    background-color: #232426;
+    border-top: 1px solid #2f2f2f;
+    border-left: 1px solid #2f2f2f;
+    border-right: 1px solid #2f2f2f;
+    border-bottom: 1px solid #343537;
+}
+
+QDialog[ColorGroup="SceneContainer"] #widgetFooter {
+    border-bottom-left-radius: 8px;
+    border-bottom-right-radius: 8px;
+    background-color: #232426;
+    border-left: 1px solid #2f2f2f;
+    border-right: 1px solid #2f2f2f;
+    border-bottom: 1px solid #2f2f2f;
+}
+
+QDialog[ColorGroup="SceneContainer"] QLabel {
+    font-size: 12px;
+    font-style: normal;
+    font-weight: 500;
+    color: #ffffff;
+}
+
+QDialog[ColorGroup="SceneContainer"] #labelImmerAdjust,
+QDialog[ColorGroup="SceneContainer"] #labelSettings {
+    color: rgba(255, 255, 255, 0.45);
+}
+
+QDialog[ColorGroup="SceneContainer"] #widgetBody {
+    background-color: #232426;
+    border-left: 1px solid #2f2f2f;
+    border-right: 1px solid #2f2f2f;
+}
+
+QDialog[ColorGroup="SceneContainer"] #labelImmerTip {
+    color: rgba(255, 255, 255, 0.95);
+}
+
+QDialog[ColorGroup="SceneContainer"] #lineEditImmer {
+    color: rgba(255, 255, 255, 0.75);
+    border-radius: 6px;
+    padding-left: 8px;
+    background-color: #2c2d2f;
+}
+
+QDialog[ColorGroup="SceneContainer"] #lineEditImmer:focus {
+    border: 1px solid #564dff;
+}
+
+QDialog[ColorGroup="SceneContainer"] #lineEditImmer:disabled {
+    color: rgba(255, 255, 255, 0.20);
+}
+
+QDialog[ColorGroup="SceneContainer"] #labelPercent {
+    color: rgba(255, 255, 255, 0.75);
+}
+
+QDialog[ColorGroup="SceneContainer"] #labelPercent:disabled {
+    color: rgba(255, 255, 255, 0.00);
+}
+
+QDialog[ColorGroup="SceneContainer"] #btnClose {
+    border: none;
+    image: url(:/virtualscene/icon_close);
+}
+
+QDialog[ColorGroup="SceneContainer"] #btnClose:pressed {
+    image: url(:/virtualscene/icon_close_no);
+}
+
+QDialog[ColorGroup="SceneContainer"] #scWidgetContents {
+    background-color: #232426;
+}
+
+QDialog[ColorGroup="SceneContainer"] QWidget[WidgetSceneImg=true] {
+    border: 2px solid #564dff;
+    border-radius: 12px;
+}
+
+QDialog[ColorGroup="SceneContainer"] QWidget[WidgetSceneImg=false]:enabled:hover {
+    border: 2px solid #4f5051;
+    border-radius: 12px;
+}
+
+QDialog[ColorGroup="SceneContainer"] QLabel[LabelSceneName=true] {
+    color: rgba(255, 255, 255, 0.8);
+}
+
+QDialog[ColorGroup="SceneContainer"] QLabel[LabelSceneImg=true] {
+    border: none;
+    border-radius: 10px;
+}
+
+QDialog[ColorGroup="SceneContainer"] #labelSceneImg1 {
+    border-image: url(:/virtualscene/bedroom_day) 0 stretch;
+}
+
+QDialog[ColorGroup="SceneContainer"] #labelSceneImg2 {
+    border-image: url(:/virtualscene/bedroom_night) 0 stretch;
+}
+
+QDialog[ColorGroup="SceneContainer"] #labelSceneImg3 {
+    border-image: url(:/virtualscene/liveroom_day) 0 stretch;
+}
+
+QDialog[ColorGroup="SceneContainer"] #labelSceneImg4 {
+    border-image: url(:/virtualscene/liveroom_night) 0 stretch;
+}
+
+QDialog[ColorGroup="SceneContainer"] #labelSceneImg5 {
+    border-image: url(:/virtualscene/museum_day) 0 stretch;
+}
+
+QDialog[ColorGroup="SceneContainer"] #labelSceneImg6 {
+    border-image: url(:/virtualscene/museum_night) 0 stretch;
+}
+
+QDialog[ColorGroup="SceneContainer"] #labelSceneImgCustom[CustomSceneEmpty=true] {
+    background-color: transparent;
+}
+
+QDialog[ColorGroup="SceneContainer"] #btnCustomSceneUpload {
+    border: none;
+    border-radius: 10px;
+    padding: 0px;
+    background-color: #353637;
+}
+
+QDialog[ColorGroup="SceneContainer"] #btnCustomSceneUpload:hover {
+    background-color: #3d3e40;
+}
+
+QDialog[ColorGroup="SceneContainer"] #btnCustomSceneEdit,
+QDialog[ColorGroup="SceneContainer"] #btnCustomSceneDelete {
+    border: none;
+    border-radius: 4px;
+    padding: 0px;
+    background-color: #232426;
+}
+
+QDialog[ColorGroup="SceneContainer"] #btnCustomSceneEdit:hover,
+QDialog[ColorGroup="SceneContainer"] #btnCustomSceneDelete:hover {
+    background-color: #464749;
+}
+
+QDialog[ColorGroup="SceneContainer"] #btnCustomSceneEdit:pressed,
+QDialog[ColorGroup="SceneContainer"] #btnCustomSceneDelete:pressed {
+    background-color: #191a1b;
+}
+
+QDialog[ColorGroup="SceneContainer"] #btnCustomSceneHint {
+    border: none;
+    padding: 0px;
+    qproperty-icon: url(:/pico-dark/question_mark_normal);
+}
+
+QDialog[ColorGroup="SceneContainer"] #btnCustomSceneHint:hover {
+    qproperty-icon: url(:/pico-dark/question_mark_hover);
+}
+
+QWidget[ColorGroup="SceneContainer"] PToolTipLabel QLabel {
+    border-radius: 8px;
+    padding: 4px 6px;
+    min-height: 40px;
+    max-height: 40px;
+    color: rgb(255, 255, 255);
+    background-color: #121315;
+}
+
+QDialog[ColorGroup="SceneContainer"] #labelIconTip {
+    image: url(:/virtualscene/warn_tip);
+}
+
+QDialog[ColorGroup="SceneContainer"] QSlider::groove:horizontal {
+    border: none;
+}
+
+QDialog[ColorGroup="SceneContainer"] QSlider::sub-page:horizontal {
+    background: #564dff;
+    border-radius: 4px;
+    margin-top: 10px;
+    margin-bottom: 10px;
+}
+
+QDialog[ColorGroup="SceneContainer"] QSlider::add-page:horizontal {
+    background: #343537;
+    border-radius: 4px;
+    margin-top: 10px;
+    margin-bottom: 10px;
+}
+
+QDialog[ColorGroup="SceneContainer"] QSlider::handle:horizontal {
+    background: rgb(255, 255, 255);
+    width: 7px;
+    border-radius: 3px;
+    margin-top: 8px;
+    margin-bottom: 8px;
+}
+
+QWidget[ColorGroup="AdvancedSettingsPage"] {
+    background-color: #232426;
+}
+
+QWidget[ColorGroup="AdvancedSettingsPage"] QLabel {
+    border: none;
+    font-size: 12px;
+    font-weight: 500;
+    color: rgba(255, 255, 255, 0.45);
+}
+
+QWidget[ColorGroup="AdvancedSettingsPage"] #storageSpaceLineEdit,
+QWidget[ColorGroup="AdvancedSettingsPage"] #memorySpaceLineEdit  {
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 400;
+    color: rgba(255, 255, 255, 0.75);
+    background-color: transparent;
+}
+
+QWidget[ColorGroup="AdvancedSettingsPage"] QMenu::item:disabled,
+QWidget[ColorGroup="AdvancedSettingsPage"] QMenu::item:disabled:selected {
+    color: #7f7f7f;
+    background-color: transparent;
+}
+
+QWidget[ColorGroup="AdvancedSettingsPage"] QMenu::item:selected {
+    background-color: #564dff;
+}
+
+QWidget[ColorGroup="AdvancedSettingsPage"] QCheckBox {
+    font-size: 12px;
+    font-weight: 400;
+    spacing: 8px;
+    color: rgba(255, 255, 255, 0.75);
+}
+
+QWidget[ColorGroup="AdvancedSettingsPage"] QCheckBox::indicator:checked {
+    image: url(:/pico-dark/rect_check_yes);
+    width: 16px;
+    height: 16px;
+}
+
+QWidget[ColorGroup="AdvancedSettingsPage"] QCheckBox::indicator:unchecked {
+    image: url(:/pico-dark/rect_check_no);
+    width: 16px;
+    height: 16px;
+}
+
+QWidget[ColorGroup="AdvancedSettingsPage"] PToolTipLabel QLabel {
+    border-radius: 8px;
+    min-height: 20px;
+    color: rgb(255, 255, 255);
+    background-color: #121315;
 }

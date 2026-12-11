@@ -39,6 +39,9 @@ constexpr int kSrcNumSamples = 512;
 constexpr int kNumAudioChannels = 2;
 
 constexpr int kDefaultVideoBitrate = 4 * 1000 * 1000;  // bps
+constexpr int kCenterCropAspectWidth = 16;
+constexpr int kCenterCropAspectHeight = 9;
+constexpr int kVideoDimensionAlignment = 2;
 
 #ifdef SCREEN_RECORD_MP4
 // The audio bitrate

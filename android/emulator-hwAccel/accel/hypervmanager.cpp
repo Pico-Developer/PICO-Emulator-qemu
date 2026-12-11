@@ -1,7 +1,7 @@
 #include "hypervmanager.h"
 #include "logger.h"
-#include "cpuaccelerator.h"
 #include "win32utils.h"
+#include "cpuaccelerator.h"
 
 #include <stdio.h>
 #include <fstream>
@@ -155,27 +155,14 @@ static int doCloseHyperV(HyperVManager* mng) {
     return 0;
 }
 
-bool HyperVManager::isHyperVClosed()
-{
-    std::pair<AndroidHyperVStatus, std::string> rv = GetHyperVStatus();
-    dprint("hyper_v status is: %d, %s\n", rv.first, rv.second.c_str());
-    if(rv.first != ANDROID_HYPERV_RUNNING) {
-        return true;
-    }
-    return false;
-}
-
-bool HyperVManager::isWHPXEnabled(std::string& tip)
+bool HyperVManager::isHyperVEnabled()
 {
     CpuAccelerator accel = GetCurrentCpuAccelerator();
     if(accel == CPU_ACCELERATOR_WHPX) {
+        dprint("isHyperVEnabled accel is CPU_ACCELERATOR_WHPX, return true");
         return true;
     }
-    AndroidCpuAcceleration status = GetCurrentCpuAcceleratorStatusCode();
-    if(status == ANDROID_CPU_ACCELERATION_HYPERV_ENABLED) {
-        //hyperv enabled but whpx not enabled
-        tip = GetCurrentCpuAcceleratorVersion();
-    }
+    dprint("isHyperVEnabled return false");
     return false;
 }
 
@@ -234,7 +221,8 @@ static int doSetupHyperV(HyperVManager* mng) {
     setCoreIsolation(1);
     bool rv = mng->setupHyperVFinished();
     int value = rv ? 1 : 0;
-    dprint("after open core isolation, setup hyperv finished,result is:%d, post WM_USER_MYMESSAGE to mainwindow", value);
+    dprint("after open core isolation, setup hyperv finished,result is:%d, "
+           "post WM_USER_MYMESSAGE to mainwindow", value);
     emit mng->sig_setupHyervFinsihed(value);
     return 0;
 }
@@ -264,4 +252,17 @@ bool HyperVManager::setupHyperVFinished()
         file.close();
     }
     return success;
+}
+
+QString HyperVManager::getWindowsVersion()
+{
+    QString version =  QString::fromStdString(GetCurrentCpuAcceleratorVersion());
+    return version;
+}
+
+AndroidCpuAcceleration HyperVManager::getCpuAcceleration()
+{
+    AndroidCpuAcceleration status = GetCurrentCpuAcceleratorStatusCode();
+    dprint(" HyperVManager::getCpuAcceleration return:%d\n", status);
+    return status;
 }

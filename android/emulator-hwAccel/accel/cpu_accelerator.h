@@ -23,6 +23,8 @@ typedef enum {
     ANDROID_CPU_ACCELERATION_DEV_IOCTL_FAILED         = 13, // /dev/kvm or HAXM device: ioctl failed
     ANDROID_CPU_ACCELERATION_DEV_OBSOLETE             = 14, // KVM or HAXM supported API is too old
     ANDROID_CPU_ACCELERATION_HYPERV_ENABLED           = 15, // HyperV must be disabled, unless WHPX is available
+    ANDROID_CPU_ACCELERATION_WINDOWS_LOW              = 16, // windows version too low
+    ANDROID_CPU_ACCELERATION_BIOS_VTX_DISABLE         = 17, // bios vtx disable
     ANDROID_CPU_ACCELERATION_ERROR                    = 138, // Some other error occurred
 } AndroidCpuAcceleration;
 

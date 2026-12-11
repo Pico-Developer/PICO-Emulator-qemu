@@ -1138,6 +1138,19 @@ int HandlerMain(int argc,
     CloseStdinAndStdout();
   }
 
+  {
+    // record the crashpad_handler start time
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts); // get current time(s + ns)
+    struct tm *tm_info = localtime(&ts.tv_sec);
+    char buffer[64];
+    strftime(buffer, sizeof(buffer), "%Y-%m-%d %H:%M:%S", tm_info);
+    printf("\ncrashpad_handler handler_main.cc "
+           "start time: %s.%03ld\n",
+           buffer,
+           ts.tv_nsec / 1000000);
+  }
+
   base::mac::ScopedMachReceiveRight receive_right;
 
   if (options.handshake_fd >= 0) {
@@ -1216,8 +1229,9 @@ int HandlerMain(int argc,
   }
 #endif  // BUILDFLAG(IS_WIN)
 
+  printf("handler_main.cc invoke exception_handler_server.Run\n");
   exception_handler_server.Run(exception_handler.get());
-
+  printf("handler_main.cc invoke exception_handler_server.Run. exit\n");
   return EXIT_SUCCESS;
 }
 

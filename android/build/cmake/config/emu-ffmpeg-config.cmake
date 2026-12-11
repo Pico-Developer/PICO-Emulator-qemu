@@ -31,11 +31,10 @@ set(FFMPEG_LIBRARIES
   "${PREBUILT_ROOT}/lib/libswresample${CMAKE_STATIC_LIBRARY_SUFFIX};"
   "${PREBUILT_ROOT}/lib/libswscale${CMAKE_STATIC_LIBRARY_SUFFIX};"
   "${PREBUILT_ROOT}/lib/libavutil${CMAKE_STATIC_LIBRARY_SUFFIX};"
-  "${PREBUILT_ROOT}/lib/libpostproc${CMAKE_STATIC_LIBRARY_SUFFIX};"
   "${X264_LIBRARIES};${VPX_LIBRARIES}")
 if(WINDOWS)
   # We need winsock for avformat, so make that dependency explicit
-  set(wmf_libs dxva2.lib evr.lib mf.lib mfplat.lib mfplay.lib mfreadwrite.lib mfuuid.lib)
+  set(wmf_libs dxva2.lib evr.lib mf.lib mfplat.lib mfplay.lib mfreadwrite.lib mfuuid.lib Ncrypt.lib)
   list(APPEND FFMPEG_LIBRARIES
       ws2_32::ws2_32
       secur32::secur32
@@ -47,9 +46,6 @@ if(WINDOWS)
 endif()
 
 if(WINDOWS OR LINUX)
-  # VPL only supports for Windows and Linux
-  prebuilt(VPL)
-  list(APPEND FFMPEG_LIBRARIES ${VPL_LIBRARIES})
   list(APPEND FFMPEG_INCLUDE_DIRS "${PREBUILT_ROOT}/../../amd")
   list(APPEND FFMPEG_INCLUDE_DIRS "${PREBUILT_ROOT}/../../nvidia")
 endif()
@@ -80,7 +76,9 @@ set(PACKAGE_EXPORT
 android_license(
   TARGET FFMPEG::FFMPEG
   LIBNAME ffmpeg
-  URL "https://android.googlesource.com/platform/prebuilts/android-emulator-build/archive/+/refs/heads/emu-master-dev/ffmpeg-3.4.5.tar.xz"
+  # Per-platform versions and corresponding-source requirements are documented
+  # in common/LICENSES/FFMPEG.md; one archive does not describe all platforms.
+  URL "https://ffmpeg.org/"
   SPDX "GPL-2.0-or-later"
   LICENSE "https://github.com/FFmpeg/FFmpeg/blob/master/LICENSE.md"
-  LOCAL "${ANDROID_QEMU2_TOP_DIR}/LICENSES/LICENSE.FFMPEG")
+  LOCAL "${ANDROID_QEMU2_TOP_DIR}/LICENSES/NOTICE.FFMPEG")

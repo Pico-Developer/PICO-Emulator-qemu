@@ -2013,6 +2013,11 @@ size_t qemu_ram_pagesize(RAMBlock *rb)
     return rb->page_size;
 }
 
+ram_addr_t qemu_ram_get_used_length(RAMBlock *rb)
+{
+    return rb->used_length;
+}
+
 /* Returns the largest size of page in use */
 size_t qemu_ram_pagesize_largest(void)
 {
@@ -4321,7 +4326,11 @@ int ram_block_discard_range(RAMBlock *rb, uint64_t start, size_t length)
              * fallocate'd away).
              */
 #if defined(CONFIG_MADVISE)
-            ret =  madvise(host_startaddr, length, MADV_DONTNEED);
+#if defined(CONFIG_DARWIN) && defined(MADV_FREE_REUSABLE)
+            ret = madvise(host_startaddr, length, MADV_FREE_REUSABLE);
+#else
+            ret = madvise(host_startaddr, length, MADV_DONTNEED);
+#endif
             if (ret) {
                 ret = -errno;
                 error_report("ram_block_discard_range: Failed to discard range "
@@ -4329,6 +4338,36 @@ int ram_block_discard_range(RAMBlock *rb, uint64_t start, size_t length)
                              rb->idstr, start, length, ret);
                 goto err;
             }
+#elif defined(_WIN32)
+            if (rb->fd != -1 ||
+                (rb->flags & (RAM_PREALLOC | RAM_USER_BACKED))) {
+                ret = -ENOSYS;
+                error_report("ram_block_discard_range: Windows discard only "
+                             "supports anonymous RAM %s:%" PRIx64 " +%zx",
+                             rb->idstr, start, length);
+                goto err;
+            }
+            /*
+             * Experimental Windows backend: release committed backing, then
+             * recommit the same VA range so later guest touches fault in
+             * demand-zero pages instead of hitting an access violation.
+             */
+            if (!VirtualFree(host_startaddr, length, MEM_DECOMMIT)) {
+                ret = -EFAULT;
+                error_report("ram_block_discard_range: Failed to decommit range "
+                             "%s:%" PRIx64 " +%zx (%lu)",
+                             rb->idstr, start, length, GetLastError());
+                goto err;
+            }
+            if (VirtualAlloc(host_startaddr, length, MEM_COMMIT,
+                             PAGE_READWRITE) != (void *)host_startaddr) {
+                ret = -EFAULT;
+                error_report("ram_block_discard_range: Failed to recommit range "
+                             "%s:%" PRIx64 " +%zx (%lu)",
+                             rb->idstr, start, length, GetLastError());
+                goto err;
+            }
+            ret = 0;
 #else
             ret = -ENOSYS;
             error_report("ram_block_discard_range: MADVISE not available"

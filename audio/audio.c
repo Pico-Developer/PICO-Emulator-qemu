@@ -1056,7 +1056,17 @@ static int audio_pcm_hw_get_live_out (HWVoiceOut *hw, int *nb_live)
  */
 int audio_pcm_sw_write (SWVoiceOut *sw, void *buf, int size)
 {
+    SWVoiceOut *other;
     int hwsamples, samples, isamp, osamp, wpos, live, dead, left, swlim, blck;
+    int other_live_max = 0;
+#ifdef _WIN32
+    bool overwrite_uncovered =
+        glob_audio_state.drv &&
+        (!strcmp(glob_audio_state.drv->name, "wasapi") ||
+         !strcmp(glob_audio_state.drv->name, "winaudio"));
+#else
+    const bool overwrite_uncovered = false;
+#endif
     int ret = 0, pos = 0, total = 0;
 
     if (!sw) {
@@ -1080,6 +1090,15 @@ int audio_pcm_sw_write (SWVoiceOut *sw, void *buf, int size)
 
     wpos = (sw->hw->rpos + live) % hwsamples;
     samples = size >> sw->info.shift;
+    if (overwrite_uncovered) {
+        for (other = sw->hw->sw_head.lh_first; other;
+             other = other->entries.le_next) {
+            if (other != sw &&
+                other->total_hw_samples_mixed > other_live_max) {
+                other_live_max = other->total_hw_samples_mixed;
+            }
+        }
+    }
 
     dead = hwsamples - live;
     swlim = ((int64_t) dead << 32) / sw->ratio;
@@ -1099,15 +1118,28 @@ int audio_pcm_sw_write (SWVoiceOut *sw, void *buf, int size)
         if (!blck) {
             break;
         }
+        if (overwrite_uncovered &&
+            other_live_max > live) {
+            blck = audio_MIN(blck, other_live_max - live);
+        }
         isamp = swlim;
         osamp = blck;
-        st_rate_flow_mix (
-            sw->rate,
-            sw->buf + pos,
-            sw->hw->mix_buf + wpos,
-            &isamp,
-            &osamp
-            );
+        if (!overwrite_uncovered ||
+            other_live_max > live) {
+            st_rate_flow_mix(
+                sw->rate,
+                sw->buf + pos,
+                sw->hw->mix_buf + wpos,
+                &isamp,
+                &osamp);
+        } else {
+            st_rate_flow(
+                sw->rate,
+                sw->buf + pos,
+                sw->hw->mix_buf + wpos,
+                &isamp,
+                &osamp);
+        }
         ret += isamp;
         swlim -= isamp;
         pos += isamp;
@@ -1372,6 +1404,23 @@ int AUD_get_buffer_size_out (SWVoiceOut *sw)
     return sw->hw->samples << sw->hw->info.shift;
 }
 
+int AUD_is_drained_out(SWVoiceOut *sw)
+{
+    HWVoiceOut *hw;
+
+    if (!sw) {
+        return 1;
+    }
+    hw = sw->hw;
+    if (sw->active || !sw->empty ||
+        sw->total_hw_samples_mixed ||
+        hw->enabled || hw->pending_disable) {
+        return 0;
+    }
+    return !hw->pcm_ops->is_drained_out ||
+        hw->pcm_ops->is_drained_out(hw);
+}
+
 void AUD_set_active_out (SWVoiceOut *sw, int on)
 {
     HWVoiceOut *hw;
@@ -1547,15 +1596,35 @@ static void audio_capture_mix_and_clear (HWVoiceOut *hw, int rpos, int samples)
     mixeng_clear (hw->mix_buf, samples - n);
 }
 
+static void audio_refill_out(HWVoiceOut *hw)
+{
+    SWVoiceOut *sw;
+
+    for (sw = hw->sw_head.lh_first; sw; sw = sw->entries.le_next) {
+        if (sw->active) {
+            int free = audio_get_free(sw);
+
+            if (free > 0) {
+                sw->callback.fn(sw->callback.opaque, free);
+            }
+        }
+    }
+}
+
 static void audio_run_out (AudioState *s)
 {
     HWVoiceOut *hw = NULL;
     SWVoiceOut *sw;
+    bool refill_before_backend =
+        s->drv && !strcmp(s->drv->name, "wasapi");
 
     while ((hw = audio_pcm_hw_find_any_enabled_out (hw))) {
         int played;
         int live, free, nb_live, cleanup_required, prev_rpos;
 
+        if (refill_before_backend) {
+            audio_refill_out(hw);
+        }
         live = audio_pcm_hw_get_live_out (hw, &nb_live);
         if (!nb_live) {
             live = 0;
@@ -1572,8 +1641,14 @@ static void audio_run_out (AudioState *s)
             dolog ("Disabling voice\n");
 #endif
             hw->enabled = 0;
+#ifdef _WIN32
+            /* Let the backend distinguish drain from VM pause or cleanup. */
+            hw->pcm_ops->ctl_out (hw, VOICE_DISABLE);
+            hw->pending_disable = 0;
+#else
             hw->pending_disable = 0;
             hw->pcm_ops->ctl_out (hw, VOICE_DISABLE);
+#endif
             for (sc = hw->cap_head.lh_first; sc; sc = sc->entries.le_next) {
                 sc->sw.active = 0;
                 audio_recalc_and_notify_capture (sc->cap);
@@ -1582,13 +1657,8 @@ static void audio_run_out (AudioState *s)
         }
 
         if (!live) {
-            for (sw = hw->sw_head.lh_first; sw; sw = sw->entries.le_next) {
-                if (sw->active) {
-                    free = audio_get_free (sw);
-                    if (free > 0) {
-                        sw->callback.fn (sw->callback.opaque, free);
-                    }
-                }
+            if (!refill_before_backend) {
+                audio_refill_out(hw);
             }
             continue;
         }
@@ -1630,7 +1700,7 @@ static void audio_run_out (AudioState *s)
                 cleanup_required |= !sw->active && !sw->callback.fn;
             }
 
-            if (sw->active) {
+            if (sw->active && !refill_before_backend) {
                 free = audio_get_free (sw);
                 if (free > 0) {
                     sw->callback.fn (sw->callback.opaque, free);

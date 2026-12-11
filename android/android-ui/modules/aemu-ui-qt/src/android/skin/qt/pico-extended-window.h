@@ -12,6 +12,7 @@
 #include <mutex>               // for mutex
 
 #include "android/skin/qt/extended-window-base.h"  // for ExtendedBaseWindow
+#include "android/skin/qt/pico-common.h"
 #include "android/skin/qt/qt-style-helper.h"
 #include "android/ui-emu-agent.h"    // for UiEmuAgent
 #include "host-common/qt_ui_defs.h"  // for ExtendedWindowPane
@@ -21,14 +22,6 @@ namespace Ui {
 class PicoExtendedWindow;
 }
 QT_END_NAMESPACE
-
-namespace android {
-namespace metrics {
-class UiEventTracker;
-}  // namespace metrics
-}  // namespace android
-
-using android::metrics::UiEventTracker;
 
 class QPaintEvent;
 class EmulatorQtWindow;
@@ -55,21 +48,27 @@ public:
     // Others interfaces
     static void earlyInitialization(const UiEmuAgent* uiAgent);
     ControllerSettingPage* getControllerSettingPage() const;
+    void closeHandTrackingDebugDialog();
     void clearDebugUIConfig();
+    void setDebugUICheckState(SystemPropType type, bool checked);
+    void setRenderType(int value);
+    void resetFov(int fov);
 
 signals:
+    void triggerGraphicsPageConfirm();
     void setAndroidTheme(pico::UiTheme theme);
 
 private:
     void initForm();
     void initOtherPages();
+    void requestDebugUiConfig();
     void adjustTabs(ExtendedWindowPane thisIndex);
     bool eventFilter(QObject* watched, QEvent* event) override;
     void closeEvent(QCloseEvent* ce) override;
     void showEvent(QShowEvent* e) override;
     void hideEvent(QHideEvent* e) override;
     void mousePressEvent(QMouseEvent* event) override;
-    void paintEvent(QPaintEvent* event) override;
+    void moveEvent(QMoveEvent *event) override;
 
 private slots:
     void onBtnCloseClicked();
@@ -80,8 +79,9 @@ private slots:
     void onBtnBugReportClicked();
     void onBtnAboutSimulatorClicked();
     void onBtnDebuggingClicked();
+    void onBtnExperimentalClicked();
+    void onBtnAdvancedSettingsClicked();
     void onBtnHelpClicked();
-    void onBtnLogoutClicked();
 
     // Other slots
     void switchFrameAlways(bool showFrame);
@@ -105,9 +105,8 @@ private:
     QHash<ExtendedWindowPane, QPushButton*> mHashPane2Button;
 
     bool mFirstShowEvent;
+    bool mDebugUiConfigRequestSent = false;
     bool mExtendedWindowWasShown;
-    QScopedPointer<UiEventTracker> mPaneInvocationTracker;
-
     int mHAnchor = 0;
     int mVAnchor = 0;
     std::condition_variable mCvVisible;

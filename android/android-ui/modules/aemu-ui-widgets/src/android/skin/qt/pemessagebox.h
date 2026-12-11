@@ -24,17 +24,18 @@
 
 #pragma once
 
-#include <QCheckBox>
 #include <QDialog>
-#include <QFont>
 #include <QHash>
-#include <QLabel>
-#include <QLayout>
-#include <QPushButton>
-#include <QString>
+#include <QPointer>
+
+class QCheckBox;
+class QLabel;
+class QPushButton;
+class QAbstractButton;
 
 class PEMessageBox : public QDialog {
     Q_OBJECT
+
 public:
     enum Icon {
         NoIcon = 0,
@@ -52,13 +53,14 @@ public:
         No = 0x00000004,
         Yes = 0x00000008,
 
-        Escape = 0x0000010,    // internal
-        FirstButton = Cancel,  // internal
-        LastButton = Yes,      // internal
+        Escape = 0x00000010,
+        FirstButton = Cancel,
+        LastButton = Yes,
     };
 
     Q_DECLARE_FLAGS(AlertButtons, AlertButton)
     Q_FLAG(AlertButtons)
+    Q_ENUM(AlertButton)
 
     explicit PEMessageBox(QWidget* parent = nullptr);
     PEMessageBox(Icon icon,
@@ -66,7 +68,7 @@ public:
                  const QString& text,
                  AlertButtons buttons = NoButton,
                  QWidget* parent = nullptr);
-    virtual ~PEMessageBox();
+    ~PEMessageBox() override;
 
     void setAllButtons(AlertButtons buttons);
     AlertButtons alertButtons() const;
@@ -89,7 +91,7 @@ public:
     void setText(const QString& text);
 
     Icon icon() const;
-    void setIcon(Icon);
+    void setIcon(Icon icon);
 
     QPixmap iconPixmap() const;
     void setIconPixmap(const QPixmap& pixmap);
@@ -97,7 +99,8 @@ public:
     void setCheckBox(QCheckBox* cb);
     QCheckBox* checkBox() const;
 
-    static QString generateAlphaString(int length);
+    void setWordWrap(bool wrap);
+    bool wordWrap() const;
 
     static AlertButton information(QWidget* parent,
                                    const QString& title,
@@ -110,11 +113,13 @@ public:
                                 const QString& text,
                                 AlertButtons buttons = AlertButtons(Yes | No),
                                 AlertButton defaultButton = Yes);
+
     static AlertButton warning(QWidget* parent,
                                const QString& title,
                                const QString& text,
                                AlertButtons buttons = Ok,
                                AlertButton defaultButton = Ok);
+
     static AlertButton critical(QWidget* parent,
                                 const QString& title,
                                 const QString& text,
@@ -125,25 +130,29 @@ Q_SIGNALS:
     void buttonClicked(QAbstractButton* button);
 
 protected:
+    bool event(QEvent* e) override;
     bool eventFilter(QObject* watched, QEvent* event) override;
+    void showEvent(QShowEvent* event) override;
     void closeEvent(QCloseEvent* event) override;
     void keyPressEvent(QKeyEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
-private slots:
-    void clicked();
+private Q_SLOTS:
+    void onButtonClicked();
 
 private:
-    void init(const QString& title = QString(),
-              const QString& text = QString());
-    void setStyleQss();
+    void init(const QString& title = {}, const QString& text = {});
+    void applyStyleSheet();
     void setupLayout();
-    QPushButton* createButton(const QString& text, AlertButton rbtn);
+    QPushButton* createButton(const QString& text, AlertButton alertButton);
+    int layoutMinimumWidth();
+    void updateSize();
+    void centerOnWidget(QWidget* target);
 
-    QString elidedText(const QFont& font,
-                       const QString& text,
-                       int maxWidth,
-                       int maxLines = 2);
-    void updateControlsWidth();
+    static QString elidedText(const QFont& font,
+                              const QString& text,
+                              int maxWidth,
+                              int maxLines = 2);
 
 private:
     QWidget* mMainWidget = nullptr;
@@ -153,10 +162,14 @@ private:
     QCheckBox* mCheckBox = nullptr;
     QPushButton* mDefaultButton = nullptr;
     QPushButton* mClickedButton = nullptr;
-    PEMessageBox::Icon mIcon = PEMessageBox::NoIcon;
+    Icon mIcon = NoIcon;
 
     QList<QAbstractButton*> mButtonList;
     QHash<QPushButton*, AlertButton> mButtonHash;
-
+    QString mOriginalText;
+    QMetaObject::Connection mOpenConnection;
+    QPointer<QWidget> mAnchorWidget;
     bool mDetectedEscapeKey = false;
+    bool mUpdatingSize = false;
+    int mExplicitWidth = 0;
 };

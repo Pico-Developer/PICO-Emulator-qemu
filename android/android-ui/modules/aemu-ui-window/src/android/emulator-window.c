@@ -28,6 +28,7 @@
 #include "android/emulation/control/hw_control_agent.h"
 #include "android/emulation/control/user_event_agent.h"
 #include "android/emulation/resizable_display_config.h"
+#include "android/emulation/vsync_config.h"
 #include "host-common/feature_control.h"
 #include "android/framebuffer.h"                // for QFrameBuffer
 #include "android/console.h"                    // for android_hw
@@ -43,6 +44,7 @@
 #include "android/skin/winsys.h"                // for skin_winsys_...
 //#include "android/telephony/modem.h"            // for amodem_set_d...
 //#include "android/telephony/modem_driver.h"     // for android_modem
+#include "android/skin/qt/vsync-adjust.h"
 #include "android/ui-emu-agent.h"               // for UiEmuAgent
 #include "android/utils/debug.h"                // for dprint, dwar...
 #include "android/utils/looper.h"               // for looper_getFo...
@@ -77,6 +79,7 @@ static bool s_use_emugl_subwindow = 1;
 // Set to 1 to hide all QT windows and their subwindows except for the
 // extended control window.
 static bool s_qt_hide_windw = 0;
+static bool s_emulator_window_setup_finished = false;
 
 static void emulator_window_refresh(EmulatorWindow* emulator);
 
@@ -145,6 +148,9 @@ static void emulator_window_window_mouse_event(unsigned x,
      */
     enum MouseEventMode mouse_event_mode =
             absoluteCoordinates ? MOUSE_EVENT_MODE_ABS : MOUSE_EVENT_MODE_REL;
+
+    // Publish cursor state for optional screen recording overlay.
+    screen_recorder_set_cursor_state((int)x, (int)y, (int)state, displayId);
     user_event_agent->sendMouseEvent(x, y, 0, state, displayId,
                                      mouse_event_mode);
 }
@@ -240,11 +246,11 @@ void emulator_window_opengles_set_display_active_config(int configId) {
 }
 
 bool emulator_window_start_recording(const RecordingInfo* info) {
-    return screen_recorder_start(info, false);
+    return screen_recorder_start(info, false, info && info->centerCrop);
 }
 
 bool emulator_window_start_recording_async(const RecordingInfo* info) {
-    return screen_recorder_start(info, true);
+    return screen_recorder_start(info, true, info && info->centerCrop);
 }
 
 bool emulator_window_stop_recording(void) {
@@ -257,6 +263,10 @@ bool emulator_window_stop_recording_async(void) {
 
 RecorderStates emulator_window_recorder_state_get(void) {
     return screen_recorder_state_get();
+}
+
+bool emulator_window_stop_recording_for_owner(void* opaque) {
+    return screen_recorder_stop_for_owner(opaque);
 }
 
 // Used as an emugl callback to get each frame of GPU display.
@@ -273,7 +283,7 @@ static void _emulator_window_on_gpu_frame(void* context,
 }
 
 extern void android_load_multi_display_config();
-static void emulator_window_setup(EmulatorWindow* emulator) {
+static void emulator_window_setup(EmulatorWindow* emulator, bool isEarlyShow) {
     user_event_agent = emulator->uiEmuAgent->userEvents;
 
     static const SkinWindowFuncs my_window_funcs = {
@@ -299,7 +309,8 @@ static void emulator_window_setup(EmulatorWindow* emulator) {
             .event_func = &emulator_window_trackball_event,
     };
 
-    if (emulator->opts->no_window || emulator->ui) {
+    if (emulator->opts->no_window ||
+        (!isEarlyShow && s_emulator_window_setup_finished)) {
         return;
     }
 
@@ -354,23 +365,44 @@ static void emulator_window_setup(EmulatorWindow* emulator) {
         VERBOSE_PRINT(gles, "Using guest rendering for display");
     }
 
-    if (s_use_emugl_subwindow) {
+    if (!isEarlyShow && s_use_emugl_subwindow) {
         if (resizableEnabled()) {
             // pre-set display configs for resizable AVD
             resizableInit();
         } else {
+            int maxFps = getMaxFps();
+            dinfo("wf EmulatorWindow: setup get Max fps: %d", maxFps);
+            android_setOpenglesVsyncFreq(MAX_FPS_CONFIG, maxFps);
+            android_setOpenglesVsyncFreq(MID_FPS_CONFIG, MID_FPS);
+            android_setOpenglesVsyncFreq(MIN_FPS_CONFIG, MIN_FPS);
+            android_setOpenglesMaxFreqConfigId(MAX_FPS_CONFIG);
+
             // only one display setting
             android_setOpenglesDisplayConfigs(
-                    0, getConsoleAgents()->settings->hw()->hw_lcd_width, getConsoleAgents()->settings->hw()->hw_lcd_height,
+                    MIN_FPS_CONFIG, getConsoleAgents()->settings->hw()->hw_lcd_width, getConsoleAgents()->settings->hw()->hw_lcd_height,
                     getConsoleAgents()->settings->hw()->hw_lcd_density, getConsoleAgents()->settings->hw()->hw_lcd_density);
-            android_setOpenglesDisplayActiveConfig(0);
+            android_setOpenglesDisplayConfigs(
+                    MID_FPS_CONFIG, getConsoleAgents()->settings->hw()->hw_lcd_width, getConsoleAgents()->settings->hw()->hw_lcd_height,
+                    getConsoleAgents()->settings->hw()->hw_lcd_density, getConsoleAgents()->settings->hw()->hw_lcd_density);
+            android_setOpenglesDisplayConfigs(
+                    MAX_FPS_CONFIG, getConsoleAgents()->settings->hw()->hw_lcd_width, getConsoleAgents()->settings->hw()->hw_lcd_height,
+                    getConsoleAgents()->settings->hw()->hw_lcd_density, getConsoleAgents()->settings->hw()->hw_lcd_density);
+            android_setOpenglesDisplayActiveConfig(MAX_FPS_CONFIG);
         }
     }
 
-    emulator->ui = skin_ui_create(
-            emulator->layout_file, getConsoleAgents()->settings->hw()->hw_initialOrientation,
-            &my_ui_funcs, &my_ui_params, s_use_emugl_subwindow);
     if (!emulator->ui) {
+        emulator->ui = skin_ui_create(
+                emulator->layout_file,
+                getConsoleAgents()->settings->hw()->hw_initialOrientation,
+                &my_ui_funcs, &my_ui_params, s_use_emugl_subwindow);
+    }
+    if (!emulator->ui) {
+        return;
+    }
+
+    if (isEarlyShow) {
+        dinfo("early window show request handled");
         return;
     }
 
@@ -401,6 +433,7 @@ static void emulator_window_setup(EmulatorWindow* emulator) {
     skin_winsys_set_ui_agent(emulator->uiEmuAgent);
     android_load_multi_display_config();
     skin_ui_reset_title(emulator->ui);
+    s_emulator_window_setup_finished = true;
 }
 
 static void emulator_window_fb_update(void* _emulator,
@@ -416,8 +449,8 @@ static void emulator_window_fb_update(void* _emulator,
         return;
     }
 
-    if (!emulator->ui) {
-        emulator_window_setup(emulator);
+    if (!emulator->ui || !s_emulator_window_setup_finished) {
+        emulator_window_setup(emulator, false);
     }
 
     if (!s_use_emugl_subwindow) {
@@ -429,7 +462,7 @@ static void emulator_window_fb_rotate(void* _emulator, int rotation) {
     D("%s", __FUNCTION__);
     EmulatorWindow* emulator = _emulator;
 
-    emulator_window_setup(emulator);
+    emulator_window_setup(emulator, false);
 }
 
 static void emulator_window_fb_poll(void* _emulator) {
@@ -441,6 +474,19 @@ EmulatorWindow* emulator_window_get(void) {
     // if (qemulator->uiEmuAgent.)
     UiEmuAgent* agent = qemulator->uiEmuAgent;
     return qemulator;
+}
+
+void emulator_window_ensure_created(EmulatorWindow* emulator) {
+    if (!emulator || !emulator->layout_file || emulator->opts->qt_hide_window) {
+        dwarning("skip early window creation: emulator=%p, layout_file=%p, "
+                 "qt_hide_window=%d",
+                 emulator,
+                 emulator ? emulator->layout_file : NULL,
+                 emulator ? emulator->opts->qt_hide_window : -1);
+        return;
+    }
+
+    emulator_window_setup(emulator, true);
 }
 
 static void emulator_window_framebuffer_free(void* opaque) {
@@ -661,6 +707,7 @@ int emulator_window_init(EmulatorWindow* emulator,
     AndroidHwControlFuncs funcs;
     funcs.light_brightness = emulator_window_light_brightness;
     getConsoleAgents()->hw_control->setCallbacks(emulator, &funcs);
+
     return 0;
 }
 

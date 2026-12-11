@@ -376,6 +376,7 @@ OPT_PARAM(systemui_renderer,
           "Set guest side renderer backend. Available options: skiagl, skiavk")
 CFG_PARAM(emulator_sn,  "<name>", "Specify the serial number of the emulator for adb devices display" )
 OPT_FLAG(use_debug_key, "use the debug public key for rom")
+OPT_FLAG(no_adjust_vsync, "Disable vsync adjustment")
 
 #undef CFG_FLAG
 #undef CFG_PARAM

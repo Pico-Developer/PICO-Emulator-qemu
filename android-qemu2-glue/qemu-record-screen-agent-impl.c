@@ -27,7 +27,9 @@ static const QAndroidRecordScreenAgent sQAndroidRecordScreenAgent = {
         .getRecorderState = emulator_window_recorder_state_get,
         .doSnap = android_screenShot,
         .startSharedMemoryModule = start_shared_memory_module,
-        .stopSharedMemoryModule = stop_shared_memory_module
+        .stopSharedMemoryModule = stop_shared_memory_module,
+        .stopRecordingForOwner = emulator_window_stop_recording_for_owner,
+        .setCursorImages = screen_recorder_set_cursor_images,
 };
 
 const QAndroidRecordScreenAgent* const gQAndroidRecordScreenAgent =

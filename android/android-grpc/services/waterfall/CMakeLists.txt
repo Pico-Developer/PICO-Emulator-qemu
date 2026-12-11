@@ -7,8 +7,10 @@ if(NOT WINDOWS_MSVC_X86_64)
     TARGET waterfall-service SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR}/proto
     SOURCES control_socket.proto waterfall.proto)
   # Lets distribute the proto file
-  install(FILES proto/control_socket.proto proto/waterfall.proto
-          DESTINATION lib)
+  if(OPTION_PACKAGE_PROTOCOL_FILES)
+    install(FILES proto/control_socket.proto proto/waterfall.proto
+            DESTINATION lib)
+  endif()
 endif()
 
 add_subdirectory(server)

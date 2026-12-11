@@ -1,0 +1,1332 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AEMU Test Server canonical requests",
+  "description": "Protocol v1 contract. Validate canonical requests at the root; response envelopes at #/$defs/response. Runtime capabilities and server validation remain authoritative. x-* fields describe behavior not expressible in JSON Schema.",
+  "$ref": "#/$defs/request",
+  "x-transport": {
+    "host": "127.0.0.1",
+    "defaultPort": 20178,
+    "requestCommand": 2,
+    "requestHeader": "uint32_be command + uint32_be UTF-8 payload length",
+    "responseHeader": "uint32_be UTF-8 payload length (no command)",
+    "maxRequestBytes": 65536,
+    "clientMaxResponseBytes": 4194304,
+    "protocolVersion": 1
+  },
+  "x-operations": {
+    "get_state": {"uiControl": false, "readOnly": true},
+    "get_widget": {"uiControl": false, "readOnly": true},
+    "get_graphics_level": {"uiControl": false, "readOnly": true, "capability": "advanced_settings_control_v1"},
+    "get_scene": {"uiControl": false, "readOnly": true, "capability": "scene_control_v1"},
+    "get_hmd_pose": {"uiControl": false, "readOnly": true, "capability": "hmd_pose_control_v1"},
+    "get_hand_model_visibility": {"uiControl": false, "readOnly": true, "capability": "hand_model_visibility_control_v1"},
+    "set_hand_model_visibility": {"uiControl": true, "readOnly": false, "capability": "hand_model_visibility_control_v1"},
+    "set_hmd_pose": {"uiControl": true, "readOnly": false, "capability": "hmd_pose_control_v1"},
+    "move_hmd": {"uiControl": true, "readOnly": false, "capability": "hmd_pose_control_v1"},
+    "get_hmd_action": {"uiControl": false, "readOnly": true, "capability": "hmd_pose_control_v1"},
+    "stop_hmd_action": {"uiControl": true, "readOnly": false, "capability": "hmd_pose_control_v1"},
+    "open_pane": {"uiControl": true, "readOnly": false},
+    "close_pane": {"uiControl": true, "readOnly": false},
+    "close_emulator": {"uiControl": true, "readOnly": false},
+    "click": {"uiControl": true, "readOnly": false},
+    "set_checked": {"uiControl": true, "readOnly": false},
+    "set_slider": {"uiControl": true, "readOnly": false},
+    "set_combo": {"uiControl": true, "readOnly": false},
+    "invoke_cmd": {"uiControl": true, "readOnly": false},
+    "set_scene": {"uiControl": true, "readOnly": false, "capability": "scene_control_v1"},
+    "set_graphics_level": {"uiControl": true, "readOnly": false, "capability": "advanced_settings_control_v1"},
+    "set_gaze": {"uiControl": true, "readOnly": false, "capability": "gaze_input_v1"},
+    "release_gaze": {"uiControl": true, "readOnly": false, "capability": "gaze_input_v1"},
+    "set_hand_gesture": {"uiControl": true, "readOnly": false, "capability": "spatial_hand_input_v1"},
+    "set_synthetic_hand_frame": {"uiControl": true, "readOnly": false, "capability": "spatial_hand_input_v1"},
+    "hand_timeline/create": {"uiControl": true, "readOnly": false, "capability": "spatial_hand_input_v1"},
+    "hand_timeline/append": {"uiControl": true, "readOnly": false, "capability": "spatial_hand_input_v1"},
+    "hand_timeline/commit": {"uiControl": true, "readOnly": false, "capability": "spatial_hand_input_v1"},
+    "hand_timeline/discard": {"uiControl": true, "readOnly": false, "capability": "spatial_hand_input_v1"},
+    "hand_pose/put": {"uiControl": true, "readOnly": false, "capability": "spatial_hand_input_v1"},
+    "hand_pose/get": {"uiControl": true, "readOnly": true, "capability": "spatial_hand_input_v1"},
+    "hand_pose/list": {"uiControl": true, "readOnly": true, "capability": "spatial_hand_input_v1"},
+    "hand_pose/delete": {"uiControl": true, "readOnly": false, "capability": "spatial_hand_input_v1"},
+    "inject_hand_sequence": {"uiControl": true, "readOnly": false, "capability": "spatial_hand_input_v1"},
+    "inject_hand_trajectory": {"uiControl": true, "readOnly": false, "capability": "spatial_hand_input_v1"},
+    "get_hand_action": {"uiControl": true, "readOnly": true, "capability": "spatial_hand_input_v1"},
+    "stop_hand_action": {"uiControl": true, "readOnly": false, "capability": "hand_action_stop_v1"},
+    "get_hand_catalog": {"uiControl": false, "readOnly": true},
+    "project_hand_pose": {"uiControl": false, "readOnly": true},
+    "run_hand_action": {"uiControl": true, "readOnly": false, "capability": "spatial_hand_input_v1"},
+    "set_interaction_mode": {"uiControl": true, "readOnly": false, "capability": "interaction_mode_control_v1"},
+    "inject_guest_tap": {"uiControl": true, "readOnly": false, "capability": "guest_pointer_tap_v1"},
+    "inject_guest_drag": {"uiControl": true, "readOnly": false, "capability": "guest_pointer_drag_v1"},
+    "get_input_action": {"uiControl": true, "readOnly": true},
+    "run_probe": {"uiControl": true, "readOnly": false}
+  },
+  "x-operationAliases": {
+    "get_status": "get_state",
+    "query": "get_widget",
+    "set_value": "set_slider",
+    "set_current_index": "set_combo"
+  },
+  "x-probes": {
+    "language_state_v1": {"sample": {"readOnly": true}},
+    "audio_output_metrics_v1": {
+      "start": {"readOnly": false},
+      "status": {"readOnly": true},
+      "stop": {"readOnly": false}
+    },
+    "guest_audio_config_ack_v1": {"sample": {"readOnly": false}}
+  },
+  "x-capabilities": {
+    "recording_info_v1": false,
+    "immersive_test_mode_v1": false,
+    "input_result_v1": false,
+    "scene_control_v1": true,
+    "advanced_settings_control_v1": true,
+    "interaction_mode_control_v1": true,
+    "hmd_pose_control_v1": true,
+    "hand_model_visibility_control_v1": "dynamic",
+    "guest_pointer_drag_v1": true,
+    "guest_pointer_tap_v1": true,
+    "audio_output_metrics_v1": true,
+    "guest_audio_config_ack_v1": true,
+    "camera_frame_marker_v1": false,
+    "camera_record_marker_v1": false,
+    "language_state_v1": "dynamic",
+    "safe_process_identity_v1": false,
+    "frame_health_probe_v1": false,
+    "spatial_hand_input_v1": "dynamic",
+    "hand_joint_keyframes_v1": "dynamic",
+    "hand_root_transform_v1": "dynamic",
+    "hand_playback_rate_v1": "dynamic",
+    "hand_pose_reference_v1": "dynamic",
+    "hand_pose_preview_v1": "dynamic",
+    "hand_bimanual_pose_v1": "dynamic",
+    "hand_skeleton_constraint_v1": "dynamic",
+    "hand_plan_checks_v1": "dynamic",
+    "hand_send_diagnostics_v1": "dynamic",
+    "hand_action_stop_v1": "dynamic",
+    "gaze_input_v1": "dynamic",
+    "vst_control_v1": false
+  },
+  "x-gazeInput": {
+    "capability": "gaze_input_v1",
+    "defaultDepthMeters": 2.0,
+    "minDepthMeters": 0.05,
+    "maxDepthMeters": 10.0,
+    "defaultLeaseMs": 2000,
+    "minLeaseMs": 100,
+    "maxLeaseMs": 10000,
+    "maxKeyframes": 128,
+    "frameIntervalMs": 33,
+    "guestPipe": "emueyetrack",
+    "interpolation": "linear",
+    "followTargets": ["index_tip"],
+    "followTrackCount": 1,
+    "followDispatch": "generated_index_tip_before_same_hand_frame",
+    "sequenceOrder": "gaze_before_hands",
+    "sequenceEnd": "restore_after_hand_release",
+    "standaloneGazeOnHandSequence": "adopt_fixed_target_until_sequence_end",
+    "requiresRuntimeGuestHandtracking": false,
+    "disconnectCancels": false,
+    "guestResultAvailable": false
+  },
+  "x-syntheticHandInput": {
+    "frameIntervalMs": 33,
+    "releaseFrames": 2,
+    "defaultLeaseMs": 2000,
+    "minLeaseMs": 100,
+    "maxLeaseMs": 10000,
+    "defaultDepthMeters": 0.5,
+    "minDepthMeters": 0.05,
+    "maxDepthMeters": 2.0,
+    "sequenceMinDurationMs": 60,
+    "sequenceMaxDurationMs": 30000,
+    "sequenceMaxKeyframes": 128,
+    "sequenceMaxTracks": 2,
+    "sequenceHistoryCapacity": 16,
+    "positionInterpolation": "linear",
+    "gestureInterpolation": "step",
+    "trajectoryPresets": ["line", "circle", "spiral", "push_pull", "two_hand_scale"],
+    "trajectoryDefaultDurationMs": 1000,
+    "curveSegmentsPerTurn": 24,
+    "trajectoryMaxTurns": 8,
+    "pushPullMaxCycles": 8,
+    "frameFormat": "HandFrameWire",
+    "guestPipe": "handstrack",
+    "requiresRuntimeGuestHandtracking": false
+  },
+  "x-handJoints": {
+    "capability": "hand_joint_keyframes_v1",
+    "space": "anchor_local",
+    "positionUnit": "meters",
+    "positionLimitMeters": 2.0,
+    "rotationOrder": ["x", "y", "z", "w"],
+    "minQuaternionNorm": 0.000001,
+    "normalizeRotations": true,
+    "positionInterpolation": "linear",
+    "rotationInterpolation": "shortest_path_slerp",
+    "allKeyframesRequired": true,
+    "mirrorLeftHand": false,
+    "jointOrder": [
+      "palm", "wrist",
+      "thumb_metacarpal", "thumb_proximal", "thumb_distal", "thumb_tip",
+      "index_metacarpal", "index_proximal", "index_intermediate", "index_distal", "index_tip",
+      "middle_metacarpal", "middle_proximal", "middle_intermediate", "middle_distal", "middle_tip",
+      "ring_metacarpal", "ring_proximal", "ring_intermediate", "ring_distal", "ring_tip",
+      "little_metacarpal", "little_proximal", "little_intermediate", "little_distal", "little_tip"
+    ]
+  },
+  "x-handAction": {
+    "activeStates": ["running", "releasing"],
+    "terminalStates": ["completed", "failed"],
+    "dispatchScope": "host",
+    "guestResultAvailable": false,
+    "cancelSupported": true,
+    "stopOperation": "stop_hand_action",
+    "stopTerminalState": "failed",
+    "diagnosticCapacity": 128,
+    "disconnectCancels": false
+  },
+  "x-handAuthoring": {
+    "timelineMaxSessions": 16,
+    "timelineCacheMaxKeyframes": 8192,
+    "timelineMaxKeyframesPerHand": 1024,
+    "timelineMaxTotalKeyframes": 2048,
+    "timelineAppendMaxKeyframesPerHand": 64,
+    "timelineIdleTtlMs": 600000,
+    "poseMaxEntries": 128,
+    "poseIdleTtlMs": 1800000,
+    "purgeIntervalMs": 10000,
+    "previewMaxSamples": 16,
+    "previewMaxExtraPoints": 32,
+    "previewMaxResponseBytes": 1048576,
+    "checkMaxSamples": 8192,
+    "checkMaxIssues": 128,
+    "dryRunConsumesTimeline": false,
+    "previewRenewsCache": false,
+    "legacyAnchorLocalProjection": "world positions without HMD or anchor composition"
+  },
+  "x-hmdAction": {
+    "stateField": "stage",
+    "historyCapacity": 16,
+    "activeStates": ["running"],
+    "successStates": ["completed", "stopped"],
+    "terminalStates": ["completed", "stopped", "failed"],
+    "minQuaternionNormExclusive": 0.000001,
+    "space": ["local", "tracking"],
+    "rotationOrder": "Y * X * Z; rotationDegrees = [pitch,yaw,roll]",
+    "localComposition": "qTarget = qStart * qDelta; translation uses qStart",
+    "trackingComposition": "qTarget = qDelta * qStart",
+    "guestResultAvailable": false,
+    "disconnectCancels": false,
+    "submittedScope": "local emusixdof pipe entry; no Android acknowledgement",
+    "poseVersionScope": "SHA-256 of positionMeters and rotation JSON; content identity only"
+  },
+  "x-inputAction": {
+    "historyCapacity": 16,
+    "activeStates": ["aiming", "aimed", "pressed", "dragging", "holding_after_move"],
+    "terminalStates": ["completed", "failed"],
+    "dispatchScope": "host",
+    "guestResultAvailable": false,
+    "cancelSupported": false,
+    "disconnectCancels": false,
+    "dragFrameTargetMs": 16
+  },
+  "x-sourceConstants": {
+    "kProtocolVersion": 1,
+    "kGuestStateProbeTimeoutMs": 3000,
+    "kGuestTapAimIntervalMs": 15,
+    "kGuestTapDefaultHoldMs": 80,
+    "kGuestTapMinHoldMs": 60,
+    "kGuestTapMaxHoldMs": 2000,
+    "kGuestTapHistoryCapacity": 16,
+    "kGuestDragFrameIntervalMs": 16,
+    "kGuestDragMinDurationMs": 60,
+    "kGuestDragMaxDurationMs": 10000,
+    "kGuestDragMaxPoints": 64,
+    "kSyntheticHandSequenceMinDurationMs": 60,
+    "kSyntheticHandSequenceMaxDurationMs": 30000,
+    "kSyntheticHandSequenceMaxKeyframes": 128,
+    "kSyntheticHandSequenceMaxTracks": 2,
+    "kSyntheticHandTrajectoryDefaultDurationMs": 1000,
+    "kSyntheticHandCurveSegmentsPerTurn": 24,
+    "kSyntheticHandTrajectoryMaxTurns": 8,
+    "kSyntheticHandPushPullMaxCycles": 8,
+    "kAudioCaptureDefaultTimeoutMs": 5000,
+    "kAudioCaptureMinTimeoutMs": 100,
+    "kAudioCaptureMaxTimeoutMs": 30000,
+    "kAudioOutputSampleRate": 48000,
+    "kAudioOutputBits": 16,
+    "kAudioOutputChannels": 2
+  },
+  "$defs": {
+    "requestId": {"type": "string", "minLength": 1, "maxLength": 128},
+    "actionId": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
+    "coordinate": {"type": "number", "minimum": 0, "maximum": 1},
+    "hold": {"type": "integer", "minimum": 60, "maximum": 2000, "default": 80},
+    "target": {"type": "string", "minLength": 1},
+    "source": {"enum": ["controller", "eye_hand"]},
+    "hand": {"enum": ["left", "right"]},
+    "handGesture": {"enum": ["open", "pinch", "release"]},
+    "activeHandGesture": {"enum": ["open", "pinch"]},
+    "handDepth": {"type": "number", "minimum": 0.05, "maximum": 2.0},
+    "trajectoryDuration": {"type": "integer", "minimum": 60, "maximum": 30000, "default": 1000},
+    "trajectoryPoint": {
+      "type": "object", "additionalProperties": false,
+      "required": ["x", "y", "depthMeters"],
+      "properties": {
+        "x": {"$ref": "#/$defs/coordinate"},
+        "y": {"$ref": "#/$defs/coordinate"},
+        "depthMeters": {"$ref": "#/$defs/handDepth"}
+      }
+    },
+    "trajectoryCenter": {
+      "type": "object", "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": {"$ref": "#/$defs/coordinate"},
+        "y": {"$ref": "#/$defs/coordinate"}
+      }
+    },
+    "scene": {"enum": ["bedroom_day", "bedroom_night", "livingroom_day", "livingroom_night", "museum_day", "museum_night", "custom"]},
+    "point": {
+      "type": "object", "additionalProperties": false,
+      "required": ["x", "y", "atMs"],
+      "properties": {
+        "x": {"$ref": "#/$defs/coordinate"}, "y": {"$ref": "#/$defs/coordinate"},
+        "atMs": {"type": "integer", "minimum": 0, "maximum": 10000}
+      }
+    },
+    "request": {
+      "type": "object",
+      "required": ["version", "requestId", "op"],
+      "oneOf": [
+        {"$ref": "#/$defs/stateRequest"}, {"$ref": "#/$defs/widgetRequest"},
+        {"$ref": "#/$defs/graphicsLevelStateRequest"},
+        {"$ref": "#/$defs/sceneStateRequest"},
+        {"$ref": "#/$defs/hmdPoseRequest"},
+        {"$ref": "#/$defs/handModelVisibilityRequest"},
+        {"$ref": "#/$defs/setHandModelVisibilityRequest"},
+        {"$ref": "#/$defs/setHmdPoseRequest"},
+        {"$ref": "#/$defs/moveHmdRequest"},
+        {"$ref": "#/$defs/hmdActionRequest"},
+        {"$ref": "#/$defs/stopHmdActionRequest"},
+        {"$ref": "#/$defs/openPaneRequest"}, {"$ref": "#/$defs/closePaneRequest"},
+        {"$ref": "#/$defs/closeRequest"}, {"$ref": "#/$defs/clickRequest"},
+        {"$ref": "#/$defs/checkedRequest"}, {"$ref": "#/$defs/sliderRequest"},
+        {"$ref": "#/$defs/comboRequest"}, {"$ref": "#/$defs/commandRequest"},
+        {"$ref": "#/$defs/sceneRequest"}, {"$ref": "#/$defs/graphicsLevelRequest"},
+        {"$ref": "#/$defs/handGestureRequest"},
+        {"$ref": "#/$defs/syntheticHandFrameRequest"},
+        {"$ref": "#/$defs/handTimelineCreateRequest"},
+        {"$ref": "#/$defs/handTimelineAppendRequest"},
+        {"$ref": "#/$defs/handTimelineCommitRequest"},
+        {"$ref": "#/$defs/handTimelineDiscardRequest"},
+        {"$ref": "#/$defs/handPosePutRequest"},
+        {"$ref": "#/$defs/handPoseGetRequest"},
+        {"$ref": "#/$defs/handPoseListRequest"},
+        {"$ref": "#/$defs/handPoseDeleteRequest"},
+        {"$ref": "#/$defs/gazeRequest"}, {"$ref": "#/$defs/releaseGazeRequest"},
+        {"$ref": "#/$defs/handSequenceRequest"}, {"$ref": "#/$defs/handTrajectoryRequest"},
+        {"$ref": "#/$defs/handActionRequest"}, {"$ref": "#/$defs/handCatalogRequest"},
+        {"$ref": "#/$defs/stopHandActionRequest"},
+        {"$ref": "#/$defs/projectHandPoseRequest"},
+        {"$ref": "#/$defs/handActionFacadeRequest"},
+        {"$ref": "#/$defs/modeRequest"}, {"$ref": "#/$defs/tapRequest"},
+        {"$ref": "#/$defs/dragRequest"}, {"$ref": "#/$defs/actionRequest"},
+        {"$ref": "#/$defs/probeRequest"}
+      ]
+    },
+    "stateRequest": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "get_state"}
+      }
+    },
+    "hmdPoseRequest": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "get_hmd_pose"}
+      }
+    },
+    "handModelVisibilityRequest": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "get_hand_model_visibility"}
+      }
+    },
+    "setHandModelVisibilityRequest": {
+      "type": "object", "additionalProperties": false, "required": ["mode"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "set_hand_model_visibility"},
+        "mode": {"enum": ["auto", "show", "hide"]}
+      }
+    },
+    "hmdPosition": {
+      "type": "array", "minItems": 3, "maxItems": 3,
+      "items": {"type": "number", "minimum": -100, "maximum": 100}
+    },
+    "hmdRotation": {
+      "type": "array", "minItems": 4, "maxItems": 4,
+      "items": {"type": "number", "minimum": -1.7976931348623157e308, "maximum": 1.7976931348623157e308},
+      "description": "Finite xyzw quaternion, norm > 1e-6; server normalizes."
+    },
+    "setHmdPoseRequest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["positionMeters", "rotation"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "set_hmd_pose"},
+        "positionMeters": {"$ref": "#/$defs/hmdPosition"},
+        "rotation": {"$ref": "#/$defs/hmdRotation"}
+      }
+    },
+    "moveHmdRequest": {
+      "type": "object", "additionalProperties": false,
+      "oneOf": [
+        {"required": ["translationMeters"], "properties": {"rotationDegrees": false}},
+        {"required": ["rotationDegrees"], "properties": {"translationMeters": false}},
+        {"required": ["translationMeters", "rotationDegrees"]}
+      ],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "move_hmd"},
+        "translationMeters": {
+          "type": "array", "minItems": 3, "maxItems": 3,
+          "items": {"type": "number", "minimum": -10, "maximum": 10}
+        },
+        "rotationDegrees": {
+          "type": "array", "minItems": 3, "maxItems": 3,
+          "items": {"type": "number", "minimum": -180, "maximum": 180}
+        },
+        "space": {"type": "string", "enum": ["local", "tracking"], "default": "local"},
+        "durationMs": {"type": "integer", "minimum": 100, "maximum": 30000, "default": 400},
+        "easing": {"type": "string", "enum": ["linear", "smoothstep"], "default": "smoothstep"}
+      }
+    },
+    "hmdActionRequest": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "get_hmd_action"},
+        "actionId": {"$ref": "#/$defs/actionId"}
+      }
+    },
+    "stopHmdActionRequest": {
+      "type": "object", "additionalProperties": false, "required": ["actionId"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "stop_hmd_action"},
+        "actionId": {"$ref": "#/$defs/actionId"}
+      }
+    },
+    "widgetRequest": {
+      "type": "object", "additionalProperties": false, "required": ["target"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "get_widget"}, "target": {"$ref": "#/$defs/target"},
+        "scopeObjectName": {"type": "string"}, "className": {"type": "string"}
+      }
+    },
+    "graphicsLevelStateRequest": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "get_graphics_level"}
+      }
+    },
+    "sceneStateRequest": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "get_scene"}
+      }
+    },
+    "openPaneRequest": {
+      "type": "object", "additionalProperties": false, "required": ["pane"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "open_pane"},
+        "pane": {"enum": ["scene", "advanced", "debugging", "debug", "experimental", "battery", "record", "recording", "bugreport", "camera"]}
+      }
+    },
+    "closePaneRequest": {
+      "type": "object", "additionalProperties": false, "required": ["pane"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "close_pane"}, "pane": {"const": "camera"}
+      }
+    },
+    "closeRequest": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "close_emulator"}
+      }
+    },
+    "clickRequest": {
+      "type": "object", "additionalProperties": false, "required": ["target"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "click"}, "target": {"$ref": "#/$defs/target"},
+        "scopeObjectName": {"type": "string"}, "className": {"type": "string"}
+      }
+    },
+    "checkedRequest": {
+      "type": "object", "additionalProperties": false, "required": ["target", "checked"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "set_checked"}, "target": {"$ref": "#/$defs/target"},
+        "scopeObjectName": {"type": "string"}, "className": {"type": "string"},
+        "checked": {"type": "boolean"}
+      }
+    },
+    "sliderRequest": {
+      "type": "object", "additionalProperties": false, "required": ["target", "value"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "set_slider"}, "target": {"$ref": "#/$defs/target"},
+        "scopeObjectName": {"type": "string"}, "className": {"type": "string"},
+        "value": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}
+      }
+    },
+    "comboRequest": {
+      "type": "object", "additionalProperties": false, "required": ["target"],
+      "oneOf": [{"required": ["index"]}, {"required": ["text"]}],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "set_combo"}, "target": {"$ref": "#/$defs/target"},
+        "scopeObjectName": {"type": "string"}, "className": {"type": "string"},
+        "index": {"type": "integer", "minimum": 0, "maximum": 2147483647},
+        "text": {"type": "string"}
+      }
+    },
+    "commandRequest": {
+      "type": "object", "additionalProperties": false, "required": ["cmd"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "invoke_cmd"},
+        "cmd": {"enum": ["TOOL_SCREENSHOT", "TOOL_RECORD_SCREEN", "TOOL_STOP_RECORD", "TOOL_GET_RECORDING_STATE", "TOOL_HOME", "TOOL_CONTROLLER", "TOOL_KEYBOARD"]},
+        "extra": {}
+      },
+      "oneOf": [
+        {"properties": {
+          "cmd": {"const": "TOOL_SCREENSHOT"},
+          "extra": {
+            "oneOf": [
+              {
+                "type": "string",
+                "description": "Absolute host PNG file path ending in lowercase .png. Parent directory must exist and be writable. Omit or pass an empty string to use the default screenshot path."
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "filePath": {"type": "string", "description": "Optional absolute host lowercase .png path."},
+                  "force16By9": {"type": "boolean", "description": "Optional one-shot 16:9 override. It does not change the shared capture setting."}
+                }
+              }
+            ]
+          }
+        }},
+        {"properties": {
+          "cmd": {"const": "TOOL_RECORD_SCREEN"},
+          "extra": {
+            "oneOf": [
+              {"type": "string", "description": "Absolute host lowercase .mp4 path. Omit or pass an empty string to use the recording save directory."},
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "filePath": {"type": "string", "description": "Optional absolute host lowercase .mp4 path."},
+                  "force16By9": {"type": "boolean", "description": "Optional 16:9 setting. An accepted start updates the shared capture setting."},
+                  "captureCursor": {"type": "boolean", "description": "Optional mouse cursor setting. An accepted start updates the shared recording setting."}
+                }
+              }
+            ]
+          }
+        }},
+        {"properties": {
+          "cmd": {"const": "TOOL_STOP_RECORD"}
+        }},
+        {"properties": {"cmd": {"const": "TOOL_GET_RECORDING_STATE"}}},
+        {"required": ["extra"], "properties": {
+          "cmd": {"enum": ["TOOL_HOME", "TOOL_CONTROLLER", "TOOL_KEYBOARD"]},
+          "extra": {"enum": ["On", "Off"]}
+        }}
+      ]
+    },
+    "sceneRequest": {
+      "type": "object", "additionalProperties": false, "required": ["scene"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "set_scene"}, "scene": {"$ref": "#/$defs/scene"},
+        "imagePath": {"type": "string", "minLength": 1}
+      },
+      "oneOf": [
+        {
+          "type": "object", "additionalProperties": false, "required": ["scene"],
+          "properties": {
+            "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+            "op": {"const": "set_scene"},
+            "scene": {"enum": ["bedroom_day", "bedroom_night", "livingroom_day", "livingroom_night", "museum_day", "museum_night"]}
+          }
+        },
+        {
+          "type": "object", "additionalProperties": false,
+          "required": ["imagePath"],
+          "properties": {
+            "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+            "op": {"const": "set_scene"}, "scene": {"const": "custom"},
+            "imagePath": {"type": "string", "minLength": 1}
+          }
+        }
+      ]
+    },
+    "graphicsLevelRequest": {
+      "type": "object", "additionalProperties": false, "required": ["level"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "set_graphics_level"},
+        "level": {"enum": ["low", "medium", "high"]}
+      }
+    },
+    "handGestureRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hand", "gesture"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "set_hand_gesture"},
+        "hand": {"$ref": "#/$defs/hand"},
+        "gesture": {"$ref": "#/$defs/handGesture"},
+        "coordinateSpace": {"const": "normalized", "default": "normalized"},
+        "x": {"$ref": "#/$defs/coordinate", "default": 0.5},
+        "y": {"$ref": "#/$defs/coordinate", "default": 0.5},
+        "depthMeters": {"$ref": "#/$defs/handDepth", "default": 0.5},
+        "leaseMs": {"type": "integer", "minimum": 100, "maximum": 10000, "default": 2000}
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "gesture": {"enum": ["open", "pinch"]}
+          }
+        },
+        {
+          "properties": {
+            "gesture": {"const": "release"},
+            "coordinateSpace": false,
+            "x": false,
+            "y": false,
+            "depthMeters": false,
+            "leaseMs": false
+          }
+        }
+      ]
+    },
+    "syntheticHandFrameRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        {"required": ["hand", "joints"], "properties": {"poseId": false, "hands": false, "recordDiagnostics": false}},
+        {"required": ["hand", "poseId"], "properties": {"joints": false, "hands": false, "recordDiagnostics": false}},
+        {"required": ["hands"], "properties": {"hand": false, "joints": false, "poseId": false,
+          "gesture": false, "x": false, "y": false, "depthMeters": false, "rootTransform": false}}
+      ],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "set_synthetic_hand_frame"},
+        "hands": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"$ref": "#/$defs/heldHandPose"}},
+        "recordDiagnostics": {"type": "boolean", "default": false},
+        "rootTransform": {"$ref": "#/$defs/handRootTransform"},
+        "hand": {"$ref": "#/$defs/hand"},
+        "gesture": {"enum": ["open", "pinch"], "default": "pinch", "description": "Auxiliary interaction semantic only. The supplied joints/pose fully define the rendered pose."},
+        "coordinateSpace": {"const": "normalized", "default": "normalized"},
+        "x": {"$ref": "#/$defs/coordinate", "default": 0.5},
+        "y": {"$ref": "#/$defs/coordinate", "default": 0.5},
+        "depthMeters": {"$ref": "#/$defs/handDepth", "default": 0.5},
+        "leaseMs": {"type": "integer", "minimum": 100, "maximum": 10000, "default": 2000, "description": "Host keeps re-sending this static frame for the lease; a same-hand call replaces it and refreshes the lease; let it expire or call set_hand_gesture gesture=release to clear."},
+        "joints": {"$ref": "#/$defs/handJoints"},
+        "poseId": {"type": "string", "minLength": 1, "maxLength": 128, "description": "A pose previously stored via hand_pose/put; alternative to inline joints."}
+      }
+    },
+    "handTimelineCreateRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "hand_timeline/create"},
+        "playbackRate": {"type": "number", "minimum": 0.1, "maximum": 4.0, "default": 1.0}
+      }
+    },
+    "handTimelineChunkTrack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hand", "keyframes"],
+      "properties": {
+        "hand": {"$ref": "#/$defs/hand"},
+        "skeletonConstraint": {"$ref": "#/$defs/handSkeletonConstraint"},
+        "keyframes": {
+          "type": "array", "minItems": 1, "maxItems": 64,
+          "items": {"$ref": "#/$defs/handKeyframe"},
+          "description": "An ordered chunk of one hand's keyframes. atMs are absolute on the merged timeline and must increase strictly across chunks; the first chunk for a hand starts at 0 with open/pinch and the committed timeline ends with release."
+        }
+      }
+    },
+    "handTimelineAppendRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "timelineId", "tracks"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "hand_timeline/append"},
+        "timelineId": {"type": "string", "minLength": 1},
+        "tracks": {"type": "array", "minItems": 1, "maxItems": 2, "items": {"$ref": "#/$defs/handTimelineChunkTrack"}}
+      }
+    },
+    "handTimelineCommitRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "timelineId"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "hand_timeline/commit"},
+        "dryRun": {"type": "boolean", "default": false},
+        "checks": {"$ref": "#/$defs/handPlanChecks"},
+        "context": {"$ref": "#/$defs/handProjectionContext"},
+        "recordDiagnostics": {"type": "boolean", "default": false},
+        "timelineId": {"type": "string", "minLength": 1},
+        "playbackRate": {"type": "number", "minimum": 0.1, "maximum": 4.0, "default": 1.0, "description": "Overrides the rate supplied at create for the single committed sequence action."}
+      }
+    },
+    "handTimelineDiscardRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "timelineId"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "hand_timeline/discard"},
+        "timelineId": {"type": "string"}
+      }
+    },
+    "handPosePutRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "joints"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "hand_pose/put"},
+        "poseId": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Stable caller-chosen id. Re-put replaces. Omit to derive a content-hash id from the 26 joints."},
+        "hand": {"$ref": "#/$defs/hand"},
+        "joints": {"$ref": "#/$defs/handJoints"}
+      }
+    },
+    "handPoseGetRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "poseId"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "hand_pose/get"},
+        "poseId": {"type": "string", "minLength": 1, "maxLength": 128}
+      }
+    },
+    "handPoseListRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "hand_pose/list"}
+      }
+    },
+    "handPoseDeleteRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "poseId"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "hand_pose/delete"},
+        "poseId": {"type": "string", "minLength": 1, "maxLength": 128}
+      }
+    },
+    "gazeDepth": {"type": "number", "minimum": 0.05, "maximum": 10.0},
+    "gazeRequest": {
+      "type": "object", "additionalProperties": false, "required": ["x", "y"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "set_gaze"},
+        "coordinateSpace": {"const": "normalized", "default": "normalized"},
+        "x": {"$ref": "#/$defs/coordinate"},
+        "y": {"$ref": "#/$defs/coordinate"},
+        "depthMeters": {"$ref": "#/$defs/gazeDepth", "default": 2.0},
+        "leaseMs": {"type": "integer", "minimum": 100, "maximum": 10000, "default": 2000}
+      }
+    },
+    "releaseGazeRequest": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "release_gaze"}
+      }
+    },
+    "gazeKeyframe": {
+      "type": "object", "additionalProperties": false,
+      "required": ["atMs", "x", "y", "depthMeters"],
+      "properties": {
+        "atMs": {"type": "integer", "minimum": 0, "maximum": 30000},
+        "x": {"$ref": "#/$defs/coordinate"},
+        "y": {"$ref": "#/$defs/coordinate"},
+        "depthMeters": {"$ref": "#/$defs/gazeDepth"}
+      }
+    },
+    "gazeTrack": {
+      "type": "object", "additionalProperties": false, "required": ["keyframes"],
+      "properties": {
+        "keyframes": {
+          "type": "array", "minItems": 1, "maxItems": 128,
+          "items": {"$ref": "#/$defs/gazeKeyframe"},
+          "description": "Starts at atMs=0, increases strictly, ends no later than the longest hand track. One frame holds a fixed target. The final gaze is held through hand release."
+        }
+      }
+    },
+    "gazeFollow": {"enum": ["index_tip"]},
+    "handJointPose": {
+      "type": "object", "additionalProperties": false,
+      "required": ["position", "rotation"],
+      "properties": {
+        "position": {
+          "type": "array", "minItems": 3, "maxItems": 3,
+          "items": {"type": "number", "minimum": -2.0, "maximum": 2.0}
+        },
+        "rotation": {
+          "type": "array", "minItems": 4, "maxItems": 4,
+          "items": {"type": "number", "minimum": -1.0, "maximum": 1.0},
+          "description": "Quaternion x,y,z,w; norm >= 1e-6. Normalized by the server."
+        }
+      }
+    },
+    "handJoints": {
+      "type": "array", "minItems": 26, "maxItems": 26,
+      "items": {"$ref": "#/$defs/handJointPose"},
+      "description": "OpenXR order, anchor-local meters and quaternions. All 26 joints are absolute within the common anchor frame, not parent-relative. Must be supplied on every keyframe of a custom track."
+    },
+    "handKeyframe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["atMs", "x", "y", "depthMeters"],
+      "oneOf": [
+        {"required": ["joints"], "properties": {"poseId": false}},
+        {"required": ["poseId"], "properties": {"joints": false}},
+        {"properties": {"joints": false, "poseId": false, "rootTransform": false}}
+      ],
+      "properties": {
+        "atMs": {"type": "integer", "minimum": 0, "maximum": 30000},
+        "x": {"$ref": "#/$defs/coordinate"},
+        "y": {"$ref": "#/$defs/coordinate"},
+        "depthMeters": {"$ref": "#/$defs/handDepth"},
+        "gesture": {"$ref": "#/$defs/handGesture"},
+        "rootTransform": {"$ref": "#/$defs/handRootTransform"},
+        "joints": {"$ref": "#/$defs/handJoints"},
+        "poseId": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Reference to a pose previously stored via hand_pose/put. Mutually exclusive with inline joints; resolved server-side to the same 26-joint frame on every keyframe that uses it."}
+      }
+    },
+    "handTrack": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["hand", "keyframes"],
+      "properties": {
+        "hand": {"$ref": "#/$defs/hand"},
+        "skeletonConstraint": {"$ref": "#/$defs/handSkeletonConstraint"},
+        "keyframes": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 128,
+          "items": {"$ref": "#/$defs/handKeyframe"},
+          "description": "atMs starts at 0, increases strictly, and ends within [60,30000]. The first keyframe explicitly uses open or pinch; the final keyframe explicitly uses release. Omitted intermediate gestures inherit the preceding keyframe.",
+          "x-firstAtMs": 0,
+          "x-strictlyIncreasingAtMs": true,
+          "x-minDurationMs": 60,
+          "x-firstGesture": ["open", "pinch"],
+          "x-finalGesture": "release"
+        }
+      }
+    },
+    "handSequenceRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tracks"],
+      "properties": {
+        "version": {"const": 1},
+        "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "inject_hand_sequence"},
+        "recordDiagnostics": {"type": "boolean", "default": false},
+        "coordinateSpace": {"const": "normalized", "default": "normalized"},
+        "playbackRate": {"type": "number", "minimum": 0.1, "maximum": 4.0, "default": 1.0, "description": "Scales keyframe timeline progression against host wall clock. 1.0 is real-time; values below 1 produce deterministic slow motion for inspecting fast beats, values above 1 fast-forward. Frame delivery stays at the ~33ms synthetic frame timer."},
+        "gaze": {"$ref": "#/$defs/gazeTrack"},
+        "gazeFollow": {"$ref": "#/$defs/gazeFollow"},
+        "tracks": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 2,
+          "items": {"$ref": "#/$defs/handTrack"},
+          "description": "Track hand values must be unique.",
+          "x-uniqueHand": true
+        }
+      },
+      "oneOf": [
+        {"required": ["gaze"], "properties": {"gazeFollow": false}},
+        {
+          "required": ["gazeFollow"],
+          "properties": {
+            "gaze": false,
+            "tracks": {"maxItems": 1}
+          }
+        },
+        {"properties": {"gaze": false, "gazeFollow": false}}
+      ]
+    },
+    "lineTrajectory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "hand", "start", "end"],
+      "properties": {
+        "type": {"const": "line"},
+        "hand": {"$ref": "#/$defs/hand"},
+        "gesture": {"$ref": "#/$defs/activeHandGesture", "default": "pinch"},
+        "durationMs": {"$ref": "#/$defs/trajectoryDuration"},
+        "start": {"$ref": "#/$defs/trajectoryPoint"},
+        "end": {"$ref": "#/$defs/trajectoryPoint"}
+      }
+    },
+    "circleTrajectory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "hand", "center", "radius", "depthMeters"],
+      "properties": {
+        "type": {"const": "circle"},
+        "hand": {"$ref": "#/$defs/hand"},
+        "gesture": {"$ref": "#/$defs/activeHandGesture", "default": "pinch"},
+        "durationMs": {"$ref": "#/$defs/trajectoryDuration"},
+        "center": {"$ref": "#/$defs/trajectoryCenter"},
+        "radius": {"type": "number", "minimum": 0.001, "maximum": 0.5},
+        "depthMeters": {"$ref": "#/$defs/handDepth"},
+        "turns": {"type": "integer", "minimum": 1, "maximum": 8, "default": 1},
+        "startAngleDegrees": {"type": "number", "minimum": 0, "maximum": 360, "default": 0},
+        "clockwise": {"type": "boolean", "default": true}
+      }
+    },
+    "spiralTrajectory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "hand", "center", "startRadius", "endRadius", "startDepthMeters", "endDepthMeters"],
+      "properties": {
+        "type": {"const": "spiral"},
+        "hand": {"$ref": "#/$defs/hand"},
+        "gesture": {"$ref": "#/$defs/activeHandGesture", "default": "pinch"},
+        "durationMs": {"$ref": "#/$defs/trajectoryDuration"},
+        "center": {"$ref": "#/$defs/trajectoryCenter"},
+        "startRadius": {"type": "number", "minimum": 0, "maximum": 0.5},
+        "endRadius": {"type": "number", "minimum": 0, "maximum": 0.5},
+        "startDepthMeters": {"$ref": "#/$defs/handDepth"},
+        "endDepthMeters": {"$ref": "#/$defs/handDepth"},
+        "turns": {"type": "number", "minimum": 0.25, "maximum": 8, "default": 1},
+        "startAngleDegrees": {"type": "number", "minimum": 0, "maximum": 360, "default": 0},
+        "clockwise": {"type": "boolean", "default": true}
+      }
+    },
+    "pushPullTrajectory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "hand", "x", "y", "nearDepthMeters", "farDepthMeters"],
+      "properties": {
+        "type": {"const": "push_pull"},
+        "hand": {"$ref": "#/$defs/hand"},
+        "gesture": {"$ref": "#/$defs/activeHandGesture", "default": "pinch"},
+        "durationMs": {"$ref": "#/$defs/trajectoryDuration"},
+        "x": {"$ref": "#/$defs/coordinate"},
+        "y": {"$ref": "#/$defs/coordinate"},
+        "nearDepthMeters": {"$ref": "#/$defs/handDepth"},
+        "farDepthMeters": {"$ref": "#/$defs/handDepth"},
+        "cycles": {"type": "integer", "minimum": 1, "maximum": 8, "default": 1},
+        "startAt": {"enum": ["near", "far"], "default": "far"}
+      },
+      "description": "nearDepthMeters must be less than farDepthMeters."
+    },
+    "twoHandScaleTrajectory": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "center", "startSpan", "endSpan"],
+      "properties": {
+        "type": {"const": "two_hand_scale"},
+        "durationMs": {"$ref": "#/$defs/trajectoryDuration"},
+        "center": {"$ref": "#/$defs/trajectoryCenter"},
+        "startSpan": {"type": "number", "minimum": 0.01, "maximum": 1},
+        "endSpan": {"type": "number", "minimum": 0.01, "maximum": 1},
+        "angleDegrees": {"type": "number", "minimum": 0, "maximum": 360, "default": 0},
+        "startDepthMeters": {"$ref": "#/$defs/handDepth", "default": 0.5},
+        "endDepthMeters": {"$ref": "#/$defs/handDepth", "default": 0.5}
+      },
+      "description": "startSpan and endSpan must differ; both generated hand positions must remain in [0,1]."
+    },
+    "handTrajectory": {
+      "oneOf": [
+        {"$ref": "#/$defs/lineTrajectory"},
+        {"$ref": "#/$defs/circleTrajectory"},
+        {"$ref": "#/$defs/spiralTrajectory"},
+        {"$ref": "#/$defs/pushPullTrajectory"},
+        {"$ref": "#/$defs/twoHandScaleTrajectory"}
+      ]
+    },
+    "handTrajectoryRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trajectory"],
+      "properties": {
+        "version": {"const": 1},
+        "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "inject_hand_trajectory"},
+        "recordDiagnostics": {"type": "boolean", "default": false},
+        "coordinateSpace": {"const": "normalized", "default": "normalized"},
+        "gaze": {"$ref": "#/$defs/gazeTrack"},
+        "gazeFollow": {"$ref": "#/$defs/gazeFollow"},
+        "trajectory": {"$ref": "#/$defs/handTrajectory"}
+      },
+      "oneOf": [
+        {"required": ["gaze"], "properties": {"gazeFollow": false}},
+        {
+          "required": ["gazeFollow"],
+          "properties": {
+            "gaze": false,
+            "trajectory": {
+              "oneOf": [
+                {"$ref": "#/$defs/lineTrajectory"},
+                {"$ref": "#/$defs/circleTrajectory"},
+                {"$ref": "#/$defs/spiralTrajectory"},
+                {"$ref": "#/$defs/pushPullTrajectory"}
+              ]
+            }
+          }
+        },
+        {"properties": {"gaze": false, "gazeFollow": false}}
+      ]
+    },
+    "handActionRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        {"required": ["diagnostics"], "properties": {"diagnostics": {"const": true}}},
+        {"properties": {"diagnostics": {"const": false}, "maxDetails": {"const": 0}}}
+      ],
+      "properties": {
+        "version": {"const": 1},
+        "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "get_hand_action"},
+        "diagnostics": {"type": "boolean", "default": false},
+        "maxDetails": {"type": "integer", "minimum": 0, "maximum": 128, "default": 0},
+        "actionId": {"$ref": "#/$defs/actionId"}
+      }
+    },
+    "handCatalogRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {"const": 1},
+        "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "get_hand_catalog"}
+      }
+    },
+    "projectHandPoseRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "oneOf": [
+        {"required": ["joints"], "properties": {"poseId": false, "timelineId": false, "poses": false, "sampleTimesMs": false}},
+        {"required": ["poseId"], "properties": {"joints": false, "timelineId": false, "poses": false, "sampleTimesMs": false}},
+        {"required": ["timelineId", "sampleTimesMs"], "properties": {"poses": false, "hand": false,
+          "joints": false, "poseId": false, "poseSpace": false, "x": false, "y": false,
+          "depth": false, "depthMeters": false, "rootTransform": false}},
+        {"required": ["poses"], "properties": {"timelineId": false, "sampleTimesMs": false, "hand": false,
+          "joints": false, "poseId": false, "poseSpace": false, "x": false, "y": false,
+          "depth": false, "depthMeters": false, "rootTransform": false}}
+      ],
+      "properties": {
+        "version": {"const": 1},
+        "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "project_hand_pose"},
+        "poseId": {"type": "string", "minLength": 1, "maxLength": 128},
+        "timelineId": {"type": "string", "minLength": 1},
+        "sampleTimesMs": {"type": "array", "minItems": 1, "maxItems": 16,
+          "items": {"type": "integer", "minimum": 0, "maximum": 30000}},
+        "poses": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/projectHandSinglePose"}},
+        "rootTransform": {"$ref": "#/$defs/handRootTransform"},
+        "extraPoints": {"$ref": "#/$defs/handExtraPoints"},
+        "context": {"$ref": "#/$defs/handProjectionContext"},
+        "hand": {"$ref": "#/$defs/hand"},
+        "poseSpace": {"enum": ["anchor_local", "hmd_relative", "world_absolute"]},
+        "x": {"$ref": "#/$defs/coordinate"},
+        "y": {"$ref": "#/$defs/coordinate"},
+        "depthMeters": {"$ref": "#/$defs/handDepth"},
+        "depth": {"type": "number", "minimum": 0.05, "maximum": 5.0},
+        "joints": {
+          "type": "array",
+          "minItems": 26,
+          "maxItems": 26,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["position"],
+            "properties": {
+              "position": {
+                "type": "array",
+                "minItems": 3,
+                "maxItems": 3,
+                "items": {"type": "number"}
+              },
+              "rotation": {
+                "type": "array",
+                "minItems": 4,
+                "maxItems": 4,
+                "items": {"type": "number"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "agentHandActionTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": {"$ref": "#/$defs/coordinate"},
+        "y": {"$ref": "#/$defs/coordinate"},
+        "depthMeters": {"$ref": "#/$defs/handDepth", "default": 0.5}
+      }
+    },
+    "agentHandActionOptions": {
+      "type": "object",
+      "description": "Action-specific timing options. The server validates the fields allowed by action.type and profile."
+    },
+    "agentHandAction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": {"enum": ["point", "pinch_click", "long_pinch", "pinch_drag", "two_hand_scale", "two_hand_transform"]},
+        "hand": {"$ref": "#/$defs/hand"},
+        "profile": {"type": "string", "minLength": 1, "maxLength": 64},
+        "target": {"$ref": "#/$defs/agentHandActionTarget"},
+        "startTarget": {"$ref": "#/$defs/agentHandActionTarget"},
+        "endTarget": {"$ref": "#/$defs/agentHandActionTarget"},
+        "options": {"$ref": "#/$defs/agentHandActionOptions"},
+        "center": {"$ref": "#/$defs/trajectoryCenter"},
+        "startSpan": {"type": "number", "minimum": 0.01, "maximum": 1.0},
+        "endSpan": {"type": "number", "minimum": 0.01, "maximum": 1.0},
+        "startAngleDegrees": {"type": "number", "minimum": -360.0, "maximum": 360.0, "default": 0.0},
+        "endAngleDegrees": {"type": "number", "minimum": -360.0, "maximum": 360.0, "default": 25.0},
+        "angleDegrees": {"type": "number", "minimum": 0.0, "maximum": 360.0, "default": 0.0},
+        "depthMeters": {"$ref": "#/$defs/handDepth", "default": 0.5},
+        "startDepthMeters": {"$ref": "#/$defs/handDepth", "default": 0.5},
+        "endDepthMeters": {"$ref": "#/$defs/handDepth", "default": 0.5},
+        "durationMs": {"$ref": "#/$defs/trajectoryDuration"},
+        "entryMs": {"type": "integer", "minimum": 0, "maximum": 5000, "default": 600},
+        "settleMs": {"type": "integer", "minimum": 0, "maximum": 2000, "default": 66},
+        "graspHoldMs": {"type": "integer", "minimum": 0, "maximum": 2000, "default": 66},
+        "transformMs": {"type": "integer", "minimum": 60, "maximum": 10000, "default": 1600},
+        "releaseHoldMs": {"type": "integer", "minimum": 33, "maximum": 2000, "default": 66},
+        "segments": {"type": "integer", "minimum": 2, "maximum": 24, "default": 12},
+        "entrySpanScale": {"type": "number", "minimum": 1.0, "maximum": 2.0, "default": 1.35},
+        "entryOffsetY": {"type": "number", "minimum": -0.3, "maximum": 0.3, "default": 0.08}
+      }
+    },
+    "handActionFacadeRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action"],
+      "properties": {
+        "version": {"const": 1},
+        "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "run_hand_action"},
+        "recordDiagnostics": {"type": "boolean", "default": false},
+        "modePolicy": {"enum": ["require_current", "ensure_eye_hand"], "default": "require_current"},
+        "action": {"$ref": "#/$defs/agentHandAction"}
+      }
+    },
+    "handRootTransform": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "translationMeters": {"$ref": "#/$defs/handJointPose/properties/position"},
+        "rotation": {"$ref": "#/$defs/handJointPose/properties/rotation"},
+        "pivotJoint": {"oneOf": [{"const": "wrist"}, {"type": "integer", "minimum": 0, "maximum": 25}], "default": "wrist"}
+      }
+    },
+    "handSkeletonConstraint": {
+      "type": "object", "additionalProperties": false, "required": ["mode", "referencePoseId"],
+      "properties": {
+        "mode": {"const": "fixed_bone_lengths"},
+        "referencePoseId": {"type": "string", "minLength": 1, "maxLength": 128}
+      }
+    },
+    "heldHandPose": {
+      "type": "object", "additionalProperties": false, "required": ["hand"],
+      "oneOf": [{"required": ["joints"]}, {"required": ["poseId"]}],
+      "properties": {
+        "hand": {"$ref": "#/$defs/hand"},
+        "gesture": {"$ref": "#/$defs/activeHandGesture"},
+        "x": {"$ref": "#/$defs/coordinate"}, "y": {"$ref": "#/$defs/coordinate"},
+        "depthMeters": {"$ref": "#/$defs/handDepth"},
+        "joints": {"$ref": "#/$defs/handJoints"},
+        "poseId": {"type": "string", "minLength": 1, "maxLength": 128},
+        "rootTransform": {"$ref": "#/$defs/handRootTransform"}
+      }
+    },
+    "handExtraPoints": {
+      "type": "array", "maxItems": 32,
+      "items": {"$ref": "#/$defs/handJointPose/properties/position"}
+    },
+    "handProjectionContext": {
+      "type": "object", "additionalProperties": false,
+      "required": ["viewport", "hmdOrientation", "cameraPosition", "horizontalFov", "verticalFov"],
+      "properties": {
+        "viewport": {
+          "type": "object", "additionalProperties": false, "required": ["width", "height"],
+          "properties": {
+            "width": {"type": "integer", "minimum": 2, "maximum": 32768},
+            "height": {"type": "integer", "minimum": 2, "maximum": 32768}
+          }
+        },
+        "hmdOrientation": {"$ref": "#/$defs/handJointPose/properties/rotation"},
+        "cameraPosition": {"type": "array", "minItems": 3, "maxItems": 3,
+          "items": {"type": "number", "minimum": -1000000, "maximum": 1000000}},
+        "horizontalFov": {"type": "number", "minimum": 1, "maximum": 179},
+        "verticalFov": {"type": "number", "minimum": 1, "maximum": 179}
+      }
+    },
+    "projectHandSinglePose": {
+      "type": "object", "additionalProperties": false,
+      "oneOf": [{"required": ["joints"]}, {"required": ["poseId"]}],
+      "properties": {
+        "hand": {"$ref": "#/$defs/hand"},
+        "poseSpace": {"$ref": "#/$defs/projectHandPoseRequest/properties/poseSpace"},
+        "x": {"$ref": "#/$defs/coordinate"}, "y": {"$ref": "#/$defs/coordinate"},
+        "depthMeters": {"$ref": "#/$defs/handDepth"},
+        "depth": {"type": "number", "minimum": 0.05, "maximum": 5.0},
+        "joints": {"$ref": "#/$defs/projectHandPoseRequest/properties/joints"},
+        "poseId": {"type": "string", "minLength": 1, "maxLength": 128},
+        "rootTransform": {"$ref": "#/$defs/handRootTransform"},
+        "extraPoints": {"$ref": "#/$defs/handExtraPoints"}
+      }
+    },
+    "handPlanChecks": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "policy": {"enum": ["warn", "reject"], "default": "warn"},
+        "boneLengthToleranceMeters": {"type": "number", "minimum": 0, "maximum": 4, "default": 0.005},
+        "maxJointStepMeters": {"type": "number", "minimum": 0, "maximum": 8, "default": 0.1},
+        "maxRotationStepDegrees": {"type": "number", "minimum": 0, "maximum": 180, "default": 45},
+        "sampleStepMs": {"type": "integer", "minimum": 20, "maximum": 1000, "default": 50},
+        "minKeyframeIntervalMs": {"type": "integer", "minimum": 0, "maximum": 30000, "default": 33},
+        "maxKeyframeIntervalMs": {"type": "integer", "minimum": 1, "maximum": 30000, "default": 500}
+      }
+    },
+    "stopHandActionRequest": {
+      "type": "object", "additionalProperties": false, "required": ["actionId"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "stop_hand_action"}, "actionId": {"$ref": "#/$defs/actionId"}
+      }
+    },
+    "modeRequest": {
+      "type": "object", "additionalProperties": false, "required": ["mode"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "set_interaction_mode"},
+        "mode": {"enum": ["controller_left", "controller_right", "eye_hand"]}
+      }
+    },
+    "tapRequest": {
+      "type": "object", "additionalProperties": false, "required": ["source", "hand", "x", "y"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "inject_guest_tap"},
+        "source": {"$ref": "#/$defs/source"}, "hand": {"$ref": "#/$defs/hand"},
+        "coordinateSpace": {"const": "normalized", "default": "normalized"},
+        "x": {"$ref": "#/$defs/coordinate"}, "y": {"$ref": "#/$defs/coordinate"},
+        "holdMs": {"$ref": "#/$defs/hold"}
+      }
+    },
+    "dragRequest": {
+      "type": "object", "additionalProperties": false, "required": ["source", "hand", "path"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "inject_guest_drag"},
+        "source": {"$ref": "#/$defs/source"}, "hand": {"$ref": "#/$defs/hand"},
+        "coordinateSpace": {"const": "normalized", "default": "normalized"},
+        "path": {
+          "type": "array", "minItems": 2, "maxItems": 64,
+          "items": {"$ref": "#/$defs/point"},
+          "description": "atMs begins at 0, increases strictly, and ends within [60,10000]. Cross-point constraints are enforced by client.py and the server.",
+          "x-firstAtMs": 0, "x-strictlyIncreasingAtMs": true, "x-minDurationMs": 60
+        },
+        "holdBeforeMoveMs": {"$ref": "#/$defs/hold"},
+        "holdAfterMoveMs": {"$ref": "#/$defs/hold"}
+      }
+    },
+    "actionRequest": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "get_input_action"}, "actionId": {"$ref": "#/$defs/actionId"}
+      }
+    },
+    "probeRequest": {
+      "type": "object", "additionalProperties": false, "required": ["capability", "action"],
+      "properties": {
+        "version": {"const": 1}, "requestId": {"$ref": "#/$defs/requestId"},
+        "op": {"const": "run_probe"}, "capability": {"type": "string"},
+        "action": {"type": "string"}, "expected": {"type": "boolean"},
+        "maxDurationMs": {"type": "integer", "minimum": 100, "maximum": 30000, "default": 5000}
+      },
+      "oneOf": [
+        {"properties": {
+          "capability": {"const": "language_state_v1"}, "action": {"const": "sample"},
+          "expected": false, "maxDurationMs": false
+        }},
+        {"properties": {
+          "capability": {"const": "audio_output_metrics_v1"}, "action": {"const": "start"},
+          "expected": false
+        }},
+        {"properties": {
+          "capability": {"const": "audio_output_metrics_v1"}, "action": {"enum": ["status", "stop"]},
+          "expected": false, "maxDurationMs": false
+        }},
+        {"required": ["expected"], "properties": {
+          "capability": {"const": "guest_audio_config_ack_v1"}, "action": {"const": "sample"},
+          "maxDurationMs": false
+        }}
+      ]
+    },
+    "response": {
+      "type": "object", "required": ["protocolVersion", "ok"],
+      "properties": {"protocolVersion": {"const": 1}, "requestId": {}},
+      "oneOf": [
+        {"required": ["data", "result"], "properties": {
+          "ok": {"const": true}, "data": {"type": "object"}, "result": {"type": "object"}
+        }},
+        {"required": ["error"], "properties": {"ok": {"const": false}, "error": {"type": "string"}}}
+      ],
+      "description": "requestId is echoed when present in a decodable request. data and result mirror each other on success; equality is checked by the client, not JSON Schema. Operation-specific response fields may evolve."
+    },
+    "capabilityDescriptor": {
+      "type": "object", "required": ["supported", "version"],
+      "properties": {
+        "supported": {"type": "boolean"}, "version": {"const": 1}, "reason": {"type": "string"}
+      }
+    }
+  }
+}

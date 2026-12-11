@@ -106,10 +106,8 @@ int camera_videoplayback_start_capturing(CameraDevice* ccd,
         return -1;
     }
 
-    cd->getMultiplexedCameraDevice()->startCapturing(pixel_format, frame_width,
-                                                     frame_height);
-
-    return 0;
+    return cd->getMultiplexedCameraDevice()->startCapturing(
+            pixel_format, frame_width, frame_height);
 }
 
 int camera_videoplayback_stop_capturing(CameraDevice* ccd) {

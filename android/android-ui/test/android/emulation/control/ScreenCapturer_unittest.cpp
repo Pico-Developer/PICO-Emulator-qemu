@@ -25,6 +25,7 @@
 #include "android/loadpng.h"
 
 #include <cstdio>
+#include <ctime>
 #include <fstream>
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
@@ -311,6 +312,44 @@ TEST_F(ScreenCapturerTest, success) {
     MockRenderer renderer(true);
     EXPECT_TRUE(captureScreenshot(&renderer, nullptr, SKIN_ROTATION_0,
     mScreenshotPath.c_str()));
+}
+
+TEST_F(ScreenCapturerTest, explicitPngPathAndReturnedPath) {
+    const std::string filePath = PathUtils::join(mScreenshotPath, "xxx.png");
+    std::string outputPath;
+    ASSERT_TRUE(captureScreenshot(nullptr, framebuffer4Pixels, SKIN_ROTATION_0,
+                                  filePath.c_str(), &outputPath));
+    EXPECT_EQ(filePath, outputPath);
+    uint8_t* pixels = static_cast<uint8_t*>(loadScreenshot(filePath.c_str(), 2, 2));
+    ASSERT_NE(nullptr, pixels);
+    verifyframebuffer4Pixels(SKIN_ROTATION_0, pixels);
+    free(pixels);
+}
+
+TEST_F(ScreenCapturerTest, defaultFilenameUsesLocalCalendarTime) {
+    std::tm captureTime = {};
+    captureTime.tm_year = 2026 - 1900;
+    captureTime.tm_mon = 11 - 1;
+    captureTime.tm_mday = 24;
+    captureTime.tm_hour = 13;
+    captureTime.tm_min = 45;
+    captureTime.tm_sec = 6;
+    captureTime.tm_isdst = -1;
+    mTestSystem.setUnixTime(std::mktime(&captureTime));
+    std::string outputPath;
+    ASSERT_TRUE(captureScreenshot(nullptr, framebuffer4Pixels, SKIN_ROTATION_0,
+                                  mScreenshotPath.c_str(), &outputPath));
+    EXPECT_EQ(PathUtils::join(mScreenshotPath, "Screenshot_20261124134506.png"),
+              outputPath);
+}
+
+TEST_F(ScreenCapturerTest, failedSaveDoesNotReturnSuccessPath) {
+    const std::string filePath =
+            PathUtils::join(mScreenshotPath, "missing", "xxx.png");
+    std::string outputPath;
+    EXPECT_FALSE(captureScreenshot(nullptr, framebuffer4Pixels, SKIN_ROTATION_0,
+                                   filePath.c_str(), &outputPath));
+    EXPECT_TRUE(outputPath.empty());
 }
 
 TEST_F(ScreenCapturerTest, badGetFrameBufferWidth) {

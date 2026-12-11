@@ -2,17 +2,15 @@
 
 #include "vulkan_gfxstream_structure_type.h"
 
-#include "VulkanDispatch.h"
+#include "vulkan/vulkan_dispatch.h"
 
 #include "aemu/base/ArraySize.h"
 #include "aemu/base/GLObjectCounter.h"
 #include "aemu/base/files/PathUtils.h"
 #include "android/base/system/System.h"
 #include "android/base/testing/TestSystem.h"
-#include "emugl/common/feature_control.h"
 
 #include "host-common/misc.h"
-#include "host-common/opengl/misc.h"
 
 #include <sstream>
 #include <string>
@@ -148,7 +146,7 @@ static void getPhysicalDevicePropertiesString(
     info->setDeviceName(props.deviceName);
 }
 
-static void testInstanceCreation(const gfxstream::vk::VulkanDispatch* vk,
+static void testInstanceCreation(const gfxstream::host::vk::VulkanDispatch* vk,
                                  VkInstance* instance_out) {
     VkInstanceCreateInfo instanceCreateInfo = {
         VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO,
@@ -171,7 +169,7 @@ static void testInstanceCreation(const gfxstream::vk::VulkanDispatch* vk,
     }
 }
 
-static void testDeviceCreation(const gfxstream::vk::VulkanDispatch* vk,
+static void testDeviceCreation(const gfxstream::host::vk::VulkanDispatch* vk,
                                VkInstance instance,
                                VkPhysicalDevice* physDevice_out,
                                VkDevice* device_out,
@@ -302,7 +300,7 @@ static void testDeviceCreation(const gfxstream::vk::VulkanDispatch* vk,
     // fprintf(stderr, "device  %s\n", str.c_str());
 }
 
-static gfxstream::vk::VulkanDispatch mVk;
+static gfxstream::host::vk::VulkanDispatch mVk;
 static VkInstance mInstance;
 static VkPhysicalDevice mPhysicalDevice;
 static VkDevice mDevice;
@@ -316,7 +314,7 @@ VulkanInfo::VulkanInfo()
     "VK_ICD_FILENAMES",
     testIcdFilename());
 #endif
-    gfxstream::vk::init_vulkan_dispatch_from_system_loader(
+    gfxstream::host::vk::init_vulkan_dispatch_from_system_loader(
             dlOpenFuncForTesting, dlSymFuncForTesting, &mVk);
 
     testInstanceCreation(&mVk, &mInstance);

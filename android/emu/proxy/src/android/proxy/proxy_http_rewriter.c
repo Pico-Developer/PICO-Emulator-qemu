@@ -432,7 +432,16 @@ rewrite_connection_create_sockets( RewriteConnection*  conn )
                                 slirp_2,
                                 rewrite_connection_io_event,
                                 conn);
-    root->ev_func( root->ev_opaque, slirp_1, PROXY_EVENT_CONNECTED );
+    D("%s: socket pair created", root->name);
+    rewrite_connection_set_state(conn, STATE_REQUEST_FIRST_LINE);
+    if (root->ev_func) {
+        ProxyEventFunc ev_func = root->ev_func;
+        void* ev_opaque = root->ev_opaque;
+        root->ev_func = NULL;
+        ev_func( ev_opaque, slirp_1, PROXY_EVENT_CONNECTED );
+    } else {
+        socket_close(slirp_1);
+    }
     return 0;
 }
 
@@ -1079,10 +1088,6 @@ rewrite_connection_io_event(void* opaque, int fd, unsigned events) {
             if (has_proxy) {
                 if (rewrite_connection_create_sockets(conn) < 0) {
                     ret = DATA_ERROR;
-                } else {
-                    D("%s: socket pair created", root->name);
-                    rewrite_connection_set_state(conn,
-                                                 STATE_REQUEST_FIRST_LINE);
                 }
             }
             break;

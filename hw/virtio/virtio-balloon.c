@@ -28,21 +28,126 @@
 #include "qapi/visitor.h"
 #include "trace.h"
 #include "qemu/error-report.h"
+#include "qemu/bitmap.h"
+#include "sysemu/hvf.h"
+#include "aemu/base/logging/CLog.h"
 
 #include "hw/virtio/virtio-bus.h"
 #include "hw/virtio/virtio-access.h"
+#include "exec/cpu-common.h"
 
 #define BALLOON_PAGE_SIZE  (1 << VIRTIO_BALLOON_PFN_SHIFT)
+#define BALLOON_REPORT_LOG_INTERVAL_MS 5000
 
-static void balloon_page(void *addr, int deflate)
+typedef struct PartiallyBalloonedPage {
+    ram_addr_t base_gpa;
+    unsigned long *bitmap;
+} PartiallyBalloonedPage;
+
+static void virtio_balloon_pbp_free(PartiallyBalloonedPage *pbp)
 {
-    if (!qemu_balloon_is_inhibited() && (!kvm_enabled() ||
-                                         kvm_has_sync_mmu())) {
-        qemu_madvise(addr, BALLOON_PAGE_SIZE,
-                deflate ? QEMU_MADV_WILLNEED : QEMU_MADV_DONTNEED);
+    if (!pbp) {
+        return;
+    }
+    g_free(pbp->bitmap);
+    g_free(pbp);
+}
+
+static PartiallyBalloonedPage *virtio_balloon_pbp_alloc(ram_addr_t base_gpa,
+                                                        long subpages)
+{
+    PartiallyBalloonedPage *pbp = g_new0(PartiallyBalloonedPage, 1);
+
+    pbp->base_gpa = base_gpa;
+    pbp->bitmap = bitmap_new(subpages);
+
+    return pbp;
+}
+
+static bool virtio_balloon_pbp_matches(PartiallyBalloonedPage *pbp,
+                                       ram_addr_t base_gpa)
+{
+    return pbp->base_gpa == base_gpa;
+}
+
+static bool virtio_balloon_range_exceeds_ramblock(RAMBlock *rb,
+                                                  ram_addr_t offset,
+                                                  size_t size)
+{
+    ram_addr_t used_length = qemu_ram_get_used_length(rb);
+
+    return size > used_length || offset > used_length - size;
+}
+
+static void balloon_inflate_page(MemoryRegion *mr, hwaddr mr_offset,
+                                 PartiallyBalloonedPage **pbp)
+{
+    void *addr = memory_region_get_ram_ptr(mr) + mr_offset;
+    ram_addr_t rb_offset, rb_aligned_offset, base_gpa;
+    RAMBlock *rb;
+    size_t rb_page_size;
+    long subpages;
+    static bool warned;
+
+    rb = qemu_ram_block_from_host(addr, false, &rb_offset);
+    if (!rb) {
+        return;
+    }
+
+    rb_page_size = qemu_ram_pagesize(rb);
+    if (rb_page_size == BALLOON_PAGE_SIZE) {
+        ram_block_discard_range(rb, rb_offset, rb_page_size);
+        return;
+    }
+
+    if (rb_page_size < BALLOON_PAGE_SIZE ||
+        !QEMU_IS_ALIGNED(rb_page_size, BALLOON_PAGE_SIZE)) {
+        return;
+    }
+
+    if (!warned) {
+        warn_report("Balloon used with backing page size > 4KiB, "
+                    "this may not be reliable");
+        warned = true;
+    }
+
+    rb_aligned_offset = QEMU_ALIGN_DOWN(rb_offset, rb_page_size);
+    subpages = rb_page_size / BALLOON_PAGE_SIZE;
+    base_gpa = memory_region_get_ram_addr(mr) + mr_offset -
+               (rb_offset - rb_aligned_offset);
+
+    if (*pbp && !virtio_balloon_pbp_matches(*pbp, base_gpa)) {
+        virtio_balloon_pbp_free(*pbp);
+        *pbp = NULL;
+    }
+
+    if (!*pbp) {
+        *pbp = virtio_balloon_pbp_alloc(base_gpa, subpages);
+    }
+
+    set_bit((rb_offset - rb_aligned_offset) / BALLOON_PAGE_SIZE,
+            (*pbp)->bitmap);
+
+    if (bitmap_full((*pbp)->bitmap, subpages)) {
+        ram_block_discard_range(rb, rb_aligned_offset, rb_page_size);
+        virtio_balloon_pbp_free(*pbp);
+        *pbp = NULL;
     }
 }
 
+static void balloon_deflate_page(MemoryRegion *mr, hwaddr mr_offset)
+{
+    void *addr = memory_region_get_ram_ptr(mr) + mr_offset;
+
+    if (!kvm_enabled() || kvm_has_sync_mmu()) {
+        qemu_madvise(addr, BALLOON_PAGE_SIZE, QEMU_MADV_WILLNEED);
+    }
+}
+
+/*
+ * All stats up to VIRTIO_BALLOON_S_NR must have a non-NULL name because
+ * these strings are used as QDict keys.
+ */
 static const char *balloon_stat_names[] = {
    [VIRTIO_BALLOON_S_SWAP_IN] = "stat-swap-in",
    [VIRTIO_BALLOON_S_SWAP_OUT] = "stat-swap-out",
@@ -52,8 +157,16 @@ static const char *balloon_stat_names[] = {
    [VIRTIO_BALLOON_S_MEMTOT] = "stat-total-memory",
    [VIRTIO_BALLOON_S_AVAIL] = "stat-available-memory",
    [VIRTIO_BALLOON_S_CACHES] = "stat-disk-caches",
-   [VIRTIO_BALLOON_S_NR] = NULL
+   [VIRTIO_BALLOON_S_HTLB_PGALLOC] = "stat-htlb-pgalloc",
+   [VIRTIO_BALLOON_S_HTLB_PGFAIL] = "stat-htlb-pgfail",
+   [VIRTIO_BALLOON_S_OOM_KILL] = "stat-oom-kills",
+   [VIRTIO_BALLOON_S_ALLOC_STALL] = "stat-alloc-stalls",
+   [VIRTIO_BALLOON_S_ASYNC_SCAN] = "stat-async-scans",
+   [VIRTIO_BALLOON_S_DIRECT_SCAN] = "stat-direct-scans",
+   [VIRTIO_BALLOON_S_ASYNC_RECLAIM] = "stat-async-reclaims",
+   [VIRTIO_BALLOON_S_DIRECT_RECLAIM] = "stat-direct-reclaims",
 };
+G_STATIC_ASSERT(G_N_ELEMENTS(balloon_stat_names) == VIRTIO_BALLOON_S_NR);
 
 /*
  * reset_stats - Mark all items in the stats array as unset
@@ -106,7 +219,7 @@ static void balloon_stats_poll_cb(void *opaque)
         return;
     }
 
-    virtqueue_push(s->svq, s->stats_vq_elem, s->stats_vq_offset);
+    virtqueue_push(s->svq, s->stats_vq_elem, 0);
     virtio_notify(vdev, s->svq);
     g_free(s->stats_vq_elem);
     s->stats_vq_elem = NULL;
@@ -210,6 +323,7 @@ static void balloon_stats_set_poll_interval(Object *obj, Visitor *v,
 static void virtio_balloon_handle_output(VirtIODevice *vdev, VirtQueue *vq)
 {
     VirtIOBalloon *s = VIRTIO_BALLOON(vdev);
+    PartiallyBalloonedPage *pbp = NULL;
     VirtQueueElement *elem;
     MemoryRegionSection section;
 
@@ -218,21 +332,24 @@ static void virtio_balloon_handle_output(VirtIODevice *vdev, VirtQueue *vq)
         uint32_t pfn;
         elem = virtqueue_pop(vq, sizeof(VirtQueueElement));
         if (!elem) {
-            return;
+            break;
         }
 
         while (iov_to_buf(elem->out_sg, elem->out_num, offset, &pfn, 4) == 4) {
-            ram_addr_t pa;
-            ram_addr_t addr;
+            hwaddr pa;
+            hwaddr addr;
             int p = virtio_ldl_p(vdev, &pfn);
 
-            pa = (ram_addr_t) p << VIRTIO_BALLOON_PFN_SHIFT;
+            pa = (hwaddr) p << VIRTIO_BALLOON_PFN_SHIFT;
             offset += 4;
 
-            /* FIXME: remove get_system_memory(), but how? */
-            section = memory_region_find(get_system_memory(), pa, 1);
-            if (!int128_nz(section.size) ||
-                !memory_region_is_ram(section.mr) ||
+            section = memory_region_find(get_system_memory(), pa,
+                                         BALLOON_PAGE_SIZE);
+            if (!section.mr) {
+                trace_virtio_balloon_bad_addr(pa);
+                continue;
+            }
+            if (!memory_region_is_ram(section.mr) ||
                 memory_region_is_rom(section.mr) ||
                 memory_region_is_romd(section.mr)) {
                 trace_virtio_balloon_bad_addr(pa);
@@ -245,15 +362,24 @@ static void virtio_balloon_handle_output(VirtIODevice *vdev, VirtQueue *vq)
             /* Using memory_region_get_ram_ptr is bending the rules a bit, but
                should be OK because we only want a single page.  */
             addr = section.offset_within_region;
-            balloon_page(memory_region_get_ram_ptr(section.mr) + addr,
-                         !!(vq == s->dvq));
+            if (!qemu_balloon_is_inhibited()) {
+                if (vq == s->ivq) {
+                    balloon_inflate_page(section.mr, addr, &pbp);
+                } else if (vq == s->dvq) {
+                    balloon_deflate_page(section.mr, addr);
+                } else {
+                    g_assert_not_reached();
+                }
+            }
             memory_region_unref(section.mr);
         }
 
-        virtqueue_push(vq, elem, offset);
+        virtqueue_push(vq, elem, 0);
         virtio_notify(vdev, vq);
         g_free(elem);
     }
+
+    virtio_balloon_pbp_free(pbp);
 }
 
 static void virtio_balloon_receive_stats(VirtIODevice *vdev, VirtQueue *vq)
@@ -308,13 +434,300 @@ out:
     }
 }
 
+static bool virtio_balloon_page_poison_supported(void *opaque)
+{
+    VirtIOBalloon *s = opaque;
+    VirtIODevice *vdev = VIRTIO_DEVICE(s);
+
+    return virtio_vdev_has_feature(vdev, VIRTIO_BALLOON_F_PAGE_POISON);
+}
+
+static uint64_t virtio_balloon_reported_bytes(const VirtQueueElement *elem)
+{
+    uint64_t total = 0;
+    unsigned int i;
+
+    for (i = 0; i < elem->in_num; i++) {
+        total += elem->in_sg[i].iov_len;
+    }
+
+    return total;
+}
+
+static uint64_t virtio_balloon_bytes_to_mb_x100(uint64_t bytes)
+{
+    return (bytes * 100) >> 20;
+}
+
+#define VIRTIO_BALLOON_LOG_ENV "AEMU_BALLOON_LOG"
+
+static bool virtio_balloon_env_enabled(const char *name)
+{
+    const char *value = getenv(name);
+
+    if (!value || !value[0]) {
+        return false;
+    }
+    return !g_ascii_strcasecmp(value, "1") ||
+        !g_ascii_strcasecmp(value, "true") ||
+        !g_ascii_strcasecmp(value, "yes") ||
+        !g_ascii_strcasecmp(value, "on");
+}
+
+static bool virtio_balloon_log_enabled(void)
+{
+    static int enabled = -1;
+
+    if (enabled < 0) {
+        enabled = virtio_balloon_env_enabled(VIRTIO_BALLOON_LOG_ENV);
+    }
+    return enabled;
+}
+
+static void virtio_balloon_log(const char *fmt, ...) GCC_FMT_ATTR(1, 2);
+
+static void virtio_balloon_log(const char *fmt, ...)
+{
+    va_list ap;
+    char *message;
+
+    if (!virtio_balloon_log_enabled()) {
+        return;
+    }
+
+    va_start(ap, fmt);
+    message = g_strdup_vprintf(fmt, ap);
+    va_end(ap);
+
+    dinfo("%s", message);
+    g_free(message);
+}
+
+#define VIRTIO_BALLOON_MB_ARGS(mb_x100) \
+    (mb_x100) / 100, (mb_x100) % 100
+
+typedef struct VirtIOBalloonReportStats {
+    unsigned int in_num;
+    uint64_t reported_bytes;
+    uint64_t madvise_ok_bytes;
+    uint64_t madvise_fail_bytes;
+    uint64_t bad_addr_bytes;
+    uint64_t unaligned_bytes;
+    uint64_t skipped_bytes;
+    uint64_t hvf_reclaim_bytes;
+} VirtIOBalloonReportStats;
+
+static void virtio_balloon_maybe_log_report_summary(
+    VirtIOBalloon *s,
+    const VirtIOBalloonReportStats *stats)
+{
+    int64_t now_ms = qemu_clock_get_ms(QEMU_CLOCK_REALTIME);
+    uint64_t accounted_bytes;
+    uint64_t missing_bytes;
+    uint64_t over_accounted_bytes;
+    uint64_t reported_mb_x100;
+    uint64_t accounted_mb_x100;
+    uint64_t missing_mb_x100;
+    uint64_t over_accounted_mb_x100;
+    uint64_t madvise_ok_mb_x100;
+    uint64_t madvise_fail_mb_x100;
+    uint64_t bad_addr_mb_x100;
+    uint64_t unaligned_mb_x100;
+    uint64_t skipped_mb_x100;
+    uint64_t hvf_reclaim_mb_x100;
+    bool report_anomaly;
+
+    if (!s->report_log_last_ms) {
+        s->report_log_last_ms = now_ms;
+    }
+
+    s->report_log_count++;
+    s->report_log_in_num += stats->in_num;
+    s->report_log_reported_bytes += stats->reported_bytes;
+    s->report_log_madvise_ok_bytes += stats->madvise_ok_bytes;
+    s->report_log_madvise_fail_bytes += stats->madvise_fail_bytes;
+    s->report_log_bad_addr_bytes += stats->bad_addr_bytes;
+    s->report_log_unaligned_bytes += stats->unaligned_bytes;
+    s->report_log_skipped_bytes += stats->skipped_bytes;
+    s->report_log_hvf_reclaim_bytes += stats->hvf_reclaim_bytes;
+
+    if (now_ms - s->report_log_last_ms < BALLOON_REPORT_LOG_INTERVAL_MS) {
+        return;
+    }
+
+    accounted_bytes = s->report_log_madvise_ok_bytes +
+        s->report_log_madvise_fail_bytes +
+        s->report_log_bad_addr_bytes +
+        s->report_log_unaligned_bytes +
+        s->report_log_skipped_bytes;
+    missing_bytes = s->report_log_reported_bytes > accounted_bytes ?
+        s->report_log_reported_bytes - accounted_bytes : 0;
+    over_accounted_bytes = accounted_bytes > s->report_log_reported_bytes ?
+        accounted_bytes - s->report_log_reported_bytes : 0;
+    report_anomaly = missing_bytes || over_accounted_bytes ||
+        s->report_log_madvise_fail_bytes ||
+        s->report_log_bad_addr_bytes ||
+        s->report_log_unaligned_bytes ||
+        s->report_log_skipped_bytes;
+
+    reported_mb_x100 =
+        virtio_balloon_bytes_to_mb_x100(s->report_log_reported_bytes);
+    accounted_mb_x100 = virtio_balloon_bytes_to_mb_x100(accounted_bytes);
+    missing_mb_x100 = virtio_balloon_bytes_to_mb_x100(missing_bytes);
+    over_accounted_mb_x100 =
+        virtio_balloon_bytes_to_mb_x100(over_accounted_bytes);
+    madvise_ok_mb_x100 =
+        virtio_balloon_bytes_to_mb_x100(s->report_log_madvise_ok_bytes);
+    madvise_fail_mb_x100 =
+        virtio_balloon_bytes_to_mb_x100(s->report_log_madvise_fail_bytes);
+    bad_addr_mb_x100 =
+        virtio_balloon_bytes_to_mb_x100(s->report_log_bad_addr_bytes);
+    unaligned_mb_x100 =
+        virtio_balloon_bytes_to_mb_x100(s->report_log_unaligned_bytes);
+    skipped_mb_x100 =
+        virtio_balloon_bytes_to_mb_x100(s->report_log_skipped_bytes);
+    hvf_reclaim_mb_x100 =
+        virtio_balloon_bytes_to_mb_x100(s->report_log_hvf_reclaim_bytes);
+
+    virtio_balloon_log("virtio-balloon report summary: reports=%" PRIu64
+                       " in_num=%" PRIu64 " reported_mb=%" PRIu64 ".%02" PRIu64
+                       " madvise_ok_mb=%" PRIu64 ".%02" PRIu64
+                       " hvf_reclaim_mb=%" PRIu64 ".%02" PRIu64,
+                       s->report_log_count, s->report_log_in_num,
+                       VIRTIO_BALLOON_MB_ARGS(reported_mb_x100),
+                       VIRTIO_BALLOON_MB_ARGS(madvise_ok_mb_x100),
+                       VIRTIO_BALLOON_MB_ARGS(hvf_reclaim_mb_x100));
+    if (report_anomaly) {
+        virtio_balloon_log("virtio-balloon report anomaly:"
+                           " accounted_mb=%" PRIu64 ".%02" PRIu64
+                           " missing_mb=%" PRIu64 ".%02" PRIu64
+                           " over_accounted_mb=%" PRIu64 ".%02" PRIu64
+                           " madvise_fail_mb=%" PRIu64 ".%02" PRIu64
+                           " bad_addr_mb=%" PRIu64 ".%02" PRIu64
+                           " unaligned_mb=%" PRIu64 ".%02" PRIu64
+                           " skipped_mb=%" PRIu64 ".%02" PRIu64,
+                           VIRTIO_BALLOON_MB_ARGS(accounted_mb_x100),
+                           VIRTIO_BALLOON_MB_ARGS(missing_mb_x100),
+                           VIRTIO_BALLOON_MB_ARGS(over_accounted_mb_x100),
+                           VIRTIO_BALLOON_MB_ARGS(madvise_fail_mb_x100),
+                           VIRTIO_BALLOON_MB_ARGS(bad_addr_mb_x100),
+                           VIRTIO_BALLOON_MB_ARGS(unaligned_mb_x100),
+                           VIRTIO_BALLOON_MB_ARGS(skipped_mb_x100));
+    }
+
+    s->report_log_last_ms = now_ms;
+    s->report_log_count = 0;
+    s->report_log_in_num = 0;
+    s->report_log_reported_bytes = 0;
+    s->report_log_madvise_ok_bytes = 0;
+    s->report_log_madvise_fail_bytes = 0;
+    s->report_log_bad_addr_bytes = 0;
+    s->report_log_unaligned_bytes = 0;
+    s->report_log_skipped_bytes = 0;
+    s->report_log_hvf_reclaim_bytes = 0;
+}
+
+static void virtio_balloon_handle_report(VirtIODevice *vdev, VirtQueue *vq)
+{
+    VirtIOBalloon *s = VIRTIO_BALLOON(vdev);
+    VirtQueueElement *elem;
+
+    while ((elem = virtqueue_pop(vq, sizeof(VirtQueueElement)))) {
+        unsigned int i;
+        bool inhibited = qemu_balloon_is_inhibited();
+        VirtIOBalloonReportStats stats = {
+            .in_num = elem->in_num,
+            .reported_bytes = virtio_balloon_reported_bytes(elem),
+        };
+
+        trace_virtio_balloon_report_elem(elem->in_num);
+        // virtio_balloon_log("virtio-balloon report: in_num=%u reported=0x%" PRIx64
+        //                    " reported_mb=%" PRIu64 ".%02" PRIu64,
+        //                    elem->in_num, stats.reported_bytes,
+        //                    virtio_balloon_bytes_to_mb_x100(stats.reported_bytes) / 100,
+        //                    virtio_balloon_bytes_to_mb_x100(stats.reported_bytes) % 100);
+
+        /*
+         * Discarding zeroes the backing page on next touch. Keep poisoned
+         * guest pages intact unless the guest reports a zero poison value.
+         */
+        if (inhibited || s->poison_val) {
+            trace_virtio_balloon_report_skip(inhibited, s->poison_val);
+            stats.skipped_bytes = stats.reported_bytes;
+            virtio_balloon_maybe_log_report_summary(s, &stats);
+            goto skip_element;
+        }
+
+        for (i = 0; i < elem->in_num; i++) {
+            void *addr = elem->in_sg[i].iov_base;
+            size_t size = elem->in_sg[i].iov_len;
+            ram_addr_t ram_offset;
+            RAMBlock *rb;
+            int ret;
+            uint64_t page_size;
+            bool hvf_reclaimed = false;
+
+            rb = qemu_ram_block_from_host(addr, false, &ram_offset);
+            if (!rb) {
+                trace_virtio_balloon_bad_addr(elem->in_addr[i]);
+                stats.bad_addr_bytes += size;
+                continue;
+            }
+
+            page_size = qemu_ram_pagesize(rb);
+            if (!QEMU_IS_ALIGNED(ram_offset | size, page_size) ||
+                virtio_balloon_range_exceeds_ramblock(rb, ram_offset, size)) {
+                trace_virtio_balloon_report_unaligned(qemu_ram_get_idstr(rb), ram_offset,
+                                                      size,
+                                                      page_size);
+                stats.unaligned_bytes += size;
+                continue;
+            }
+
+            /* mincore() does not reflect residency held only by the HVF map. */
+            if (hvf_reclaim_guest_pages(addr, elem->in_addr[i], size)) {
+                hvf_reclaimed = true;
+                stats.hvf_reclaim_bytes += size;
+            }
+            ret = ram_block_discard_range(rb, ram_offset, size);
+            trace_virtio_balloon_report_discard(qemu_ram_get_idstr(rb), ram_offset, size,
+                                                ret);
+            if (ret == 0) {
+                stats.madvise_ok_bytes += size;
+            } else {
+                if (hvf_reclaimed) {
+                    (void)hvf_restore_reclaimed_guest_page(elem->in_addr[i]);
+                }
+                stats.madvise_fail_bytes += size;
+            }
+            /*
+             * Keep per-range flow available for local debugging, but avoid
+             * spamming qemu.log during normal FPR runs.
+             */
+            /*
+             * virtio_balloon_log("virtio-balloon report discard: rb=%s offset=0x%" PRIx64
+             *                    " size=0x%zx ret=%d",
+             *                    qemu_ram_get_idstr(rb), ram_offset, size, ret);
+             */
+        }
+
+        virtio_balloon_maybe_log_report_summary(s, &stats);
+
+skip_element:
+        virtqueue_push(vq, elem, 0);
+        virtio_notify(vdev, vq);
+        g_free(elem);
+    }
+}
+
 static void virtio_balloon_get_config(VirtIODevice *vdev, uint8_t *config_data)
 {
     VirtIOBalloon *dev = VIRTIO_BALLOON(vdev);
-    struct virtio_balloon_config config;
+    struct virtio_balloon_config config = {};
 
     config.num_pages = cpu_to_le32(dev->num_pages);
     config.actual = cpu_to_le32(dev->actual);
+    config.poison_val = cpu_to_le32(dev->poison_val);
 
     trace_virtio_balloon_get_config(config.num_pages, config.actual);
     memcpy(config_data, &config, sizeof(struct virtio_balloon_config));
@@ -368,6 +781,10 @@ static void virtio_balloon_set_config(VirtIODevice *vdev,
                         ((ram_addr_t) dev->actual << VIRTIO_BALLOON_PFN_SHIFT),
                         &error_abort);
     }
+    dev->poison_val = 0;
+    if (virtio_balloon_page_poison_supported(dev)) {
+        dev->poison_val = le32_to_cpu(config.poison_val);
+    }
     trace_virtio_balloon_set_config(dev->actual, oldactual);
 }
 
@@ -413,6 +830,17 @@ static int virtio_balloon_post_load_device(void *opaque, int version_id)
     return 0;
 }
 
+static const VMStateDescription vmstate_virtio_balloon_page_poison = {
+    .name = "virtio-balloon-device/page-poison",
+    .version_id = 1,
+    .minimum_version_id = 1,
+    .needed = virtio_balloon_page_poison_supported,
+    .fields = (VMStateField[]) {
+        VMSTATE_UINT32(poison_val, VirtIOBalloon),
+        VMSTATE_END_OF_LIST()
+    }
+};
+
 static const VMStateDescription vmstate_virtio_balloon_device = {
     .name = "virtio-balloon-device",
     .version_id = 1,
@@ -423,6 +851,10 @@ static const VMStateDescription vmstate_virtio_balloon_device = {
         VMSTATE_UINT32(actual, VirtIOBalloon),
         VMSTATE_END_OF_LIST()
     },
+    .subsections = (const VMStateDescription * []) {
+        &vmstate_virtio_balloon_page_poison,
+        NULL
+    }
 };
 
 static void virtio_balloon_device_realize(DeviceState *dev, Error **errp)
@@ -446,6 +878,10 @@ static void virtio_balloon_device_realize(DeviceState *dev, Error **errp)
     s->ivq = virtio_add_queue(vdev, 128, virtio_balloon_handle_output);
     s->dvq = virtio_add_queue(vdev, 128, virtio_balloon_handle_output);
     s->svq = virtio_add_queue(vdev, 128, virtio_balloon_receive_stats);
+    if (virtio_has_feature(s->host_features, VIRTIO_BALLOON_F_REPORTING)) {
+        s->reporting_vq = virtio_add_queue(vdev, 32,
+                                           virtio_balloon_handle_report);
+    }
 
     reset_stats(s);
 }
@@ -469,6 +905,17 @@ static void virtio_balloon_device_reset(VirtIODevice *vdev)
         g_free(s->stats_vq_elem);
         s->stats_vq_elem = NULL;
     }
+    s->poison_val = 0;
+    s->report_log_last_ms = 0;
+    s->report_log_count = 0;
+    s->report_log_in_num = 0;
+    s->report_log_reported_bytes = 0;
+    s->report_log_madvise_ok_bytes = 0;
+    s->report_log_madvise_fail_bytes = 0;
+    s->report_log_bad_addr_bytes = 0;
+    s->report_log_unaligned_bytes = 0;
+    s->report_log_skipped_bytes = 0;
+    s->report_log_hvf_reclaim_bytes = 0;
 }
 
 static void virtio_balloon_set_status(VirtIODevice *vdev, uint8_t status)
@@ -509,6 +956,10 @@ static const VMStateDescription vmstate_virtio_balloon = {
 static Property virtio_balloon_properties[] = {
     DEFINE_PROP_BIT("deflate-on-oom", VirtIOBalloon, host_features,
                     VIRTIO_BALLOON_F_DEFLATE_ON_OOM, false),
+    DEFINE_PROP_BIT("page-poison", VirtIOBalloon, host_features,
+                    VIRTIO_BALLOON_F_PAGE_POISON, false),
+    DEFINE_PROP_BIT("free-page-reporting", VirtIOBalloon, host_features,
+                    VIRTIO_BALLOON_F_REPORTING, false),
     DEFINE_PROP_END_OF_LIST(),
 };
 

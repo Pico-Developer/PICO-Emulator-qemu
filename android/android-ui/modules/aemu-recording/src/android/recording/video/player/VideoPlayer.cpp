@@ -513,7 +513,7 @@ int AudioDecoder::decodeAudioFrame(AVStream* stream, AVFrame* frame) {
 
         af->pts =
                 (frame->pts == AV_NOPTS_VALUE) ? NAN : frame->pts * av_q2d(tb);
-        af->pos = frame->pkt_pos;
+        af->pos = mLeftoverPkt.pos;
         af->serial = getPktSerial();
         af->duration =
                 av_q2d((AVRational){frame->nb_samples, frame->sample_rate});
@@ -638,7 +638,7 @@ int VideoDecoder::processVideoFrame(AVFrame* frame) {
         double pts = (frame->pts == AV_NOPTS_VALUE)
                              ? NAN
                              : frame->pts * av_q2d(stream->time_base);
-        return mPlayer->queuePicture(frame, pts, duration, frame->pkt_pos,
+        return mPlayer->queuePicture(frame, pts, duration, mLeftoverPkt.pos,
                                      getPktSerial());
     }
 
@@ -806,7 +806,7 @@ static const std::map<int, std::string> sCudaCodecMap = {
 
 static const std::map<int, std::string> sAmfCodecMap = {
         {AV_CODEC_ID_VP8, kUnsupported},
-        {AV_CODEC_ID_VP9, kUnsupported},
+        {AV_CODEC_ID_VP9, "vp9_amf"},
         {AV_CODEC_ID_H264, "h264_amf"},
         {AV_CODEC_ID_HEVC, "hevc_amf"}};
 

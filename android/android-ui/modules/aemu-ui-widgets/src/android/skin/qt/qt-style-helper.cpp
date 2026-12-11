@@ -1,4 +1,5 @@
 #include "qt-style-helper.h"
+#include "qt-combobox-style-helper.h"
 #include <QFile>
 #include <QSettings>
 #include <QSharedPointer>
@@ -7,7 +8,6 @@
 #include "android/skin/qt/qt-settings.h"
 
 namespace pico {
-
 QtStyleHelper::QtStyleHelper() {
     mCurrentTheme = UiTheme::PICO_DARK;
     mHashThemeStyle.clear();
@@ -44,11 +44,7 @@ void QtStyleHelper::setButtonEnabled(QPushButton* button,
 }
 
 void QtStyleHelper::changeComboBoxStyle(QComboBox* comboBox) {
-    comboBox->setStyle(QStyleFactory::create("fusion"));
-    comboBox->view()->window()->setWindowFlags(
-            Qt::Popup | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
-    comboBox->view()->window()->setAttribute(Qt::WA_TranslucentBackground);
-    comboBox->setView(new QListView());
+    QtComboBoxStyleHelper::apply(comboBox);
 }
 
 const QHash<UiTheme, QString> QtStyleHelper::mHashQssPath = {

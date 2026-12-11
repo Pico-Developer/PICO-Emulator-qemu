@@ -253,6 +253,8 @@ hw/intc/arm_gicv3_common.c
 hw/intc/arm_gicv3_dist.c
 hw/intc/arm_gicv3_its_common.c
 hw/intc/arm_gicv3_redist.c
+hw/intc/arm_gicv3_hvf.c
+hw/intc/arm_gicv3_hvf_stub.c
 hw/intc/imx_avic.c
 hw/intc/imx_gpcv2.c
 hw/intc/intc.c

@@ -88,7 +88,7 @@ void MachOImageAnnotationsReader::ReadCrashReporterClientAnnotations(
     return;
   }
 
-  if (crash_info.version != 4 && crash_info.version != 5) {
+  if (crash_info.version != 4 && crash_info.version != 5 && crash_info.version != 7) {
     LOG(WARNING) << "unexpected crash info version " << crash_info.version
                  << " in " << name_;
     return;

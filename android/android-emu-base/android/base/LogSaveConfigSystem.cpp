@@ -30,6 +30,14 @@ const constexpr char kLogDir[] = "qemu-log";
 static HANDLE hLogFile;
 #endif
 
+static bool fillLocalTime(time_t now, std::tm* local_time) {
+#ifdef _MSC_VER
+    return localtime_s(local_time, &now) == 0;
+#else
+    return localtime_r(&now, local_time) != nullptr;
+#endif
+}
+
 class LogSaveConfig : public LogOutputHandle {
 
 public:
@@ -67,16 +75,17 @@ private:
             return false;
         }
 
-        //create  /tempDir/qemu-log/yyyy-mm-dd_hh-mm-ss.log file
-        struct timeval tv;
-        gettimeofday(&tv, nullptr);
-        time_t now = tv.tv_sec;
-        struct tm* time = localtime(&now);
-
-        char logFileName[80] = {0};
-        strftime(logFileName, sizeof(logFileName), "%Y-%m-%d_%H-%M-%S.log", time);
+        // create /tempDir/qemu-log/emu-YYYYMMDD-HHMMSS.log file
+        time_t now = time(nullptr);
+        std::tm local_time = {};
+        char logFileName[80] = "emu.log";
+        if (fillLocalTime(now, &local_time)) {
+            strftime(logFileName, sizeof(logFileName), "emu-%Y%m%d-%H%M%S.log",
+                     &local_time);
+        }
         std::string currentLogFile = ::android::base::pj(logDir, logFileName);
-        printf("LogSaveConfig======   initialize currentLogFile  %s\n", currentLogFile.c_str());
+        printf("LogSaveConfig======   initialize currentLogFile  %s\n",
+               currentLogFile.c_str());
 #ifdef _MSC_VER
         auto normalized = PathUtils::recompose(PathUtils::decompose(currentLogFile));
         Win32UnicodeString wpath(normalized);

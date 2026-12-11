@@ -1,0 +1,14 @@
+{
+  "op": "inject_hand_sequence",
+  "recordDiagnostics": true,
+  "tracks": [{
+    "hand": "right",
+    "keyframes": [
+      {"atMs": 0, "x": 0.5, "y": 0.5, "depthMeters": 0.5, "gesture": "open", "poseId": "right-open"},
+      {"atMs": 600, "x": 0.5, "y": 0.5, "depthMeters": 0.5, "gesture": "pinch", "poseId": "right-open",
+       "rootTransform": {"translationMeters": [0.15, 0, 0], "rotation": [0, 0, 0.70710678, 0.70710678], "pivotJoint": "wrist"}},
+      {"atMs": 900, "x": 0.5, "y": 0.5, "depthMeters": 0.5, "gesture": "release", "poseId": "right-open",
+       "rootTransform": {"translationMeters": [0.15, 0, 0], "rotation": [0, 0, 0.70710678, 0.70710678], "pivotJoint": "wrist"}}
+    ]
+  }]
+}

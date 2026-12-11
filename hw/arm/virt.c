@@ -44,6 +44,7 @@
 #include "sysemu/ranchu.h"
 #include "sysemu/sysemu.h"
 #include "sysemu/kvm.h"
+#include "sysemu/hvf.h"
 #include "hw/compat.h"
 #include "hw/loader.h"
 #include "exec/address-spaces.h"
@@ -572,7 +573,7 @@ static void create_gic(VirtMachineState *vms, qemu_irq *pic)
      * interrupts; there are always 32 of the former (mandated by GIC spec).
      */
     qdev_prop_set_uint32(gicdev, "num-irq", NUM_IRQS + 32);
-    if (!kvm_irqchip_in_kernel()) {
+    if (!kvm_irqchip_in_kernel() && !(hvf_enabled() && hvf_irqchip_in_kernel())) {
         qdev_prop_set_bit(gicdev, "has-security-extensions", vms->secure);
     }
     qdev_init_nofail(gicdev);
@@ -634,6 +635,10 @@ static void create_gic(VirtMachineState *vms, qemu_irq *pic)
         create_its(vms, gicdev);
     } else if (type == 2) {
         create_v2m(vms, pic);
+    } else if (type == 3) {
+        if (hvf_enabled() && hvf_irqchip_in_kernel()) {
+            create_v2m(vms, pic);
+        }
     }
 }
 
@@ -1318,6 +1323,13 @@ static void machvirt_init(MachineState *machine)
     MemoryRegion *ram = g_new(MemoryRegion, 1);
     bool firmware_loaded = bios_name || drive_get(IF_PFLASH, 0, 0);
 
+    if (hvf_enabled() && hvf_irqchip_in_kernel()) {
+        if (vms->gic_version != 3) {
+            vms->gic_version = 3;
+        }
+        vms->its = false;
+    }
+
     /* We can probe only here because during property set
      * KVM is not available yet
      */
@@ -1595,6 +1607,7 @@ static void virt_set_virt(Object *obj, bool value, Error **errp)
     VirtMachineState *vms = VIRT_MACHINE(obj);
 
     vms->virt = value;
+    hvf_nested_virt_enable(value);
 }
 
 static bool virt_get_highmem(Object *obj, Error **errp)

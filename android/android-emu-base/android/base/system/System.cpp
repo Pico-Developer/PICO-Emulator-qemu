@@ -2019,7 +2019,9 @@ public:
         temp_file_path.resize(strlen(temp_file_path.c_str()));
         auto tmpFileDeleter = base::makeCustomScopedPtr(
                /* std::string* */ &temp_file_path,
-               /* T? */ [](const std::string* name) { remove(name->c_str()); });
+               /* T? */ [](const std::string* name) {
+                   System::get()->deleteFile(*name);
+               });
 
         if (!runCommand(commandLine,
                         RunOptions::WaitForCompletion |
@@ -3054,8 +3056,9 @@ bool System::pathFreeSpaceInternal(std::string_view path,
                                    FileSize* spaceInBytes) {
 #ifdef _WIN32
     ULARGE_INTEGER freeBytesAvailableToUser;
-    bool result = GetDiskFreeSpaceEx(c_str(path), &freeBytesAvailableToUser,
-                                     NULL, NULL);
+    const Win32UnicodeString pathUnicode(path.data(), path.size());
+    bool result = GetDiskFreeSpaceExW(pathUnicode.c_str(),
+                                      &freeBytesAvailableToUser, NULL, NULL);
     if (!result) {
         return false;
     }
@@ -3900,7 +3903,7 @@ void System::deleteTempDir() {
 }
 
 //static
-void System::waitAndKillSelf(int numSeconds) {
+void System::waitAndKillSelf(int numSeconds, const std::string& avdName) {
     // start a process that sleeps and kill forcefully
     const auto progDirSystem =
             android::base::System::get()->getLauncherDirectory();
@@ -3923,11 +3926,17 @@ void System::waitAndKillSelf(int numSeconds) {
     mycmds.push_back("-sleep");
     snprintf(buf, sizeof(buf), "%d", numSeconds);
     mycmds.push_back(buf);
+    mycmds.push_back("-ignore");
+    if (!avdName.empty()) {
+        mycmds.push_back("-avd");
+        mycmds.push_back(avdName);
+    }
 
     dinfo("Wait for emulator (pid %d) %d seconds to shutdown gracefully before kill;"
-    "you can set environment variable ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL(in seconds) to change the default value (%d seconds)\n",
+    "you can set environment variable ANDROID_EMULATOR_WAIT_TIME_BEFORE_KILL(in seconds) to change the default value (%d seconds)",
             getpid(), numSeconds, DEFAULT_WAIT_TIME_BEFORE_KILL_IN_SECONDS);
-    System::get()->runCommand(mycmds, android::base::RunOptions::DontWait);
+    bool result = System::get()->runCommand(mycmds, android::base::RunOptions::DontWait);
+    dinfo("Emulator process termination status: %d", result);
 }
 
 // static

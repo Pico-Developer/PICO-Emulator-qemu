@@ -437,7 +437,7 @@ int          avdInfo_getSnapshotPresent(const AvdInfo* i);
 
 /* Returns the incremental version number of the AVD's system image.
  */
-int avdInfo_getSysImgIncrementalVersion(const AvdInfo* i);
+uint64_t avdInfo_getSysImgIncrementalVersion(const AvdInfo* i);
 
 /* Return the tag of a specific AVD in the format of "|tag.id|[|tag.display|]".
  *  The default value is "default [Default]". The implementation is in reference
@@ -451,11 +451,30 @@ const char* avdInfo_getTag(const AvdInfo* i);
  */
 const char* avdInfo_getSdCardSize(const AvdInfo* i);
 
+/* Return data partition size in bytes, or 0 if unavailable. */
+int64_t avdInfo_getDataPartitionSize(const AvdInfo* i);
+
+/* Return configured RAM size in MB, or 0 if unavailable. */
+int avdInfo_getRamSize(const AvdInfo* i);
+
 /* Returns true if the system image has problems with guest rendering. */
 bool avdInfo_sysImgGuestRenderingBlacklisted(const AvdInfo* i);
 
 /* Replace the disk.dataPartition.size in avd config.ini */
 void avdInfo_replaceDataPartitionSizeInConfigIni(AvdInfo* i, int64_t sizeBytes);
+
+/* Replace hw.ramSize in avd config.ini */
+void avdInfo_replaceRamSizeInConfigIni(AvdInfo* i, int sizeMb);
+
+/* Replace fastboot.forceColdBoot in avd config.ini */
+bool avdInfo_replaceForceColdBootInConfigIni(AvdInfo* i,
+                                             bool forceColdBoot);
+
+/* Replace resolution-related entries in avd config.ini */
+void avdInfo_replaceResolutionInConfigIni(AvdInfo* i,
+                                          int width,
+                                          int height,
+                                          const char* skinName);
 
 bool avdInfo_isMarshmallowOrHigher(AvdInfo* i);
 

@@ -2,6 +2,8 @@
 #include <string.h>
 #include <stdio.h>
 
+#include "logger.h"
+
 uint32_t android_get_x86_cpuid_function_max() {
     uint32_t function_max;
     android_get_x86_cpuid(0, 0, &function_max, 0, 0, 0);
@@ -54,7 +56,6 @@ void android_get_x86_cpuid(uint32_t function,
         *edx = vec[3];
     }
 #else
-
     printf("__x86_64__ 11 not defined\n");
 #endif
 }
@@ -93,26 +94,38 @@ void android_get_x86_cpuid_vmhost_vendor_id(char* buf, size_t buf_len)
     char _buf[13] = { 0 };
 
     memset(buf, 0, buf_len);
-    if (buf_len < 13)
-    {
+    if (buf_len < 13) {
         return;
     }
-    // Check hypervisor flags before querying leaf 0x40000x00
-    // Some platform will return garbage for leaf 0x400000x00
-    if (!android_get_x86_cpuid_is_vcpu())
-    {
-        printf("is vcpu false ,return\n");
+
+    // if not vcpu , mean hypervisor not running
+    if (!android_get_x86_cpuid_is_vcpu()) {
+        dprint("is vcpu false ,return\n");
         return;
     }
     android_get_x86_cpuid(0x40000000, 0,
-                          0, (uint32_t*)buf, (uint32_t*)(buf+4), (uint32_t*)(buf+8));
+                          0, (uint32_t*)buf,
+                          (uint32_t*)(buf+4), (uint32_t*)(buf+8));
+
     // KVM/Xen with Hyper-V enlightenment will present "Microsoft Hv"
     // on leaf 0x40000000. Get id from 0x40000100
     if (strcmp(buf, "Microsoft Hv") == 0) {
+        dprint("android_get_x86_cpuid_vmhost_vendor_id query 0x40000000 "
+               "return Microsoft Hv\n");
         android_get_x86_cpuid(0x40000100, 0,
-                              NULL, (uint32_t*)_buf, (uint32_t*)(_buf+4), (uint32_t*)(_buf+8));
-        if (_buf[0])
+                              NULL, (uint32_t*)_buf,
+                              (uint32_t*)(_buf+4), (uint32_t*)(_buf+8));
+        if (_buf[0]) {
+            dprint("android_get_x86_cpuid_vmhost_vendor_id query 0x40000100 "
+                   "return:%s\n", _buf[0]);
             memcpy(buf, _buf, 13);
+        } else {
+            dprint("android_get_x86_cpuid_vmhost_vendor_id query 0x40000100 "
+                   "return 0\n");
+        }
+    } else {
+        dprint("android_get_x86_cpuid_vmhost_vendor_id query 0x40000000 "
+               "return :%s\n", buf);
     }
 }
 
@@ -142,25 +155,33 @@ CpuVendorIdType android_get_x86_cpuid_vendor_id_type(const char* vendor_id)
 
 CpuVendorVmType android_get_x86_cpuid_vendor_vmhost_type(const char* vendor_id) {
     if (!vendor_id) {
+        dprint("android_get_x86_cpuid_vendor_vmhost_type return VENDOR_VM_OTHER");
         return VENDOR_VM_OTHER;
     }
 
     if (vendor_id[0] == 0) {
+        dprint("android_get_x86_cpuid_vendor_vmhost_type return VENDOR_VM_NOTVM, "
+               "mean a real cpu");
         return VENDOR_VM_NOTVM;
     }
     if (strcmp(vendor_id, "VMWareVMWare") == 0) {
+        dprint("android_get_x86_cpuid_vendor_vmhost_type return VENDOR_VM_VMWARE");
         return VENDOR_VM_VMWARE;
     }
     if (strcmp(vendor_id, "KVMKVMKVM") == 0) {
+        dprint("android_get_x86_cpuid_vendor_vmhost_type return VENDOR_VM_KVM");
         return VENDOR_VM_KVM;
     }
     if (strcmp(vendor_id, "VBoxVBoxVBox") == 0) {
+        dprint("android_get_x86_cpuid_vendor_vmhost_type return VENDOR_VM_VBOX");
         return VENDOR_VM_VBOX;
     }
     if (strcmp(vendor_id, "Microsoft Hv") == 0) {
+        dprint("android_get_x86_cpuid_vendor_vmhost_type return VENDOR_VM_HYPERV");
         return VENDOR_VM_HYPERV;
     }
     if (strcmp(vendor_id, "XenVMMXenVMM") == 0) {
+        dprint("android_get_x86_cpuid_vendor_vmhost_type return VENDOR_VM_XEN");
         return VENDOR_VM_XEN;
     }
 
@@ -177,9 +198,16 @@ bool android_get_x86_cpuid_vmx_support()
         // now we need to confirm that this is an Intel CPU
         char vendor_id[13];
         android_get_x86_cpuid_vendor_id(vendor_id, sizeof(vendor_id));
+        dprint("android_get_x86_cpuid_vmx_support check vtx support, "
+               "vendor is:%s\n", vendor_id);
         if (android_get_x86_cpuid_vendor_id_type(vendor_id) == VENDOR_ID_INTEL) {
             return true;
+        } else {
+            dprint("android_get_x86_cpuid_vmx_support check vtx support, "
+                   "but vendor id is:%s, not intel, return false\n", vendor_id);
         }
+    } else {
+        dprint("android_get_x86_cpuid_vmx_support check vtx not support\n");
     }
 
     return false;
@@ -195,9 +223,16 @@ bool android_get_x86_cpuid_svm_support()
         // make sure it's an AMD processor
         char vendor_id[13];
         android_get_x86_cpuid_vendor_id(vendor_id, sizeof(vendor_id));
+        dprint("android_get_x86_cpuid_svm_support check svm support, "
+               "vendor is:%s\n", vendor_id);
         if (android_get_x86_cpuid_vendor_id_type(vendor_id) == VENDOR_ID_AMD) {
             return true;
+        } else {
+            dprint("android_get_x86_cpuid_svm_support check svm support, "
+                   "but vendor id is:%s, not amd, return false\n", vendor_id);
         }
+    } else {
+        dprint("android_get_x86_cpuid_svm_support check svm not support\n");
     }
 
     return false;
@@ -212,7 +247,8 @@ bool android_get_x86_cpuid_is_vcpu()
     // output of running CPUID when eax=1: if the output ECX has bit 31 set
     // (cite: https://lwn.net/Articles/301888/ ).
     const uint32_t CPUID_1_ECX_VCPU = (1<<31); // This is a virtual CPU
-    printf("get cpuid is vcpu cpuid_function1_ecx:%x, CPUID_1_ECX_VCPU:%x\n", cpuid_function1_ecx, CPUID_1_ECX_VCPU);
+    printf("get cpuid is vcpu cpuid_function1_ecx:%x, CPUID_1_ECX_VCPU:%x\n",
+            cpuid_function1_ecx, CPUID_1_ECX_VCPU);
     return (cpuid_function1_ecx & CPUID_1_ECX_VCPU) != 0;
 }
 
@@ -267,4 +303,3 @@ bool android_get_x86_cpuid_hyperv_root()
     const uint32_t HV_PARTITION_PRIVILEGE_CPUMANAGEMENT = (1<<12);
     return (cpuid_function40000003_ebx & HV_PARTITION_PRIVILEGE_CPUMANAGEMENT) != 0;
 }
-

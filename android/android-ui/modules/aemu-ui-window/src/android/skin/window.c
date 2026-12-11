@@ -2688,6 +2688,17 @@ void skin_window_process_event(SkinWindow* window, SkinEvent* ev) {
             if (window->drag_x_start == 0 && window->drag_y_start == 0) {
                 // Button is not pressed. Check the position and set the cursor.
                 skin_window_find_finger(window, finger, mx, my, displayId);
+
+                // Screen recording cursor overlay:
+                // publish display-local cursor pos; (-1,-1) hides it.
+                if (finger->inside) {
+                    screen_recorder_set_cursor_state(
+                            finger->pos.x, finger->pos.y, mouse->button_pressed,
+                            (int)displayId);
+                } else {
+                    screen_recorder_set_cursor_state(
+                            -1, -1, mouse->button_pressed, (int)displayId);
+                }
             } else {
                 if (finger->at_corner) {
                     // Resize: just update the overlay until the mouse button is

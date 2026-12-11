@@ -84,6 +84,25 @@ extern int camera_device_start_capturing(CameraDevice* cd,
                                          int frame_width,
                                          int frame_height);
 
+enum CameraStartFlags {
+    CAMERA_START_DEFAULT = 0,
+    CAMERA_START_PREFER_WIDE_ASPECT_RATIO = 1 << 0,
+};
+
+extern int camera_device_start_capturing_with_flags(CameraDevice* cd,
+                                                    uint32_t pixel_format,
+                                                    int frame_width,
+                                                    int frame_height,
+                                                    int flags);
+
+/* Returns the current backend capture/output frame size after capturing starts.
+ * Return:
+ *  0 on success, or non-zero value on failure.
+ */
+extern int camera_device_get_capturing_frame_size(CameraDevice* cd,
+                                                  int* frame_width,
+                                                  int* frame_height);
+
 /* Stops capturing frames from the camera device.
  * Param:
  *  cd - Camera descriptor representing a camera device opened in
@@ -92,6 +111,19 @@ extern int camera_device_start_capturing(CameraDevice* cd,
  *  0 on success, or non-zero value on failure.
  */
 extern int camera_device_stop_capturing(CameraDevice* cd);
+
+/* Describes a raw frame returned directly from the backend, before any
+ * direction/orientation conversion. The framebuffer pointer is owned by the
+ * backend and remains valid until the next raw read or capture stop.
+ */
+typedef struct CameraRawFrame {
+    const uint8_t* framebuffer;
+    size_t size;
+    int width;
+    int height;
+    int stride;
+    uint32_t pixel_format;
+} CameraRawFrame;
 
 /* Captures a frame from the camera device.
  * Param:
@@ -115,6 +147,32 @@ extern int camera_device_read_frame(CameraDevice* cd,
                                     float b_scale,
                                     float exp_comp,
                                     const char* direction);
+
+/* Captures a frame from the camera device without applying camera direction
+ * and coarse-orientation based rotation. Format conversion and scaling still
+ * follow the backend's regular read-frame path.
+ * Return values follow camera_device_read_frame().
+ */
+extern int camera_device_read_frame_no_rotation(CameraDevice* cd,
+                                                ClientFrame* result_frame,
+                                                float r_scale,
+                                                float g_scale,
+                                                float b_scale,
+                                                float exp_comp,
+                                                const char* direction);
+
+/* Reads a raw backend frame, before convert_frame() applies camera direction
+ * and coarse-orientation semantics.
+ * Return values follow camera_device_read_frame():
+ *  0 success, 1 no frame available yet, non-zero failure.
+ */
+extern int camera_device_read_frame_raw(CameraDevice* cd,
+                                        CameraRawFrame* result_frame,
+                                        const char* direction);
+
+/* Controls whether camera backends should maintain raw frames. */
+extern void camera_set_raw_frame_enabled(int enabled);
+extern int camera_is_raw_frame_enabled(void);
 
 /* Closes camera device, opened in camera_device_open routine.
  * Param:

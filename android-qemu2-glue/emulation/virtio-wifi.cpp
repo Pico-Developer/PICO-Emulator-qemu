@@ -190,6 +190,20 @@ static void virtio_consume_vqelem(VirtQueue* vq, VirtQueueElement* elem, size_t 
 }
 
 // If the vq is tx_p2p, then it is destined for remote VM.
+//
+// Notify semantics must match upstream virtio-net (hw/net/virtio-net.c
+// :virtio_net_flush_tx): after every successful virtqueue_push the guest must
+// be told that a TX descriptor has been consumed, otherwise the guest's
+// virtio TX ring will appear permanently full once the device processes a
+// burst >= tx_burst (256) frames in a single flush. Skipping the per-packet
+// notify here was the root cause of "WiFi stalls under specific traffic and
+// does not recover after reboot" (only the TX path stalls -- guest still
+// receives incoming frames via the unaffected RX path).
+//
+// Return value:
+//   true  -> caller (tx_bh) should reschedule itself to continue draining
+//   false -> caller can clear tx_waiting and wait for the next guest kick or
+//            for the async tx_complete callback.
 static bool virtio_wifi_flush_tx(VirtIOWifiQueue* q) {
     GlobalState& state = *globalState();
     VirtIOWifi* n = state.wifi;
@@ -200,6 +214,7 @@ static bool virtio_wifi_flush_tx(VirtIOWifiQueue* q) {
 
     if (q->async_tx.elem) {
         virtio_consume_vqelem(vq, q->async_tx.elem, 0);
+        virtio_notify(vdev, vq);
         q->async_tx.elem = nullptr;
         ++num_packets;
     }
@@ -208,29 +223,35 @@ static bool virtio_wifi_flush_tx(VirtIOWifiQueue* q) {
         VirtQueueElement* elem = static_cast<VirtQueueElement*>(
                 virtqueue_pop(vq, sizeof(VirtQueueElement)));
         if (!elem) {
+            // Queue drained. Re-enable kick notifications so the next guest
+            // doorbell wakes us up, and let tx_bh stop scheduling itself.
             virtio_queue_set_notification(vq, 1);
-            if (num_packets > 0) {
-                virtio_notify(vdev, vq);
-                return true;
-            } else {
-                return false;
-            }
+            return false;
         }
 
         IOVector iovec(elem->out_sg, elem->out_sg + elem->out_num);
         const int sendResult = state.wifiService->send(iovec);
         if (sendResult == -EBUSY) {
+            // Slirp/NIC backpressure: defer this elem until the async
+            // tx_complete callback re-enters flush_tx.
             q->async_tx.elem = elem;
             virtio_queue_set_notification(vq, 0);
             return false;
         }
 
         virtio_consume_vqelem(vq, elem, 0);
+        // ★ Per-packet virtio_notify: required so the guest can reclaim
+        //   used TX descriptors during long bursts. Missing this call
+        //   caused the guest TX ring to lock up after ~256 frames.
+        virtio_notify(vdev, vq);
         ++num_packets;
     }
 
+    // Hit the tx_burst fairness limit. Return true so tx_bh reschedules
+    // itself and continues draining whatever is still pending in the vq,
+    // matching upstream virtio-net behaviour.
     virtio_queue_set_notification(vq, 1);
-    return false;
+    return true;
 }
 
 // This function will only be called when the frame is sent to qemu networking.

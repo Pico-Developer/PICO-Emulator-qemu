@@ -211,20 +211,27 @@ function(internal_android_install_file_force_exec SRC DST_DIR ORIGIN_FILE  INSTA
   android_log(STATUS
               "install(PROGRAMS ${SRC} ${REAL_SRC} DESTINATION ${DST_DIR})")
   install(PROGRAMS ${SRC} DESTINATION ${DST_DIR})
-  if (LINUX_X86_64 AND FNAME MATCHES "QtWebEngineProcess")
-    # b/327414683: Figure out why llvm-objcopy --strip-unneeded corrupts QtWebEngineProcess
-    android_log(STATUS "Skipping stripping of QtWebEngineProcess")
-  else()
-    android_strip_prebuilt("${DST_DIR}/${FNAME}" "${ORIGIN_FILE}")
-  endif()
+  _android_conditional_strip("${DST_DIR}/${FNAME}" "${FNAME}" "${ORIGIN_FILE}")
   android_install_license(${INSTALL_DEPENDENCIES} "${DST_DIR}/${FNAME}")
   # Check if we have a symlink, gradle doesn't support symlinks, so we are
   # copying it 2x
   if(NOT ${SRC} STREQUAL ${REAL_SRC})
     android_log("${SRC} ==> ${REAL_SRC}")
     install(PROGRAMS ${REAL_SRC} DESTINATION ${DST_DIR})
-    android_strip_prebuilt("${DST_DIR}/${FNAME_REAL}" "${ORIGIN_FILE}")
+    _android_conditional_strip("${DST_DIR}/${FNAME_REAL}" "${FNAME_REAL}" "${ORIGIN_FILE}")
     android_install_license(${INSTALL_DEPENDENCIES} "${DST_DIR}/${FNAME_REAL}")
+  endif()
+endfunction()
+
+function(_android_conditional_strip FILE_PATH FILE_NAME ORIGIN_FILE)
+  set(NO_STRIP_EXTENSIONS "\\.(js|html|svg|png|json|dat|pak)$")
+  if(FILE_NAME MATCHES "${NO_STRIP_EXTENSIONS}")
+    android_log(STATUS "Skipping stripping of non-binary file: ${FILE_NAME}")
+  elseif(LINUX_X86_64 AND FILE_NAME MATCHES "QtWebEngineProcess")
+    # b/327414683: Figure out why llvm-objcopy --strip-unneeded corrupts QtWebEngineProcess
+    android_log(STATUS "Skipping stripping of QtWebEngineProcess")
+  else()
+    android_strip_prebuilt("${FILE_PATH}" "${ORIGIN_FILE}")
   endif()
 endfunction()
 

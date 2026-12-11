@@ -196,6 +196,41 @@ propertyFile_getInt(const FileData* data, const char* key, int _default,
     return (int)val;
 }
 
+uint64_t propertyFile_getUInt64(const FileData* data,
+                                const char* key,
+                                uint64_t _default,
+                                SearchResult* searchResult) {
+    char* prop = propertyFile_getValue((const char*)data->data,
+                                       data->size,
+                                       key);
+    if (!prop) {
+        if (searchResult) {
+            *searchResult = RESULT_NOT_FOUND;
+        }
+        return _default;
+    }
+
+    char* end;
+    errno = 0;
+    unsigned long long val = strtoull(prop, &end, 10);
+    if (errno == ERANGE || val > UINT64_MAX || prop[0] == '-' ||
+        end == prop || *end != '\0') {
+        D("Invalid uint64 property: '%s:%s'", key, prop);
+        AFREE(prop);
+        if (searchResult) {
+            *searchResult = RESULT_INVALID;
+        }
+        return _default;
+    }
+
+    AFREE(prop);
+
+    if (searchResult) {
+        *searchResult = RESULT_FOUND;
+    }
+    return (uint64_t)val;
+}
+
 bool propertyFile_getBool(const FileData* data, const char* key, bool _default,
                         SearchResult* searchResult) {
     char* prop = propertyFile_getValue((const char*)data->data,

@@ -116,6 +116,9 @@ extern int   proxy_manager_add( const SockAddress*   address,
 // that was passed to proxy_manager_add().
 extern void  proxy_manager_del( void*  ev_opaque );
 
+/* Drop all proxy services and fail any pending connection requests. */
+extern void  proxy_manager_reset( void );
+
 // This function checks that one can connect to a given proxy. It will simply
 // try to connect() to it, for a specified timeout, in milliseconds, then close
 // the connection.

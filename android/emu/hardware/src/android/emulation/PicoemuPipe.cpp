@@ -28,12 +28,14 @@
 #include <cassert>    // for assert
 #include <cstdio>     // for printf
 #include <cstring>    // for memcpy, size_t
+#include <limits>     // for numeric_limits
 #include <utility>    // for move swap
 
 namespace android {
 namespace emulation {
 
-bool PicoemuPipeManager::sPipeEnabled = false;
+std::atomic<bool> PicoemuPipeManager::sPipeEnabled{false};
+bool sTrackimgModeReset = false;
 std::unordered_map<std::string, PicoemuPipe*> PicoemuPipeManager::sPicoPipeMap =
         {};
 std::mutex PicoemuPipeManager::sPicoPipeMapLock;
@@ -64,7 +66,6 @@ int PicoemuPipe::processOperationpicoemu(OperationType operation,
     const AndroidPipeBuffer* const endPipeBuf = pipeBuf + numPipeBuffers;
     int pipeBufOffset = 0;
     int totalProcessed = 0;
-
     while (pipeBuf != endPipeBuf) {
         // Decide how many bytes need to be read/written during the current
         // iteration.
@@ -109,10 +110,16 @@ int PicoemuPipe::processOperationpicoemu(OperationType operation,
 }
 
 int PicoemuPipe::onGuestRecv(AndroidPipeBuffer* buffers, int numBuffers) {
+    std::lock_guard<std::mutex> recvLock(mGuestRecvLock);
+
     if (!PicoemuPipeManager::isEnabled()) {
-        // Make sure we don't start a new transfer, but don't interrupt the one
-        // already in progress.
-        mGuestWriteState.clearQueued();
+        if (ReadWriteState* stateInProgress =
+                    mGuestWriteState.peekInProgress()) {
+            return processOperationpicoemu(OperationType::WriteToGuest,
+                                           stateInProgress, buffers,
+                                           numBuffers);
+        }
+        return PIPE_ERROR_AGAIN;
     }
 
     if (ReadWriteState* stateWithData = mGuestWriteState.pickStateWithData()) {
@@ -181,11 +188,16 @@ void PicoemuPipe::sendGuestPicoemuContents(const uint8_t* buf, size_t len) {
         return;  // who cares.
     }
 
-    LOG(DEBUG) << "Picoemu update, host->guest, value='"
+    LOG(DEBUG) << "Picoemu update, host->guest, size: " << len << " value='"
                << PicoemuToHexString(buf, len) << "'";
 
     mGuestWriteState.queueContents(buf, len);
     wakeGuestIfNeeded();
+}
+
+void PicoemuPipe::clearQueuedGuestWrites() {
+    std::lock_guard<std::mutex> recvLock(mGuestRecvLock);
+    mGuestWriteState.clearQueued();
 }
 
 PicoemuPipe::Service::Service(const char* service_name)
@@ -199,44 +211,89 @@ AndroidPipe* PicoemuPipe::Service::create(void* hwPipe,
     return pipe;
 }
 
-PicoemuPipe::WritingState::WritingState()
-    : inProgress(&states[0]), queued(&states[1]) {}
+uint8_t cmdBufTrackingMode2[] = {0,0,0,0x3,0,0,0,0x80,0x3f};
+AndroidPipe* PicoemuPipe::Service::load(void* hwPipe,
+                          const char* args,
+                          base::Stream* stream) {
+    auto pipe =  create(hwPipe, args, ANDROID_PIPE_DEFAULT);
+    if (!sTrackimgModeReset) {
+        std::vector<PicoemuPipe::GuestPicoemuCallback> callbacks;
+        PicoemuPipeManager::getGuestPicoemuCallback("emuqtcommand", &callbacks);
+        for (const auto& callback : callbacks) {
+            LOG(DEBUG) << "PicoemuPipe reset tracking mode: 2";
+            callback(cmdBufTrackingMode2, sizeof(cmdBufTrackingMode2));
+        }
+        sTrackimgModeReset = true;
+    }
+    return pipe;
+}
+
+PicoemuPipe::WritingState::WritingState() = default;
 
 void PicoemuPipe::WritingState::queueContents(const uint8_t* buf, size_t len) {
     std::lock_guard<std::mutex> l(lock);
 
-    if (inProgress->isFinished())
-        std::swap(inProgress, queued);
+    const size_t maxU32 = std::numeric_limits<uint32_t>::max();
+    const uint32_t dataSize = len > maxU32 ? static_cast<uint32_t>(maxU32)
+                                           : static_cast<uint32_t>(len);
 
-    queued->buffer.assign(buf, buf + len);
-    queued->dataSizeTransferred = false;
-    queued->dataSize = len;
-    queued->processedBytes = 0;
+    ReadWriteState newState;
+    if (dataSize != 0) {
+        newState.buffer.assign(buf, buf + dataSize);
+    }
+    newState.dataSizeTransferred = false;
+    newState.dataSize = dataSize;
+    newState.processedBytes = 0;
+
+    queuedStates.push_back(std::move(newState));
+}
+
+PicoemuPipe::ReadWriteState* PicoemuPipe::WritingState::peekInProgress() {
+    std::lock_guard<std::mutex> l(lock);
+
+    if (inProgress && !inProgress->isFinished()) {
+        return &(*inProgress);
+    }
+
+    if (inProgress && inProgress->isFinished()) {
+        inProgress.reset();
+    }
+
+    return nullptr;
 }
 
 PicoemuPipe::ReadWriteState* PicoemuPipe::WritingState::pickStateWithData() {
     std::lock_guard<std::mutex> l(lock);
-    if (!inProgress->isFinished()) {
-        return inProgress;
+
+    if (inProgress && !inProgress->isFinished()) {
+        return &(*inProgress);
     }
-    if (!queued->isFinished()) {
-        std::swap(inProgress, queued);
-        return inProgress;
+
+    if (inProgress && inProgress->isFinished()) {
+        inProgress.reset();
     }
+
+    if (!queuedStates.empty()) {
+        inProgress.emplace(std::move(queuedStates.front()));
+        queuedStates.pop_front();
+        return &(*inProgress);
+    }
+
     return nullptr;
 }
 
 void PicoemuPipe::WritingState::clearQueued() {
     std::lock_guard<std::mutex> l(lock);
-    // These two operations together indicate that there's nothing to transfer,
-    // so it won't get picked for sending.
-    queued->reset();
-    queued->dataSizeTransferred = true;
+
+    queuedStates.clear();
+    if (!inProgress || inProgress->isFinished()) {
+        inProgress.reset();
+    }
 }
 
 bool PicoemuPipe::WritingState::hasData() const {
     std::lock_guard<std::mutex> l(lock);
-    return !inProgress->isFinished() || !queued->isFinished();
+    return (inProgress && !inProgress->isFinished()) || !queuedStates.empty();
 }
 
 PicoemuPipe::ReadWriteState::ReadWriteState() {
@@ -251,8 +308,8 @@ uint8_t* PicoemuPipe::ReadWriteState::data() {
 
 int PicoemuPipe::ReadWriteState::size() const {
     return (dataSizeTransferred ? static_cast<int>(buffer.size())
-                                : sizeof(dataSize)) -
-           processedBytes;
+                                : sizeof(dataSize))
+            - processedBytes;
 }
 
 void PicoemuPipe::ReadWriteState::reset() {
@@ -305,11 +362,22 @@ void PicoemuPipeManager::closePicoPipe(PicoemuPipe* pipe) {
 }
 
 void PicoemuPipeManager::setEnabled(bool enabled) {
-    sPipeEnabled = enabled;
+    sPipeEnabled.store(enabled, std::memory_order_relaxed);
+
+    if (enabled) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(sPicoPipeMapLock);
+    for (auto it = sPicoPipeMap.begin(); it != sPicoPipeMap.end(); ++it) {
+        if (it->second) {
+            it->second->clearQueuedGuestWrites();
+        }
+    }
 }
 
 bool PicoemuPipeManager::isEnabled() {
-    return sPipeEnabled;
+    return sPipeEnabled.load(std::memory_order_relaxed);
 }
 
 void PicoemuPipeManager::registerGuestPicoemuCallback(
@@ -345,4 +413,6 @@ void android_init_picoemu_pipe() {
     android::emulation::registerPicoemuPipeService("emusixdof");
     android::emulation::registerPicoemuPipeService("emuhandstate");
     android::emulation::registerPicoemuPipeService("emuqtcommand");
+    android::emulation::registerPicoemuPipeService("emucrashdump");
+    android::emulation::registerPicoemuPipeService("handstrack");
 }

@@ -28,24 +28,33 @@
 #include "android/utils/dll.h"
 #include "android/utils/path.h"
 #include "config-host.h"
-#include "gfxstream/host/Features.h"
+#include "gfxstream/host/features.h"
 #include "host-common/FeatureControl.h"
 #include "host-common/GfxstreamFatalError.h"
 #include "host-common/GoldfishDma.h"
+#include "host-common/GpuDeviceProfile.h"
 #include "host-common/RefcountPipe.h"
 #include "host-common/address_space_device.h"
 #include "host-common/address_space_graphics.h"
-#include "host-common/address_space_graphics_types.h"
+#include "render-utils/address_space_graphics_types.h"
+#include "render-utils/address_space_operations.h"
 #include "host-common/crash-handler.h"
-#include "host-common/dma_device.h"
+#include "host-common/goldfish_sync.h"
+#include "host-common/hw-config.h"
 #include "host-common/opengl/emugl_config.h"
 #include "host-common/opengl/gpuinfo.h"
 
 #include "OpenGLESDispatch/EGLDispatch.h"
 #include "OpenGLESDispatch/GLESv2Dispatch.h"
+#include "render-utils/dma_device.h"
+#include "render-utils/logging_operations.h"
 #include "render-utils/render_api_functions.h"
 
 #include <assert.h>
+#include <cerrno>
+#include <cstdint>
+#include <cstdlib>
+#include <limits>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -74,12 +83,13 @@
         GFXSTREAM_LOG(stderr, 'E', fmt, ##__VA_ARGS__); \
     } while (0);
 
-using namespace gfxstream::gl;
+using namespace gfxstream::host::gl;
 using android::base::pj;
 using android::base::System;
 using android::emulation::asg::AddressSpaceGraphicsContext;
-using android::emulation::asg::ConsumerCallbacks;
-using android::emulation::asg::ConsumerInterface;
+using gfxstream::AsgConsumerCreateInfo;
+using gfxstream::ConsumerCallbacks;
+using gfxstream::ConsumerInterface;
 
 /* Name of the GLES rendering library we're going to use */
 #ifdef AEMU_GFXSTREAM_BACKEND
@@ -88,6 +98,10 @@ using android::emulation::asg::ConsumerInterface;
 static void (*gfxstream_android_setOpenglesRenderer)(
         gfxstream::RendererPtr* ptr) = NULL;
 static void (*gfxstream_android_stopOpenglesRenderer)(bool wait) = NULL;
+static const void* (*gfxstream_stream_renderer_get_standalone_egl_dispatch)(
+        void) = NULL;
+static const void* (*gfxstream_stream_renderer_get_standalone_gles2_dispatch)(
+        void) = NULL;
 #else
 #define RENDERER_LIB_NAME "libOpenglRender"
 #endif  // AEMU_GFXSTREAM_BACKEND
@@ -139,6 +153,29 @@ static int initOpenglesEmulationFuncs(ADynamicLibrary* rendererLib) {
     LIST_GFXSTREAM_MISC_FUNCTIONS(FUNCTION_)
 #undef LIST_GFXSTREAM_MISC_FUNCTIONS
 #undef FUNCTION_
+
+    using StandaloneDispatchGetter = const void*(void);
+    symbol = adynamicLibrary_findSymbol(
+            rendererLib, "stream_renderer_get_standalone_egl_dispatch",
+            &error);
+    if (symbol) {
+        gfxstream_stream_renderer_get_standalone_egl_dispatch =
+                (StandaloneDispatchGetter*)symbol;
+    } else {
+        I("Optional standalone EGL dispatch unavailable: %s", error);
+        free(error);
+    }
+
+    symbol = adynamicLibrary_findSymbol(
+            rendererLib, "stream_renderer_get_standalone_gles2_dispatch",
+            &error);
+    if (symbol) {
+        gfxstream_stream_renderer_get_standalone_gles2_dispatch =
+                (StandaloneDispatchGetter*)symbol;
+    } else {
+        I("Optional standalone GLESv2 dispatch unavailable: %s", error);
+        free(error);
+    }
 #endif  // AEMU_GFXSTREAM_BACKEND
     return 0;
 }
@@ -152,12 +189,73 @@ static gfxstream::RendererPtr sRenderer = nullptr;
 static const EGLDispatch* sEgl = nullptr;
 static const GLESv2Dispatch* sGlesv2 = nullptr;
 
+static std::string nullToEmptyString(const char* value) {
+    return value ? value : "";
+}
+
+static bool parseGpuDeviceProfileUint32(
+        const char* value,
+        const char* key,
+        uint32_t* parsedValue,
+        uint32_t maxValue = std::numeric_limits<uint32_t>::max()) {
+    if (!value || !value[0]) {
+        return false;
+    }
+
+    char* end = nullptr;
+    errno = 0;
+    const unsigned long long parsed = std::strtoull(value, &end, 0);
+    if (errno != 0 || end == value || *end != '\0' || parsed > maxValue) {
+        E("Invalid GPU device profile value %s=%s; leaving the original value unchanged", key,
+          value);
+        return false;
+    }
+    *parsedValue = static_cast<uint32_t>(parsed);
+    return true;
+}
+
+static android::emulation::GpuDeviceProfile getGpuDeviceProfile() {
+    android::emulation::GpuDeviceProfile profile;
+    const AndroidHwConfig* hw = getConsoleAgents()->settings->hw();
+    if (!hw || !hw->hw_gpu_device_profile_enabled) {
+        return profile;
+    }
+
+    profile.enabled = true;
+    profile.glVendor = nullToEmptyString(hw->hw_gpu_device_profile_gl_vendor);
+    profile.glRenderer = nullToEmptyString(hw->hw_gpu_device_profile_gl_renderer);
+    profile.hasVkVendorId = parseGpuDeviceProfileUint32(
+            hw->hw_gpu_device_profile_vk_vendor_id, "hw.gpu.device_profile.vk.vendor_id",
+            &profile.vkVendorId);
+    profile.hasVkDeviceId = parseGpuDeviceProfileUint32(
+            hw->hw_gpu_device_profile_vk_device_id, "hw.gpu.device_profile.vk.device_id",
+            &profile.vkDeviceId);
+    profile.vkDeviceName = nullToEmptyString(hw->hw_gpu_device_profile_vk_device_name);
+    profile.vkDriverName = nullToEmptyString(hw->hw_gpu_device_profile_vk_driver_name);
+    return profile;
+}
+
 #ifdef AEMU_GFXSTREAM_BACKEND
 static bool sRunningInGfxstreamBackend = false;
+
+static void gfxstreamNoOpAddCrashReporterLog(const char*) {}
+
+static int gfxstreamGetIdentityColorTransform(uint32_t, float outColorMatrix[16]) {
+    for (int i = 0; i < 16; i++) {
+        outColorMatrix[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+    }
+    return 0;
+}
+
+static int gfxstreamNoOpSetColorTransform(uint32_t, const float[16]) {
+    return 0;
+}
+
 // The two functions below only are called in gfxstream backend, which assumes
 // RenderLib is a static library.
 int android_prepareOpenglesEmulation(void) {
     sRunningInGfxstreamBackend = true;
+    I("android_prepareOpenglesEmulation: gfxstream backend path");
     return android_initOpenglesEmulation();
 }
 
@@ -165,6 +263,8 @@ int android_setOpenglesEmulation(void* renderLib,
                                  void* eglDispatch,
                                  void* glesv2Dispatch) {
     sRunningInGfxstreamBackend = true;
+    I("android_setOpenglesEmulation: renderLib=%p egl=%p gles2=%p",
+      renderLib, eglDispatch, glesv2Dispatch);
     return 0;
 }
 #endif  // AEMU_GFXSTREAM_BACKEND
@@ -260,6 +360,36 @@ extern bool isEnabledLocal(Feature feature);
 }
 }  // namespace android
 
+void gfxstreamLoggingCallback(
+        gfxstream_logging_level level,
+        const char* file,
+        int line,
+        const char* function,
+        const char* message) {
+    char severity;
+    switch (level) {
+        case GFXSTREAM_LOGGING_LEVEL_FATAL:
+            severity = 'F';
+            break;
+        case GFXSTREAM_LOGGING_LEVEL_ERROR:
+            severity = 'E';
+            break;
+        case GFXSTREAM_LOGGING_LEVEL_WARNING:
+            severity = 'W';
+            break;
+        case GFXSTREAM_LOGGING_LEVEL_INFO:
+            severity = 'I';
+            break;
+        case GFXSTREAM_LOGGING_LEVEL_DEBUG:
+            severity = 'D';
+            break;
+        case GFXSTREAM_LOGGING_LEVEL_VERBOSE:
+            severity = 'V';
+            break;
+    }
+    OutputLog(stderr, severity, file, line, /*timestamp_us=*/0, "%s", message);
+}
+
 int android_startOpenglesRenderer(
         int width,
         int height,
@@ -286,12 +416,11 @@ int android_startOpenglesRenderer(
     I("%s", gpuInfoAsString.c_str());
 
     sRenderLib->setRenderer(emuglConfig_get_current_renderer());
-    sRenderLib->setAvdInfo(guestPhoneApi, guestApiLevel);
-    sRenderLib->setCrashReporter(&crashhandler_die_format);
-
-    if (android::featurecontrol::isEnabled(android::featurecontrol::Minigbm)) {
+    sRenderLib->setGuestAndroidApiLevel(guestApiLevel);
+    if (android::featurecontrol::isEnabled(android::featurecontrol::Minigbm)
+        || android::featurecontrol::isEnabled(android::featurecontrol::VulkanSnapshots)) {
         // TODO(b/373686455): Disabling VulkanbatchedDescriptorSetUpdate on minigbm results in
-        // crash.
+        // crash. Also required for VulkanSnapshots at this point.
         android::featurecontrol::setIfNotOverriden(
             android::featurecontrol::VulkanBatchedDescriptorSetUpdate, true);
     }
@@ -299,7 +428,7 @@ int android_startOpenglesRenderer(
     gfxstream::host::FeatureSet gfxstreamFeatures;
 #if defined(AEMU_GFXSTREAM_BACKEND)
     using GfxstreamFeaturePtr =
-            gfxstream::host::FeatureInfo(gfxstream::host::FeatureSet::*);
+            gfxstream::host::BoolFeatureInfo(gfxstream::host::FeatureSet::*);
     const std::map<android::featurecontrol::Feature, GfxstreamFeaturePtr>
             kAemuToGfxstreamFeatureMap = {
                     {android::featurecontrol::AsyncComposeSupport,
@@ -335,8 +464,6 @@ int android_startOpenglesRenderer(
                      &gfxstream::host::FeatureSet::NativeTextureDecompression},
                     {android::featurecontrol::NoDelayCloseColorBuffer,
                      &gfxstream::host::FeatureSet::NoDelayCloseColorBuffer},
-                    {android::featurecontrol::PlayStoreImage,
-                     &gfxstream::host::FeatureSet::PlayStoreImage},
                     {android::featurecontrol::RefCountPipe,
                      &gfxstream::host::FeatureSet::RefCountPipe},
                     {android::featurecontrol::SystemBlob,
@@ -384,37 +511,19 @@ int android_startOpenglesRenderer(
                      &gfxstream::host::FeatureSet::VulkanVirtualQueue},
                     {android::featurecontrol::VulkanRobustness,
                      &gfxstream::host::FeatureSet::VulkanRobustness},
+                    {android::featurecontrol::VulkanPerObjectSequence,
+                     &gfxstream::host::FeatureSet::VulkanPerObjectSequence},
             };
     for (const auto& [aemuFeature, gfxstreamFeaturePtr] :
          kAemuToGfxstreamFeatureMap) {
-        (gfxstreamFeatures.*gfxstreamFeaturePtr).enabled =
-                android::featurecontrol::isEnabled(aemuFeature);
+        (gfxstreamFeatures.*gfxstreamFeaturePtr)
+                .setEnabled(android::featurecontrol::isEnabled(aemuFeature));
     }
-
-    gfxstream::host::FeatureDependencyHandler gfxstreamFeaturesDependencyHandler(gfxstreamFeatures);
-    const bool enableFeatureDepsCheck =
-            android::base::getEnvironmentVariable(
-                    "ANDROID_EMU_VK_DISABLE_FEATURE_DEPS_CHECK")
-                    .empty();
-    gfxstream::host::FeatureResult res =  gfxstreamFeaturesDependencyHandler.checkAllDependentFeaturesAreEnabled();
-    if (enableFeatureDepsCheck && !res.first) {
-        E(res.second.c_str());
-        return -1;
-    }
+    gfxstreamFeatures.EglOnEgl.setEnabled(sEgl2egl);
 #else
     // libOpenglRender uses feature control directly.
 #endif
 
-#if defined(AEMU_GFXSTREAM_BACKEND)
-    // Don't override the feature controller when running under
-    // gfxstream_backend_unittests
-    if (!sRunningInGfxstreamBackend) {
-        sRenderLib->setFeatureController(
-                &android::featurecontrol::isEnabledLocal);
-    }
-#else
-    sRenderLib->setFeatureController(&android::featurecontrol::isEnabledLocal);
-#endif
     sRenderLib->setSyncDevice(
             goldfish_sync_create_timeline, goldfish_sync_create_fence,
             goldfish_sync_timeline_inc, goldfish_sync_destroy_timeline,
@@ -426,26 +535,59 @@ int android_startOpenglesRenderer(
                     ? MINIGBM
                     : GOLDFISH_GRALLOC);
 
-    sRenderLib->setLogger(android_opengl_logger_write);
-    sRenderLib->setGLObjectCounter(android::base::GLObjectCounter::get());
-    emugl_dma_ops dma_ops;
+    sRenderLib->setLogger(gfxstreamLoggingCallback);
+    gfxstream_dma_ops dma_ops;
     dma_ops.get_host_addr = android_goldfish_dma_ops.get_host_addr;
     dma_ops.unlock = android_goldfish_dma_ops.unlock;
     sRenderLib->setDmaOps(dma_ops);
-    sRenderLib->setVmOps(*vm_operations);
+    sRenderLib->setVmOps(gfxstream_vm_ops{
+            .map_user_memory = vm_operations->mapUserBackedRam,
+            .unmap_user_memory = vm_operations->unmapUserBackedRam,
+            .unmap_user_memory_async = vm_operations->unmapUserBackedRam,
+            .lookup_user_memory = vm_operations->physicalMemoryGetAddr,
+            .register_vulkan_instance = vm_operations->vulkanInstanceRegister,
+            .unregister_vulkan_instance = vm_operations->vulkanInstanceUnregister,
+            .set_skip_snapshot_save = vm_operations->setSkipSnapshotSave,
+            .set_skip_snapshot_save_reason = vm_operations->setSkipSnapshotSaveReason,
+            .set_snapshot_uses_vulkan = vm_operations->setStatSnapshotUseVulkan,
+            .add_crash_reporter_log = gfxstreamNoOpAddCrashReporterLog,
+    });
     sRenderLib->setAddressSpaceDeviceControlOps(
             get_address_space_device_control_ops());
-    sRenderLib->setWindowOps(*window_agent, *multi_display_agent);
-    sRenderLib->setUsageTracker(android::base::CpuUsage::get(),
-                                android::base::MemoryTracker::get());
+    sRenderLib->setWindowOps(gfxstream_window_ops{
+            .is_current_thread_ui_thread = window_agent->isRunningInUiThread,
+            .run_on_ui_thread = window_agent->runOnUiThread,
+            .paint_multi_display_window = window_agent->paintMultiDisplayWindow,
+            .is_folded = window_agent->isFolded,
+            .get_folded_area = window_agent->getFoldedArea,
+            .get_pico_emulator_monocular = window_agent->getPicoEmulatorMonocular,
+    });
+    sRenderLib->setDisplayOps(gfxstream_multi_display_ops{
+            .is_multi_display_enabled = multi_display_agent->isMultiDisplayEnabled,
+            .is_multi_window = multi_display_agent->isMultiDisplayWindow,
+            .is_pixel_fold = multi_display_agent->isPixelFold,
+            .get_combined_size = multi_display_agent->getCombinedDisplaySize,
+            .get_display_info = multi_display_agent->getMultiDisplay,
+            .get_next_display_info = multi_display_agent->getNextMultiDisplay,
+            .create_display = multi_display_agent->createDisplay,
+            .destroy_display = multi_display_agent->destroyDisplay,
+            .get_display_color_buffer = multi_display_agent->getDisplayColorBuffer,
+            .set_display_color_buffer = multi_display_agent->setDisplayColorBuffer,
+            .get_color_buffer_display = multi_display_agent->getColorBufferDisplay,
+            .get_display_pose = multi_display_agent->getDisplayPose,
+            .set_display_pose = multi_display_agent->setDisplayPose,
+            .get_color_transform_matrix = gfxstreamGetIdentityColorTransform,
+            .set_color_transform_matrix = gfxstreamNoOpSetColorTransform,
+    });
 
+    const auto gpuDeviceProfile = getGpuDeviceProfile();
     sRenderer = sRenderLib->initRenderer(width, height, gfxstreamFeatures,
-                                         sRendererUsesSubWindow, sEgl2egl);
+                                         gpuDeviceProfile, sRendererUsesSubWindow);
 
     if (sRenderer == nullptr) {
         E("Can't initialize RenderLib with parameters: width=%d, height=%d "
-        "sRendererUsesSubWindow=%d sEgl2egl=%d",
-        width, height, sRendererUsesSubWindow, sEgl2egl);
+        "sRendererUsesSubWindow=%d",
+        width, height, sRendererUsesSubWindow);
         return -1;
     }
 #ifdef AEMU_GFXSTREAM_BACKEND
@@ -454,12 +596,24 @@ int android_startOpenglesRenderer(
 
     sEgl = (const EGLDispatch*)sRenderer->getEglDispatch();
     sGlesv2 = (const GLESv2Dispatch*)sRenderer->getGles2Dispatch();
+    I("android_startOpenglesRenderer: renderer=%p egl=%p gles2=%p",
+      sRenderer.get(), sEgl, sGlesv2);
 
     android::snapshot::Snapshotter::get().addOperationCallback(
             [](android::snapshot::Snapshotter::Operation op,
                android::snapshot::Snapshotter::Stage stage) {
-                sRenderer->snapshotOperationCallback(static_cast<int>(op),
-                                                     static_cast<int>(stage));
+                switch (op) {
+                    case android::snapshot::Snapshotter::Operation::Load:
+                        if (stage == android::snapshot::Snapshotter::Stage::Start) {
+                            sRenderer->preLoad();
+                        }
+                        if (stage == android::snapshot::Snapshotter::Stage::End) {
+                            sRenderer->postLoad();
+                        }
+                        break;
+                    default:
+                        break;
+                }
             });
 
     android::emulation::registerOnLastRefCallback(
@@ -467,12 +621,9 @@ int android_startOpenglesRenderer(
 
     ConsumerInterface interface = {
             // create
-            [](struct asg_context context, android::base::Stream* loadStream,
-               ConsumerCallbacks callbacks, uint32_t virtioGpuContextId,
-               uint32_t virtioGpuCapsetId, std::optional<std::string> nameOpt) {
-                return sRenderer->addressSpaceGraphicsConsumerCreate(
-                        context, loadStream, callbacks, virtioGpuContextId,
-                        virtioGpuCapsetId, std::move(nameOpt));
+            [](const AsgConsumerCreateInfo& info, gfxstream::Stream* loadStream) {
+                return sRenderer->addressSpaceGraphicsConsumerCreate(info, loadStream);
+
             },
             // destroy
             [](void* consumer) {
@@ -485,7 +636,7 @@ int android_startOpenglesRenderer(
             // global presave
             []() { sRenderer->pauseAllPreSave(); },
             // save
-            [](void* consumer, android::base::Stream* stream) {
+            [](void* consumer, gfxstream::Stream* stream) {
                 sRenderer->addressSpaceGraphicsConsumerSave(consumer, stream);
             },
             // global postsave
@@ -510,6 +661,10 @@ int android_startOpenglesRenderer(
                 android::opengl::forEachProcessPipeIdRunAndErase(
                         [](uint64_t id) { android_cleanupProcGLObjects(id); });
                 android_waitForOpenglesProcessCleanup();
+            },
+            // reloadRingConfig
+            [](void* consumer) {
+                sRenderer->addressSpaceGraphicsConsumerReloadRingConfig(consumer);
             },
     };
     AddressSpaceGraphicsContext::setConsumer(interface);
@@ -702,6 +857,19 @@ void android_redrawOpenglesWindow(void) {
     }
 }
 
+void android_setShouldSkipDraw(bool skip) {
+    if (sRenderer) {
+        sRenderer->setShouldSkipDraw(skip);
+    }
+}
+
+bool android_getShouldSkipDraw(void) {
+    if (sRenderer) {
+        return sRenderer->getShouldSkipDraw();
+    }
+    return false;
+}
+
 bool android_hasGuestPostedAFrame(void) {
     if (sRenderer) {
         return sRenderer->hasGuestPostedAFrame();
@@ -739,12 +907,8 @@ void android_setOpenglesRenderer(gfxstream::RendererPtr* ptr) {
     // We inject our own opengles.cpp into gfxstream.
     ConsumerInterface interface = {
             // create
-            [](struct asg_context context, android::base::Stream* loadStream,
-               ConsumerCallbacks callbacks, uint32_t virtioGpuContextId,
-               uint32_t virtioGpuCapsetId, std::optional<std::string> nameOpt) {
-                return sRenderer->addressSpaceGraphicsConsumerCreate(
-                        context, loadStream, callbacks, virtioGpuContextId,
-                        virtioGpuCapsetId, std::move(nameOpt));
+            [](const AsgConsumerCreateInfo& info, gfxstream::Stream* loadStream) {
+                return sRenderer->addressSpaceGraphicsConsumerCreate(info, loadStream);
             },
             // destroy
             [](void* consumer) {
@@ -757,7 +921,7 @@ void android_setOpenglesRenderer(gfxstream::RendererPtr* ptr) {
             // global presave
             []() { sRenderer->pauseAllPreSave(); },
             // save
-            [](void* consumer, android::base::Stream* stream) {
+            [](void* consumer, gfxstream::Stream* stream) {
                 sRenderer->addressSpaceGraphicsConsumerSave(consumer, stream);
             },
             // global postsave
@@ -782,6 +946,10 @@ void android_setOpenglesRenderer(gfxstream::RendererPtr* ptr) {
                 android::opengl::forEachProcessPipeIdRunAndErase(
                         [](uint64_t id) { android_cleanupProcGLObjects(id); });
                 android_waitForOpenglesProcessCleanup();
+            },
+            // reloadRingConfig
+            [](void* consumer) {
+                sRenderer->addressSpaceGraphicsConsumerReloadRingConfig(consumer);
             },
     };
     AddressSpaceGraphicsContext::setConsumer(interface);
@@ -945,6 +1113,30 @@ const void* android_getGLESv2Dispatch() {
     return sGlesv2;
 }
 
+const void* android_getVirtualSceneEGLDispatch() {
+    if (sEgl) {
+        return sEgl;
+    }
+#ifdef AEMU_GFXSTREAM_BACKEND
+    if (gfxstream_stream_renderer_get_standalone_egl_dispatch) {
+        return gfxstream_stream_renderer_get_standalone_egl_dispatch();
+    }
+#endif
+    return nullptr;
+}
+
+const void* android_getVirtualSceneGLESv2Dispatch() {
+    if (sGlesv2) {
+        return sGlesv2;
+    }
+#ifdef AEMU_GFXSTREAM_BACKEND
+    if (gfxstream_stream_renderer_get_standalone_gles2_dispatch) {
+        return gfxstream_stream_renderer_get_standalone_gles2_dispatch();
+    }
+#endif
+    return nullptr;
+}
+
 void android_setVsyncHz(int vsyncHz) {
     if (sRenderer) {
         sRenderer->setVsyncHz(vsyncHz);
@@ -964,5 +1156,17 @@ void android_setOpenglesDisplayConfigs(int configId,
 void android_setOpenglesDisplayActiveConfig(int configId) {
     if (sRenderer) {
         sRenderer->setDisplayActiveConfig(configId);
+    }
+}
+
+void android_setOpenglesVsyncFreq(int configId, uint32_t freq) {
+    if (sRenderer) {
+        sRenderer->setVsyncFreq(configId, freq);
+    }
+}
+
+void android_setOpenglesMaxFreqConfigId(int configId) {
+    if (sRenderer) {
+        sRenderer->setMaxFreqConfigId(configId);
     }
 }

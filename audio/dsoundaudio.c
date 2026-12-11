@@ -295,7 +295,7 @@ static int dsound_get_status_out (LPDIRECTSOUNDBUFFER dsb, DWORD *statusp,
         return -1;
     }
 
-    if (*statusp & DSERR_BUFFERLOST) {
+    if (*statusp & DSBSTATUS_BUFFERLOST) {
         dsound_restore_out(dsb, s);
         return -1;
     }
@@ -437,6 +437,7 @@ static int dsound_ctl_out (HWVoiceOut *hw, int cmd, ...)
             dsound_logerr (hr, "Could not start playing buffer\n");
             return -1;
         }
+        ds->first_time = 1;
         break;
 
     case VOICE_DISABLE:
@@ -890,7 +891,7 @@ static struct audio_pcm_ops dsound_pcm_ops = {
     .ctl_in   = dsound_ctl_in
 };
 
-static struct audio_driver dsound_audio_driver = {
+struct audio_driver dsound_audio_driver = {
     .name           = "dsound",
     .descr          = "DirectSound http://wikipedia.org/wiki/DirectSound",
     .options        = dsound_options,

@@ -37,8 +37,8 @@ extern "C" {
 #include "android/snapshot/MemoryWatch.h"             // for set_address_tra...
 #include "android/snapshot/PathUtils.h"               // for getSnapshotBaseDir
 #include "android/snapshot/Snapshotter.h"             // for Snapshotter
-#include "snapshot/common.h"                  // for SnapshotRamBlock
-#include "snapshot/interface.h"               // for androidSnapshot...
+#include "host-common/snapshot_common.h"                  // for SnapshotRamBlock
+#include "host-common/snapshot_interface.h"               // for androidSnapshot...
 #include "android/utils/path.h"                       // for path_copy_file
 #include "android/utils/debug.h"
 
@@ -235,8 +235,8 @@ static bool is_snapshot_save_skipped() {
     return false;
 }
 
-static void set_skip_snapshot_save_reason(SnapshotSkipReason reason) {
-    skip_snapshot_save_reason = reason;
+static void set_skip_snapshot_save_reason(uint32_t reason) {
+    skip_snapshot_save_reason = (SnapshotSkipReason)reason;
 }
 
 static void android_vulkan_instance_register(uint64_t id, const char* name) {

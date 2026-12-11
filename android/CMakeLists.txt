@@ -17,11 +17,12 @@ if(NOT OPTION_AEMU_LIBS_ONLY)
   add_subdirectory(emulator-check)
   add_subdirectory(emulator-nativeInfo)
   add_subdirectory(minizip)
-  #if(NOT LINUX_X86_64)
-    add_subdirectory(emulator-loginmanager)
-    add_subdirectory(emulator-eventTracker)
-  #endif()
+
   add_subdirectory(emulator-pemessagebox)
+
+  if(WINDOWS_MSVC_X86_64)
+    add_subdirectory(emulator-hwAccel)
+  endif()
 
   if(NOT LINUX_AARCH64)
     if(NOT DARWIN_AARCH64)

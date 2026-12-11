@@ -28,6 +28,7 @@
 
 #include <fcntl.h>
 #include <stdio.h>
+#include <stdatomic.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/ioctl.h>
@@ -38,6 +39,8 @@
 #define  E(...)    derror(__VA_ARGS__)
 #define  W(...)    dwarning(__VA_ARGS__)
 #define  D(...)    VERBOSE_PRINT(camera,__VA_ARGS__)
+
+static atomic_int gRawFrameEnabled = 0;
 #define  D_ACTIVE  VERBOSE_CHECK(camera)
 
 /* the T(...) macro is used to dump traffic */
@@ -944,6 +947,36 @@ camera_device_start_capturing(CameraDevice* ccd,
     return 0;
 }
 
+int camera_device_start_capturing_with_flags(CameraDevice* cd,
+                                             uint32_t pixel_format,
+                                             int frame_width,
+                                             int frame_height,
+                                             int flags) {
+    (void)flags;
+    return camera_device_start_capturing(cd, pixel_format, frame_width,
+                                         frame_height);
+}
+
+int camera_device_get_capturing_frame_size(CameraDevice* ccd,
+                                           int* frame_width,
+                                           int* frame_height) {
+    LinuxCameraDevice* cd;
+
+    if (ccd == NULL || ccd->opaque == NULL || !frame_width || !frame_height) {
+        return -1;
+    }
+
+    cd = (LinuxCameraDevice*)ccd->opaque;
+    if (cd->actual_pixel_format.width == 0 ||
+        cd->actual_pixel_format.height == 0) {
+        return -1;
+    }
+
+    *frame_width = cd->actual_pixel_format.width;
+    *frame_height = cd->actual_pixel_format.height;
+    return 0;
+}
+
 int
 camera_device_stop_capturing(CameraDevice* ccd)
 {
@@ -988,13 +1021,14 @@ camera_device_stop_capturing(CameraDevice* ccd)
     return 0;
 }
 
-int camera_device_read_frame(CameraDevice* ccd,
-                             ClientFrame* result_frame,
-                             float r_scale,
-                             float g_scale,
-                             float b_scale,
-                             float exp_comp,
-                             const char* direction) {
+static int camera_device_read_frame_internal(CameraDevice* ccd,
+                                             ClientFrame* result_frame,
+                                             float r_scale,
+                                             float g_scale,
+                                             float b_scale,
+                                             float exp_comp,
+                                             const char* direction,
+                                             int orientation) {
     LinuxCameraDevice* cd;
 
     /* Sanity checks. */
@@ -1036,7 +1070,7 @@ int camera_device_read_frame(CameraDevice* ccd,
                              cd->actual_pixel_format.width,
                              cd->actual_pixel_format.height, result_frame,
                              r_scale, g_scale, b_scale, exp_comp, direction,
-                             get_coarse_orientation());
+                             orientation);
     } else {
         /* Dequeue next buffer from the device. */
         struct v4l2_buffer buf;
@@ -1065,7 +1099,7 @@ int camera_device_read_frame(CameraDevice* ccd,
                             cd->actual_pixel_format.width,
                             cd->actual_pixel_format.height, result_frame,
                             r_scale, g_scale, b_scale, exp_comp, direction,
-                            get_coarse_orientation());
+                            orientation);
 
         /* Requeue the buffer back to the device. */
         if (_xioctl(cd->handle, VIDIOC_QBUF, &buf) < 0) {
@@ -1075,6 +1109,50 @@ int camera_device_read_frame(CameraDevice* ccd,
 
         return res;
     }
+}
+
+int camera_device_read_frame(CameraDevice* ccd,
+                             ClientFrame* result_frame,
+                             float r_scale,
+                             float g_scale,
+                             float b_scale,
+                             float exp_comp,
+                             const char* direction) {
+    return camera_device_read_frame_internal(ccd, result_frame, r_scale,
+                                             g_scale, b_scale, exp_comp,
+                                             direction,
+                                             get_coarse_orientation());
+}
+
+int camera_device_read_frame_no_rotation(CameraDevice* ccd,
+                                         ClientFrame* result_frame,
+                                         float r_scale,
+                                         float g_scale,
+                                         float b_scale,
+                                         float exp_comp,
+                                         const char* direction) {
+    const bool isBackCamera = direction && strcmp("back", direction) == 0;
+    const int neutralOrientation = isBackCamera ? 3 : 1;
+    return camera_device_read_frame_internal(ccd, result_frame, r_scale,
+                                             g_scale, b_scale, exp_comp,
+                                             direction, neutralOrientation);
+}
+
+int camera_device_read_frame_raw(CameraDevice* ccd,
+                                 CameraRawFrame* result_frame,
+                                 const char* direction) {
+    (void)ccd;
+    (void)result_frame;
+    (void)direction;
+    return -1;
+}
+
+void camera_set_raw_frame_enabled(int enabled) {
+    atomic_store(&gRawFrameEnabled, enabled ? 1 : 0);
+}
+
+int camera_is_raw_frame_enabled(void) {
+    return atomic_load(&gRawFrameEnabled);
 }
 
 void

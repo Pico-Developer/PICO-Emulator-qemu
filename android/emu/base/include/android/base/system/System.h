@@ -491,10 +491,13 @@ public:
     static void killProcess(Pid);
     static void stopAllEmulatorProcesses();
 
-    static constexpr int DEFAULT_WAIT_TIME_BEFORE_KILL_IN_SECONDS = 8;
+    static constexpr int DEFAULT_WAIT_TIME_BEFORE_KILL_IN_SECONDS = 20;
+    static constexpr int DEFAULT_SNAPSHOT_WAIT_TIME_BEFORE_KILL_IN_SECONDS = 60;
     // wait for some seconds, and kill self;
     // this is a fall back when emulator hang
-    static void waitAndKillSelf(int numSeconds = DEFAULT_WAIT_TIME_BEFORE_KILL_IN_SECONDS);
+    static void waitAndKillSelf(
+            int numSeconds = DEFAULT_WAIT_TIME_BEFORE_KILL_IN_SECONDS,
+            const std::string& avdName = "");
     static bool isPidAlive(System::Pid pid);
 
     // bug: 117641628

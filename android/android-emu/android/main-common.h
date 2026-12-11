@@ -33,6 +33,21 @@ ANDROID_BEGIN_HEADER
 // Special value return
 #define EMULATOR_EXIT_STATUS_POSITIONAL_QEMU_PARAMETER (-1)
 
+typedef enum {
+    EMULATOR_STARTUP_ERROR_NONE = 0,
+    EMULATOR_STARTUP_ERROR_KERNEL_MISSING,
+    EMULATOR_STARTUP_ERROR_KERNEL_INVALID,
+    EMULATOR_STARTUP_ERROR_IMAGE_VERIFY_IMG_MISSING,
+    EMULATOR_STARTUP_ERROR_IMAGE_VERIFY_SIG_MISSING,
+    EMULATOR_STARTUP_ERROR_IMAGE_VERIFY_FAILED,
+    EMULATOR_STARTUP_ERROR_RAMDISK_MISSING,
+    EMULATOR_STARTUP_ERROR_VERIFIED_BOOT_MISSING,
+    EMULATOR_STARTUP_ERROR_KERNEL_HASH_FAILED,
+    EMULATOR_STARTUP_ERROR_RAMDISK_HASH_FAILED,
+    EMULATOR_STARTUP_ERROR_VERIFIED_BOOT_HASH_FAILED,
+    EMULATOR_STARTUP_ERROR_UNKNOWN,
+} EmulatorStartupError;
+
 // Parse command-line options and setups |opt| and |hw| structures.
 // |p_argc| and |p_argv| are pointers to the command-line parameters
 // received from main(). |targetArch| is the target architecture for
@@ -42,7 +57,8 @@ ANDROID_BEGIN_HEADER
 //
 // On success, return true and sets |*the_avd| to the address of a new
 // AvdInfo instance. On failure, return false and sets |*exit_status|
-// to a process exit status.
+// to a process exit status. If |startup_error| is not NULL, it is set to a
+// more specific startup error when one is available.
 //
 // NOTE: As a special case |*exit_status| will be set to
 // EMLATOR_EXIT_STATUS_POSITIONAL_QEMU_PARAMETER on failure to indicate that
@@ -56,7 +72,8 @@ bool emulator_parseCommonCommandLineOptions(int* p_argc,
                                             AndroidOptions* opt,
                                             AndroidHwConfig* hw,
                                             AvdInfo** the_avd,
-                                            int* exit_status);
+                                            int* exit_status,
+                                            EmulatorStartupError* startup_error);
 
 // Handle command-line options and AVD configurations that are dependent on
 // the status of advanced features.  This function will update the content of

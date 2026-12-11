@@ -1564,8 +1564,8 @@
   <tabstop>set_glesBackendPrefComboBox</tabstop>
   <tabstop>set_glesApiLevelPrefComboBox</tabstop>
   <tabstop>set_crashReportPrefComboBox</tabstop>
-  <tabstop>set_glesDriverPrefComboBox</tabstop>
- </tabstops>
+  <tabstop>set_guestGlesDriverPrefComboBox</tabstop>
+</tabstops>
  <resources>
   <include location="../../../../../../../aemu-ui-qt/src/android/skin/qt/resources.qrc"/>
  </resources>

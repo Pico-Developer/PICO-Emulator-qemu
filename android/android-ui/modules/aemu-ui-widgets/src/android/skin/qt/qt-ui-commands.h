@@ -94,6 +94,7 @@ enum class QtUICommand {
     TOOL_SETTINGS,
     TOOL_HELP,
     TOOL_VR_MODE,
+    PICO_SET_SNAPSHOT_TYPE,
 
     OPA_EYE_GESTURE,
     OPA_INTERACTION,
@@ -101,7 +102,8 @@ enum class QtUICommand {
     OPA_HORIZONTAL_PAN,
     OPA_CAMERA_PITCH,
     OPA_CAMERA_ROTATION,
-    OPA_CAMERA_RESET
+    OPA_CAMERA_RESET,
+    TOOL_GET_RECORDING_STATE
 };
 
 enum class QtKeyEventSource {

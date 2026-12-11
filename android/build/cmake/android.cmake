@@ -534,11 +534,60 @@ function(_register_target)
   endif()
 endfunction()
 
+# Writes the CMake script used by all macOS codesign call sites.
+function(_android_codesign_script SCRIPT_OUT)
+  set(_sign_script "${CMAKE_BINARY_DIR}/android_codesign.cmake")
+  get_property(_script_created GLOBAL PROPERTY ANDROID_CODESIGN_SCRIPT_CREATED)
+  if(NOT _script_created)
+    file(WRITE "${_sign_script}"
+      "if(ANDROID_SIGNED STREQUAL \"TRUE\")\n"
+      "  return()\n"
+      "endif()\n"
+      "\n"
+      "set(_sign_args --force)\n"
+      "if(SIGN_DEEP STREQUAL \"TRUE\")\n"
+      "  list(APPEND _sign_args --deep)\n"
+      "endif()\n"
+      "list(APPEND _sign_args -s -)\n"
+      "if(SIGN_ENTITLEMENTS)\n"
+      "  list(APPEND _sign_args --entitlements \"\${SIGN_ENTITLEMENTS}\")\n"
+      "endif()\n"
+      "list(APPEND _sign_args \"\${SIGN_TARGET_FILE}\")\n"
+      "\n"
+      "execute_process(\n"
+      "  COMMAND codesign \${_sign_args}\n"
+      "  RESULT_VARIABLE _sign_result\n"
+      "  OUTPUT_VARIABLE _sign_stdout\n"
+      "  ERROR_VARIABLE _sign_stderr\n"
+      "  )\n"
+      "\n"
+      "if(NOT _sign_result EQUAL 0)\n"
+      "  message(FATAL_ERROR\n"
+      "          \"codesign failed for \${SIGN_TARGET_FILE}\\n\${_sign_stdout}\${_sign_stderr}\")\n"
+      "endif()\n"
+      )
+    set_property(GLOBAL PROPERTY ANDROID_CODESIGN_SCRIPT_CREATED TRUE)
+  endif()
+  set(${SCRIPT_OUT} "${_sign_script}" PARENT_SCOPE)
+endfunction()
+
+function(_android_install_sign SIGN_INSTALL)
+  _android_codesign_script(_sign_script)
+  install(
+    CODE "message(STATUS \"Signing   : ${SIGN_INSTALL}\")
+    set(ANDROID_SIGNED \"\")
+    set(SIGN_TARGET_FILE \"${SIGN_INSTALL}\")
+    set(SIGN_DEEP TRUE)
+    set(SIGN_ENTITLEMENTS \"${ANDROID_QEMU2_TOP_DIR}/entitlements.plist\")
+    include(\"${_sign_script}\")"
+  )
+endfunction()
+
 # ~~~
 # Sign the given binary when using MacOS. This signs the binary
-# wtih the entitlements.plist, which is needed to get HVF access.
+# with the entitlements.plist, which is needed to get HVF access.
 #
-# Entitlements can be find in ${ANDROID_QEMU2_TOP_DIR}/entitlements.plist
+# Entitlements can be found in ${ANDROID_QEMU2_TOP_DIR}/entitlements.plist
 #
 # ``INSTALL`` Sign the given path during the installation step.
 # ``TARGET`   Sign the given target as a post build step.
@@ -553,10 +602,7 @@ function(android_sign)
   cmake_parse_arguments(sign "${options}" "${oneValueArgs}" "${multiValueArgs}"
                         ${ARGN})
   if(sign_INSTALL)
-    install(
-      CODE "message(STATUS \"Signing   : ${sign_INSTALL}\")
-      execute_process(COMMAND codesign --deep -s - --entitlements ${ANDROID_QEMU2_TOP_DIR}/entitlements.plist ${sign_INSTALL})"
-    )
+    _android_install_sign("${sign_INSTALL}")
   else()
     # Code signing cannot be done when cross compiling, unless we port something
     # like https://github.com/thefloweringash/sigtool
@@ -566,15 +612,38 @@ function(android_sign)
     if(DARWIN_AARCH64 AND CROSSCOMPILE)
       return()
     endif()
+    set_target_properties(${sign_TARGET} PROPERTIES ANDROID_SIGNED TRUE)
+    _android_codesign_script(_sign_script)
     add_custom_command(
       TARGET ${sign_TARGET}
       POST_BUILD
-      COMMAND
-        codesign --deep -s - --entitlements
-        ${ANDROID_QEMU2_TOP_DIR}/entitlements.plist
-        $<TARGET_FILE:${sign_TARGET}>
-      COMMENT "Signing ${sign_TARGET}")
+      COMMAND ${CMAKE_COMMAND}
+              "-DSIGN_TARGET_FILE=$<TARGET_FILE:${sign_TARGET}>"
+              "-DSIGN_DEEP=TRUE"
+              "-DSIGN_ENTITLEMENTS=${ANDROID_QEMU2_TOP_DIR}/entitlements.plist"
+              -P "${_sign_script}"
+      COMMENT "Signing ${sign_TARGET}"
+      VERBATIM
+    )
   endif()
+endfunction()
+
+# Post-build ad-hoc signing fallback for macOS. Skips targets already signed
+# with entitlements via android_sign(TARGET ...) (ANDROID_SIGNED property).
+function(_android_post_build_sign SIGN_TARGET)
+  if(NOT APPLE OR CROSSCOMPILE)
+    return()
+  endif()
+  _android_codesign_script(_sign_script)
+  add_custom_command(
+    TARGET ${SIGN_TARGET}
+    POST_BUILD
+    COMMAND ${CMAKE_COMMAND}
+            "-DANDROID_SIGNED=$<TARGET_PROPERTY:${SIGN_TARGET},ANDROID_SIGNED>"
+            "-DSIGN_TARGET_FILE=$<TARGET_FILE:${SIGN_TARGET}>"
+            -P "${_sign_script}"
+    VERBATIM
+    )
 endfunction()
 
 # ~~~
@@ -678,6 +747,10 @@ function(android_add_library)
 
   if(build_INCLUDES)
     target_include_directories(${build_TARGET} PUBLIC ${build_INCLUDES})
+  endif()
+
+  if(APPLE AND NOT CROSSCOMPILE AND ${build_SHARED})
+    _android_post_build_sign(${build_TARGET})
   endif()
 endfunction()
 
@@ -980,6 +1053,10 @@ function(android_add_executable)
 
   if(DEFINED build_INSTALL)
     android_install_exe(${build_TARGET} ${build_INSTALL})
+  endif()
+
+  if(APPLE AND NOT CROSSCOMPILE)
+    _android_post_build_sign(${build_TARGET})
   endif()
 endfunction()
 
@@ -1440,6 +1517,58 @@ function(android_complete_archive LIBCMD LIBNAME)
   endif()
 endfunction()
 
+# Configures the macOS QEMU Bundle used by the emulator launcher.
+function(android_setup_macos_qemu_bundle)
+  set(oneValueArgs EXE RUNTIME_DIR INSTALL_DIR)
+  cmake_parse_arguments(qemu_bundle "" "${oneValueArgs}" "" ${ARGN})
+
+  get_filename_component(_qemu_bundle_dir
+                         "${qemu_bundle_RUNTIME_DIR}/../.." ABSOLUTE)
+  set(_qemu_info_plist "${CMAKE_CURRENT_BINARY_DIR}/${qemu_bundle_EXE}-Info.plist")
+
+  set(_qemu_bundle_sign OFF)
+  if(NOT CROSSCOMPILE)
+    set(_qemu_bundle_sign ON)
+  endif()
+
+  set(PICO_EMULATOR_EXECUTABLE "${qemu_bundle_EXE}")
+  configure_file(
+    "${ANDROID_QEMU2_TOP_DIR}/pico-emulator-info.plist"
+    "${_qemu_info_plist}"
+    @ONLY)
+
+  set_target_properties(${qemu_bundle_EXE} PROPERTIES INSTALL_RPATH "")
+
+  add_custom_command(
+    TARGET ${qemu_bundle_EXE}
+    POST_BUILD
+    COMMAND ${CMAKE_COMMAND}
+            "-DPICO_EMULATOR_APP_DIR=${_qemu_bundle_dir}"
+            "-DPICO_EMULATOR_EXECUTABLE=${qemu_bundle_EXE}"
+            "-DPICO_EMULATOR_PLIST=${_qemu_info_plist}"
+            "-DPICO_EMULATOR_ENTITLEMENTS=${ANDROID_QEMU2_TOP_DIR}/entitlements.plist"
+            "-DPICO_EMULATOR_SIGN=${_qemu_bundle_sign}"
+            -P "${ANDROID_QEMU2_TOP_DIR}/android/build/cmake/macos-qemu-app.cmake")
+
+  install(
+    CODE
+      "execute_process(
+         COMMAND \"${CMAKE_COMMAND}\"
+           \"-DPICO_EMULATOR_APP_DIR=${qemu_bundle_INSTALL_DIR}/PICO Emulator.app\"
+           \"-DPICO_EMULATOR_EXECUTABLE=${qemu_bundle_EXE}${CMAKE_EXECUTABLE_SUFFIX}\"
+           \"-DPICO_EMULATOR_INPUT_EXECUTABLE=${qemu_bundle_INSTALL_DIR}/${qemu_bundle_EXE}${CMAKE_EXECUTABLE_SUFFIX}\"
+           \"-DPICO_EMULATOR_PLIST=${_qemu_info_plist}\"
+           \"-DPICO_EMULATOR_ENTITLEMENTS=${ANDROID_QEMU2_TOP_DIR}/entitlements.plist\"
+           \"-DPICO_EMULATOR_SIGN=${_qemu_bundle_sign}\"
+           \"-P\"
+           \"${ANDROID_QEMU2_TOP_DIR}/android/build/cmake/macos-qemu-app.cmake\"
+         RESULT_VARIABLE _qemu_package_result)
+       if(_qemu_package_result)
+         message(FATAL_ERROR \"Failed to package PICO Emulator.app\")
+       endif()"
+  )
+endfunction()
+
 # Constructs the upstream qemu executable.
 #
 # ANDROID_AARCH The android architecture name QEMU_AARCH The qemu architecture
@@ -1502,6 +1631,8 @@ function(android_build_qemu_variant)
                              PRIVATE ${qemu_build_DEFINITIONS})
   target_link_libraries(${qemu_build_EXE} PRIVATE stacktracer ${QEMU_COMPLETE_LIB}
                              ${qemu_build_LIBRARIES})
+  set_property(TARGET ${qemu_build_EXE} APPEND PROPERTY
+               LINK_DEPENDS "$<TARGET_FILE:qemu2-common>")
   # Make the common dependency explicit, as some generators might not detect it
   # properly (Xcode/MSVC native)
   add_dependencies(${qemu_build_EXE} qemu2-common)
@@ -1509,15 +1640,30 @@ function(android_build_qemu_variant)
 
   # XCode bin places this not where we want this...
   if(qemu_build_INSTALL)
+    set(_qemu_runtime_dir
+        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/qemu/${ANDROID_TARGET_OS_FLAVOR}-${ANDROID_TARGET_ARCH}")
+    if(APPLE AND NOT qemu_build_EXE MATCHES "-headless$")
+      set(_qemu_runtime_dir
+          "${_qemu_runtime_dir}/PICO Emulator.app/Contents/MacOS")
+    endif()
     set_target_properties(
       ${qemu_build_EXE}
       PROPERTIES
         RUNTIME_OUTPUT_DIRECTORY
-        "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/qemu/${ANDROID_TARGET_OS_FLAVOR}-${ANDROID_TARGET_ARCH}"
+        "${_qemu_runtime_dir}"
     )
     android_install_exe(
       ${qemu_build_EXE}
       "./qemu/${ANDROID_TARGET_OS_FLAVOR}-${ANDROID_TARGET_ARCH}")
+    if(APPLE AND NOT qemu_build_EXE MATCHES "-headless$")
+      set(_qemu_install_dir
+          "\$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/qemu/${ANDROID_TARGET_OS_FLAVOR}-${ANDROID_TARGET_ARCH}")
+      android_setup_macos_qemu_bundle(
+        EXE ${qemu_build_EXE}
+        RUNTIME_DIR "${_qemu_runtime_dir}"
+        INSTALL_DIR "${_qemu_install_dir}"
+      )
+    endif()
   endif()
 endfunction()
 
@@ -1695,6 +1841,20 @@ function(android_install_shared_library)
   set(oneValueArgs TARGET)
   cmake_parse_arguments(inst "${options}" "${oneValueArgs}" "${multiValueArgs}"
                         ${ARGN})
+  get_target_property(_output_name ${inst_TARGET} OUTPUT_NAME)
+  if(_output_name MATCHES "-NOTFOUND$")
+    set(_output_name ${inst_TARGET})
+  endif()
+  get_target_property(_prefix ${inst_TARGET} PREFIX)
+  if(_prefix MATCHES "-NOTFOUND$")
+    set(_prefix ${CMAKE_SHARED_LIBRARY_PREFIX})
+  endif()
+  get_target_property(_suffix ${inst_TARGET} SUFFIX)
+  if(_suffix MATCHES "-NOTFOUND$")
+    set(_suffix ${CMAKE_SHARED_LIBRARY_SUFFIX})
+  endif()
+  set(_install_path
+      "${CMAKE_INSTALL_PREFIX}/lib64/${_prefix}${_output_name}${_suffix}")
 
   # We don't want windows to binplace dlls in the exe dir
   install(TARGETS ${inst_TARGET} RUNTIME DESTINATION lib64
@@ -1708,15 +1868,12 @@ function(android_install_shared_library)
     API_KEY "${BREAKPAD_API_KEY}" URI "${BREAKPAD_API_URL}")
   android_install_license(${inst_TARGET}
                           ${inst_TARGET}${CMAKE_SHARED_LIBRARY_SUFFIX})
-  # Account for lib prefix when signing
-  android_sign(
-    INSTALL
-      ${CMAKE_INSTALL_PREFIX}/lib64/lib${TGT}${CMAKE_SHARED_LIBRARY_SUFFIX})
+  android_sign(INSTALL ${_install_path})
 
   if(LINUX_AARCH64)
     install(
       CODE "if(CMAKE_INSTALL_DO_STRIP)
-                execute_process(COMMAND ${CMAKE_STRIP_CMD} ${CMAKE_INSTALL_PREFIX}/lib64/lib${TGT}${CMAKE_SHARED_LIBRARY_SUFFIX})
+                execute_process(COMMAND ${CMAKE_STRIP_CMD} ${_install_path})
             endif()"
     )
   endif()
@@ -1756,19 +1913,19 @@ function(android_strip_prebuilt FNAME ORIGINFILE)
       CODE "if(CMAKE_INSTALL_DO_STRIP)
               execute_process(COMMAND ${CMAKE_STRIP} \"$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}/${FNAME}\")
             endif()")
-      if(CMAKE_INSTALL_DO_STRIP AND EXISTS ${ORIGINFILE})
-        get_filename_component(absolute_path "${ORIGINFILE}" ABSOLUTE)
-        get_filename_component(file_name ${absolute_path} NAME)
-        string(FIND ${file_name} ".so" so_pos)
-        string(FIND ${file_name} ".dylib" dylib_pos)
-        if (so_pos GREATER -1 OR dylib_pos GREATER -1)
-          android_upload_symbols_for_dependency(
-              TARGET emulator PDB_FILE ${absolute_path} DIRECTORY ${ANDROID_SYMBOL_DIR} 
-              API_KEY "${BREAKPAD_API_KEY}" URI "${BREAKPAD_API_URL}")
-        else()
-          #message("${ORIGINFILE} is not a shared library, skipping uploading symbols")
-        endif()
+    if(CMAKE_INSTALL_DO_STRIP AND EXISTS ${ORIGINFILE})
+      get_filename_component(absolute_path "${ORIGINFILE}" ABSOLUTE)
+      get_filename_component(file_name ${absolute_path} NAME)
+      string(FIND ${file_name} ".so" so_pos)
+      string(FIND ${file_name} ".dylib" dylib_pos)
+      if (so_pos GREATER -1 OR dylib_pos GREATER -1)
+        android_upload_symbols_for_dependency(
+            TARGET emulator PDB_FILE ${absolute_path} DIRECTORY ${ANDROID_SYMBOL_DIR}
+            API_KEY "${BREAKPAD_API_KEY}" URI "${BREAKPAD_API_URL}")
+      else()
+        #message("${ORIGINFILE} is not a shared library, skipping uploading symbols")
       endif()
+    endif()
   elseif(CMAKE_INSTALL_DO_STRIP)
     #windows msvc
     get_filename_component(absolute_path "${ORIGINFILE}" ABSOLUTE)
@@ -1779,7 +1936,7 @@ function(android_strip_prebuilt FNAME ORIGINFILE)
       if(pdb_file)
         install(FILES "${pdb_file}" DESTINATION "${CMAKE_BINARY_DIR}/build/debug_info")
         android_upload_symbols_for_dependency(
-          TARGET emulator PDB_FILE ${pdb_file} DIRECTORY ${ANDROID_SYMBOL_DIR} 
+          TARGET emulator DLL_FILE ${absolute_path} PDB_FILE ${pdb_file} DIRECTORY ${ANDROID_SYMBOL_DIR}
           API_KEY "${BREAKPAD_API_KEY}" URI "${BREAKPAD_API_URL}")
       else()
         message("Could not find pdb file for ${ORIGINFILE}")

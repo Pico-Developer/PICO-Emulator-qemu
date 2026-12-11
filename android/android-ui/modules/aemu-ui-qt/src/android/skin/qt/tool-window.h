@@ -106,6 +106,8 @@ public:
     }
 
     bool handleQtKeyEvent(const QKeyEvent& event, QtKeyEventSource source);
+    bool handleVirtualSceneKeyEvent(const QKeyEvent& event,
+                                    QtKeyEventSource source);
     void reportMouseButtonDown();
 
     bool isExtendedWindowFocused();
@@ -295,24 +297,24 @@ private slots:
     void on_zoom_button_clicked();
     void on_tablet_mode_button_clicked();
     void on_change_posture_button_clicked();
-    void on_new_posture_requested(int newPosture);
-    void on_dismiss_posture_selection_dialog();
-    void on_new_resizable_requested(PresetEmulatorSizeType newSize);
-    void on_dismiss_resizable_dialog();
+    void slotNewPostureRequested(int newPosture);
+    void slotPostureSelectionDialogDismissed();
+    void slotNewResizableRequested(PresetEmulatorSizeType newSize);
+    void slotResizableDialogDismissed();
     void on_resizable_button_clicked();
     void onGuestClipboardChanged(QString text);
     void onHostClipboardChanged();
     void on_xr_environment_mode_button_clicked();
-    void on_xr_environment_mode_changed(int mode);
-    void on_dismiss_xr_environment_mode_dialog();
+    void slotXrEnvironmentModeChanged(int mode);
+    void slotXrEnvironmentModeDialogDismissed();
     void on_xr_input_mode_button_clicked();
-    void on_xr_input_mode_changed(int mode);
-    void on_dismiss_xr_input_mode_dialog();
+    void slotXrInputModeChanged(int mode);
+    void slotXrInputModeDialogDismissed();
     void on_xr_screen_recenter_button_clicked();
     void on_xr_viewport_pan_button_clicked();
     void on_xr_viewport_dolly_button_clicked();
     void on_xr_viewport_rotate_button_clicked();
 
-    void on_sleep_timer_done();
-    void on_unfold_timer_done();
+    void slotSleepTimerDone();
+    void slotUnfoldTimerDone();
 };

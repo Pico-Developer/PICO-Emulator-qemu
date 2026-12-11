@@ -11,6 +11,7 @@
 
 #include "android-qemu2-glue/drive-share.h"
 
+#include <cinttypes>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -23,6 +24,7 @@
 #include "aemu/base/files/PathUtils.h"
 #include "aemu/base/memory/LazyInstance.h"
 #include "android/console.h"
+#include "android/emulation/ConfigDirs.h"
 #include "android/multi-instance.h"
 #include "android/utils/bufprint.h"
 #include "android/utils/eintr_wrapper.h"
@@ -68,6 +70,8 @@ struct DriveInitParam {
     android::base::FileShare shareMode;
     bool baseNeedApplySnapshot;
 };
+
+constexpr char kQcow2SdkRootEnv[] = "PICO_EMULATOR_QCOW2_SDK_ROOT";
 }  // namespace
 
 #define QCOW2_SUFFIX "qcow2"
@@ -90,6 +94,26 @@ static bool read_file_to_buf(const char* file, uint8_t* buf, size_t size) {
     return true;
 }
 
+static std::string get_sdk_root_relative_backing_path(
+        const std::string& sdk_root,
+        const char* backing_image_path) {
+    if (sdk_root.empty() || !backing_image_path ||
+        backing_image_path[0] == '\0') {
+        return backing_image_path ? backing_image_path : "";
+    }
+
+    std::string relative =
+            android::base::PathUtils::relativeTo(sdk_root, backing_image_path);
+    if (!relative.empty() &&
+        !android::base::PathUtils::isAbsolute(relative.c_str()) &&
+        (relative.find("system-images/") == 0 ||
+         relative.find("system-images\\") == 0)) {
+        return relative;
+    }
+
+    return backing_image_path;
+}
+
 static bool parseQemuOptForQcow2(bool wipeData) {
     /* First, determine if any of the backing images have been altered.
      * QCoW2 images won't work in that case, and need to be recreated (this
@@ -99,10 +123,18 @@ static bool parseQemuOptForQcow2(bool wipeData) {
      * version number that is specified in build.prop.
      */
     const char* avd_data_dir = avdInfo_getContentPath(getConsoleAgents()->settings->avdInfo());
+    const std::string sdk_root = android::ConfigDirs::getSdkRootDirectory();
+    if (!sdk_root.empty()) {
+        setenv(kQcow2SdkRootEnv, sdk_root.c_str(), 1);
+    }
+
     static const char sysimg_version_number_cache_basename[] =
             "version_num.cache";
     char* sysimg_version_number_cache_path =
             path_join(avd_data_dir, sysimg_version_number_cache_basename);
+    const uint64_t current_sysimg_version =
+            avdInfo_getSysImgIncrementalVersion(
+                    getConsoleAgents()->settings->avdInfo());
     bool reset_version_number_cache = false;
     if (!path_exists(sysimg_version_number_cache_path)) {
         /* File with previously saved version number doesn't exist,
@@ -111,16 +143,16 @@ static bool parseQemuOptForQcow2(bool wipeData) {
         reset_version_number_cache = true;
     } else {
         FILE* vn_cache_file = android_fopen(sysimg_version_number_cache_path, "r");
-        int sysimg_version_number = -1;
+        uint64_t sysimg_version_number = UINT64_MAX;
         /* If the file with version number contained an error, or the
          * saved version number doesn't match the current one, we'll
          * update it later.
          */
         reset_version_number_cache =
                 vn_cache_file == NULL ||
-                fscanf(vn_cache_file, "%d", &sysimg_version_number) != 1 ||
-                sysimg_version_number !=
-                        avdInfo_getSysImgIncrementalVersion(getConsoleAgents()->settings->avdInfo());
+                fscanf(vn_cache_file, "%" SCNu64,
+                       &sysimg_version_number) != 1 ||
+                sysimg_version_number != current_sysimg_version;
         if (vn_cache_file) {
             fclose(vn_cache_file);
         }
@@ -224,8 +256,10 @@ static bool parseQemuOptForQcow2(bool wipeData) {
         }
 
         Error* img_creation_error = NULL;
+        const bool recreate_for_system_image_change =
+                reset_version_number_cache && p < 2;
         if (!path_exists(qcow2_image_path) || wipeData ||
-            reset_version_number_cache) {
+            recreate_for_system_image_change) {
             const char* fmt = "raw";
             uint8_t buf[BLOCK_PROBE_BUF_SIZE];
             BlockDriver* drv;
@@ -234,9 +268,12 @@ static bool parseQemuOptForQcow2(bool wipeData) {
                 drv->bdrv_probe(buf, sizeof(buf), backing_image_path) >= 100) {
                 fmt = "qcow2";
             }
+            std::string qcow2_backing_image_path =
+                    p < 2 ? get_sdk_root_relative_backing_path(
+                                    sdk_root, backing_image_path)
+                          : image_basename;
             bdrv_img_create(qcow2_image_path, QCOW2_SUFFIX,
-                            /*absolute path only for sys vendor*/
-                            p < 2 ? backing_image_path : image_basename, fmt,
+                            qcow2_backing_image_path.c_str(), fmt,
                             NULL, -1, 0, true, &img_creation_error);
         }
         free(image_basename);
@@ -252,8 +289,8 @@ static bool parseQemuOptForQcow2(bool wipeData) {
     if (reset_version_number_cache) {
         FILE* vn_cache_file = android_fopen(sysimg_version_number_cache_path, "w");
         if (vn_cache_file) {
-            fprintf(vn_cache_file, "%d\n",
-                    avdInfo_getSysImgIncrementalVersion(getConsoleAgents()->settings->avdInfo()));
+            fprintf(vn_cache_file, "%" PRIu64 "\n",
+                    current_sysimg_version);
             fclose(vn_cache_file);
         }
     }

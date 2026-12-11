@@ -36,7 +36,14 @@ extern void screen_recorder_init(uint32_t w,
 // Starts recording the screen. When stopped, the file will be saved as
 // |info->filename|. Set |async| true do not block as recording initialization
 // takes time. Returns true if recorder started recording, false if it failed.
-extern bool screen_recorder_start(const RecordingInfo* info, bool async);
+// centerCrop 为 true 时，先居中裁剪，再编码；默认不裁剪。
+#ifdef __cplusplus
+extern bool screen_recorder_start(const RecordingInfo* info, bool async,
+                                  bool centerCrop = false);
+#else
+extern bool screen_recorder_start(const RecordingInfo* info, bool async,
+                                  bool centerCrop);
+#endif
 // Stop recording. After calling this function, the encoder will stop processing
 // frames. The encoder still needs to process any remaining frames it has, so
 // calling this does not mean that the encoder has finished and |filename| is

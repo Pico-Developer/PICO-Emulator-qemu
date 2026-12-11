@@ -29,11 +29,23 @@ android_add_library(
       android/utils/vector.c
   DEPS android-emu-base android-emu-base-headers)
 target_include_directories(android-emu-utils PRIVATE src PUBLIC include)
+string(REPLACE "\\" "\\\\" AEMU_BUILD_INFO_PRODUCT_COMPONENT
+               "${OPTION_PRODUCT_COMPONENT}")
+string(REPLACE "\"" "\\\"" AEMU_BUILD_INFO_PRODUCT_COMPONENT
+               "${AEMU_BUILD_INFO_PRODUCT_COMPONENT}")
+string(REPLACE "\\" "\\\\" AEMU_BUILD_INFO_PDM_BUILD_NUMBER
+               "${OPTION_PDM_BUILD_NUMBER}")
+string(REPLACE "\"" "\\\"" AEMU_BUILD_INFO_PDM_BUILD_NUMBER
+               "${AEMU_BUILD_INFO_PDM_BUILD_NUMBER}")
 target_compile_definitions(
   android-emu-utils
+  # Keep build metadata alongside version macros so downstream code sees a
+  # single source of truth for build-time strings.
   PUBLIC "ANDROID_SDK_TOOLS_REVISION=${OPTION_SDK_TOOLS_REVISION}"
          "ANDROID_SDK_TOOLS_BUILD_NUMBER=${OPTION_SDK_TOOLS_BUILD_NUMBER}"
-         "EMULATOR_VERSION_IS_RELEASE_PATCH=${OPTION_VERSION_IS_RELEASE_PATCH}")
+         "EMULATOR_VERSION_IS_RELEASE_PATCH=${OPTION_VERSION_IS_RELEASE_PATCH}"
+         "AEMU_BUILD_INFO_PRODUCT_COMPONENT=\"${AEMU_BUILD_INFO_PRODUCT_COMPONENT}\""
+         "AEMU_BUILD_INFO_PDM_BUILD_NUMBER=\"${AEMU_BUILD_INFO_PDM_BUILD_NUMBER}\"")
 if(WINDOWS_MSVC_X86_64)
   target_link_libraries(android-emu-utils PRIVATE ws2_32::ws2_32
                                                   iphlpapi::iphlpapi)

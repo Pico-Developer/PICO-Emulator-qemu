@@ -24,358 +24,301 @@
 
 #include "pemessagebox.h"
 
+#include <QApplication>
+#include <QCheckBox>
 #include <QFontMetrics>
+#include <QHBoxLayout>
 #include <QIcon>
+#include <QKeyEvent>
+#include <QLabel>
 #include <QMetaEnum>
+#include <QPushButton>
+#include <QScreen>
 #include <QStyle>
 #include <QTextLayout>
+#include <QVBoxLayout>
+#include <QWindow>
 
-static constexpr int kLabelMargin = 12;
-static constexpr int kWidgetMinWidth = 324;
-static constexpr int kWidgetMaxWidth = 648;
-static constexpr char kLabelTextProp[] = "LabelText";
-static constexpr char kMessageBoxName[] = "PEMessageBox";
+namespace {
+constexpr int kWidgetMinWidth = 280;
+constexpr int kContentMargin = 24;
+constexpr int kButtonHeight = 32;
+constexpr int kButtonSpacing = 6;
 
-PEMessageBox::PEMessageBox(QWidget* parent) : QDialog(parent) {
+constexpr char kObjectName[] = "PEMessageBox";
+constexpr char kTitleLabelName[] = "TitleLabel";
+constexpr char kMsgLabelName[] = "MsgLabel";
+constexpr char kClickButtonName[] = "ClickButton";
+constexpr char kDefaultButtonName[] = "DefaultButton";
+constexpr char kCheckButtonName[] = "CheckButton";
+
+const QString& kStyleSheet() {
+    static const QString s = QStringLiteral(R"(
+    #PEMessageBox {
+      background-color: #232426;
+      border-radius: 24px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    #TitleLabel {
+      font-size: 14px;
+      font-weight: 600;
+      color: rgba(255, 255, 255, 0.95);
+      background-color: transparent;
+    }
+    #MsgLabel {
+      font-size: 11px;
+      font-weight: 400;
+      color: rgba(255, 255, 255, 0.75);
+      background-color: transparent;
+    }
+    #ClickButton {
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.7);
+      background-color: #353637;
+    }
+    #ClickButton:hover { background-color: #454647; }
+    #ClickButton:pressed { background-color: #535455; }
+    #ClickButton:focus { outline: none; }
+    #CheckButton {
+      font-size: 11px;
+      font-weight: 400;
+      color: rgba(255, 255, 255, 0.75);
+      background-color: transparent;
+    }
+    #CheckButton::indicator { width: 20px; height: 20px; }
+    #CheckButton::indicator:checked { image: url(:/pico-dark/msgbox_checked); }
+    #CheckButton::indicator:unchecked { image: url(:/pico-dark/msgbox_unchecked); }
+    #DefaultButton {
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.7);
+      background-color: #564dff;
+    }
+    #DefaultButton:hover { background-color: #645bff; }
+    #DefaultButton:pressed { background-color: #7169ff; }
+    #DefaultButton:focus { outline: none; }
+    #GraphicsCloseButton {
+      outline: none;
+      border-radius: 8px;
+      font-weight: 500;
+      font-size: 12px;
+      color: rgba(255, 255, 255, 0.7);
+      background-color: #FF454B;
+    }
+    #GraphicsCloseButton:hover {
+      font-size: 12px;
+      background-color: #FF5C62;
+    }
+    #GraphicsCloseButton:pressed {
+      font-size: 12px;
+      background-color: #E63E44;
+    }
+  )");
+    return s;
+}
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Construction / Destruction
+// ---------------------------------------------------------------------------
+
+PEMessageBox::PEMessageBox(QWidget* parent)
+    : QDialog(nullptr), mAnchorWidget(parent) {
     init();
-    setupLayout();
-    setStyleQss();
+    if (parent) {
+        connect(parent, &QObject::destroyed, this, [this]() { reject(); });
+    }
 }
 
-PEMessageBox::PEMessageBox(PEMessageBox::Icon icon,
+PEMessageBox::PEMessageBox(Icon icon,
                            const QString& title,
                            const QString& text,
                            AlertButtons buttons,
                            QWidget* parent)
-    : QDialog(parent) {
+    : QDialog(nullptr), mAnchorWidget(parent) {
     init(title, text);
     setIcon(icon);
-    if (buttons != NoButton) {
-        setAllButtons(buttons);
+    setAllButtons(buttons);
+    if (parent) {
+        connect(parent, &QObject::destroyed, this, [this]() { reject(); });
     }
-
-    setStyleQss();
-    setupLayout();
 }
 
-PEMessageBox::~PEMessageBox() {}
+PEMessageBox::~PEMessageBox() = default;
 
 void PEMessageBox::init(const QString& title, const QString& text) {
-    setWindowFlags(windowFlags() | Qt::FramelessWindowHint);
-    setAttribute(Qt::WA_TranslucentBackground, true);
-    setAttribute(Qt::WA_StyledBackground, true);
-    setProperty("canMove", true);
-    installEventFilter(this);
+    setWindowFlags(Qt::FramelessWindowHint | Qt::Dialog);
+    setAttribute(Qt::WA_TranslucentBackground);
 
-    QVBoxLayout* thisLayout = new QVBoxLayout(this);
-    thisLayout->setContentsMargins(0, 0, 0, 0);
     mMainWidget = new QWidget(this);
-    mMainWidget->setObjectName(kMessageBoxName);
-    mMainWidget->setProperty(kMessageBoxName, true);
+    mMainWidget->setObjectName(QLatin1String(kObjectName));
+    mMainWidget->installEventFilter(this);
+
+    auto* thisLayout = new QVBoxLayout(this);
+    thisLayout->setContentsMargins(0, 0, 0, 0);
     thisLayout->addWidget(mMainWidget);
 
-    mIconLabel = new QLabel;
-    mIconLabel->setObjectName(QLatin1String("IconLabel"));
+    mIconLabel = new QLabel(mMainWidget);
+    mIconLabel->setObjectName(QStringLiteral("IconLabel"));
     mIconLabel->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
-    mIconLabel->setMinimumSize(QSize(32, 32));
-    mIconLabel->setMaximumSize(QSize(32, 32));
-    mIconLabel->setAlignment(Qt::AlignCenter);
+    mIconLabel->setMinimumSize(32, 32);
+    mIconLabel->setMaximumSize(32, 32);
 
-    mTitleLabel = new QLabel(title);
-    mTitleLabel->setObjectName(QLatin1String("TitleLabel"));
-    mTitleLabel->setProperty(kLabelTextProp, title);
+    mTitleLabel = new QLabel(title, mMainWidget);
+    mTitleLabel->setObjectName(QLatin1String(kTitleLabelName));
     mTitleLabel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
-    mTitleLabel->setMinimumSize(QSize(0, 16));
-    mTitleLabel->setMaximumSize(QSize(16777215, 16));
-    mTitleLabel->setAlignment(Qt::AlignCenter);
+    mTitleLabel->setAlignment(Qt::AlignHCenter | Qt::AlignVCenter);
 
-    mMsgLabel = new QLabel(text);
-    mMsgLabel->setObjectName(QLatin1String("MsgLabel"));
-    mMsgLabel->setProperty(kLabelTextProp, text);
-    mMsgLabel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    mMsgLabel = new QLabel(text, mMainWidget);
+    mMsgLabel->setObjectName(QLatin1String(kMsgLabelName));
     mMsgLabel->setAlignment(Qt::AlignVCenter | Qt::AlignLeft);
-    mMsgLabel->setMinimumSize(QSize(0, 30));
-    mMsgLabel->setMaximumSize(QSize(16777215, 30));
     mMsgLabel->setWordWrap(true);
 
-    setModal(true);
+    QSizePolicy msgPolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+    msgPolicy.setHeightForWidth(true);
+    mMsgLabel->setSizePolicy(msgPolicy);
+
+    mOriginalText = text;
+    applyStyleSheet();
 }
+
+void PEMessageBox::applyStyleSheet() {
+    setStyleSheet(kStyleSheet());
+}
+
+// ---------------------------------------------------------------------------
+// Layout
+// ---------------------------------------------------------------------------
 
 void PEMessageBox::setupLayout() {
     delete mMainWidget->layout();
 
-    QVBoxLayout* mainLayout = new QVBoxLayout(mMainWidget);
-    mainLayout->setContentsMargins(24, 24, 24, 24);
-    mainLayout->setObjectName(QLatin1String("pemsgbox_mainLayout"));
+    auto* mainLayout = new QVBoxLayout(mMainWidget);
+    mainLayout->setContentsMargins(kContentMargin, kContentMargin,
+                                   kContentMargin, kContentMargin);
+    mainLayout->setObjectName(QStringLiteral("pemsgbox_mainLayout"));
+    mainLayout->setSizeConstraint(QLayout::SetNoConstraint);
 
-    // The composition of basic widgets is as follows
-    // top(24)+title(16)+title-msg(8)+msg(30)+button(32)+bottom(24)
-    int updateHeight = 134;
-
-    bool hasIcon = !mIconLabel->pixmap().isNull(); 
+    const bool hasIcon = mIconLabel && !mIconLabel->pixmap().isNull();
     if (hasIcon) {
-        QHBoxLayout* iconLayout = new QHBoxLayout();
+        auto* iconLayout = new QHBoxLayout;
         iconLayout->setContentsMargins(0, 0, 0, 0);
-        auto hspi1 = new QSpacerItem(10, 10, QSizePolicy::Expanding,
-                                     QSizePolicy::Minimum);
-        auto hspi2 = new QSpacerItem(10, 10, QSizePolicy::Expanding,
-                                     QSizePolicy::Minimum);
-        iconLayout->addItem(hspi1);
+        iconLayout->addStretch();
         iconLayout->addWidget(mIconLabel);
-        iconLayout->addItem(hspi2);
+        iconLayout->addStretch();
 
-        auto vspi1 = new QSpacerItem(10, 6, QSizePolicy::Minimum,
-                                     QSizePolicy::Fixed);
-        auto vspi2 = new QSpacerItem(10, 16, QSizePolicy::Minimum,
-                                     QSizePolicy::Fixed);
-        mainLayout->addItem(vspi1);
+        mainLayout->addSpacerItem(new QSpacerItem(0, 6, QSizePolicy::Minimum,
+                                                  QSizePolicy::Fixed));
         mainLayout->addLayout(iconLayout);
-        mainLayout->addItem(vspi2);
-
-        updateHeight += mIconLabel->height() + 6 + 16;
+        mainLayout->addSpacerItem(new QSpacerItem(0, 16, QSizePolicy::Minimum,
+                                                  QSizePolicy::Fixed));
     }
 
     mainLayout->addWidget(mTitleLabel);
-    mainLayout->addItem(
-            new QSpacerItem(10, 8, QSizePolicy::Minimum, QSizePolicy::Fixed));
+    mainLayout->addSpacerItem(
+            new QSpacerItem(0, 8, QSizePolicy::Minimum, QSizePolicy::Fixed));
     mainLayout->addWidget(mMsgLabel);
 
     if (mCheckBox) {
-        updateHeight += mCheckBox->height() + 10 + 10;
-        mainLayout->addItem(new QSpacerItem(12, 10, QSizePolicy::Minimum,
-                                            QSizePolicy::Fixed));
+        mainLayout->addSpacerItem(new QSpacerItem(0, 10, QSizePolicy::Minimum,
+                                                  QSizePolicy::Fixed));
         mainLayout->addWidget(mCheckBox);
-        mainLayout->addItem(new QSpacerItem(12, 10, QSizePolicy::Minimum,
-                                            QSizePolicy::Fixed));
+        mainLayout->addSpacerItem(new QSpacerItem(0, 10, QSizePolicy::Minimum,
+                                                  QSizePolicy::Fixed));
     } else {
-        mainLayout->addItem(new QSpacerItem(12, 16, QSizePolicy::Minimum,
-                                            QSizePolicy::Fixed));
+        mainLayout->addSpacerItem(new QSpacerItem(0, 16, QSizePolicy::Minimum,
+                                                  QSizePolicy::Fixed));
     }
 
-    int buttonCount = mButtonList.count();
+    const int buttonCount = mButtonList.count();
     if (buttonCount > 0) {
-        QHBoxLayout* buttonLayout = new QHBoxLayout();
+        auto* buttonLayout = new QHBoxLayout;
         buttonLayout->setContentsMargins(0, 0, 0, 0);
         for (int i = 0; i < buttonCount; ++i) {
             if (i != 0) {
-                buttonLayout->addItem(new QSpacerItem(6, 10, QSizePolicy::Fixed,
-                                                      QSizePolicy::Minimum));
+                buttonLayout->addSpacerItem(
+                        new QSpacerItem(kButtonSpacing, 0, QSizePolicy::Fixed,
+                                        QSizePolicy::Minimum));
             }
             buttonLayout->addWidget(mButtonList.at(i));
         }
         mainLayout->addLayout(buttonLayout);
     }
 
-    setFixedSize(size().width(), updateHeight);
-
-    // Re-render component styles to ensure the interface reflects the latest
-    // updates. This prevents MsgLabel from failing to retrieve the updated font
-    // size from the stylesheet
     ensurePolished();
-    updateControlsWidth();
+
+    const auto children = mMainWidget->findChildren<QWidget*>();
+    for (QWidget* child : children) {
+        if (!qobject_cast<QPushButton*>(child) &&
+            !qobject_cast<QCheckBox*>(child)) {
+            child->setAttribute(Qt::WA_TransparentForMouseEvents);
+        }
+    }
+
+    updateSize();
 }
 
-QPushButton* PEMessageBox::createButton(const QString& text,
-                                        PEMessageBox::AlertButton rbtn) {
-    QPushButton* button = new QPushButton(text);
-    button->setObjectName(QLatin1String("ClickButton"));
-    QSizePolicy szp(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
-    szp.setHorizontalStretch(0);
-    szp.setVerticalStretch(0);
-    szp.setHeightForWidth(button->sizePolicy().hasHeightForWidth());
-    button->setSizePolicy(szp);
-    button->setMinimumSize(QSize(0, 32));
-    button->setMaximumSize(QSize(16777215, 32));
+// ---------------------------------------------------------------------------
+// Buttons
+// ---------------------------------------------------------------------------
 
-    connect(button, &QPushButton::clicked, this, &PEMessageBox::clicked);
-    mButtonHash.insert(button, rbtn);
+QPushButton* PEMessageBox::createButton(const QString& text,
+                                        AlertButton alertButton) {
+    auto* button = new QPushButton(text, mMainWidget);
+    button->setObjectName(QLatin1String(kClickButtonName));
+    button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    button->setMinimumHeight(kButtonHeight);
+    button->setMaximumHeight(kButtonHeight);
+    connect(button, &QPushButton::clicked, this,
+            &PEMessageBox::onButtonClicked);
+    mButtonHash.insert(button, alertButton);
     return button;
 }
 
 void PEMessageBox::setAllButtons(AlertButtons buttons) {
-    QMetaObject metaObj = PEMessageBox::staticMetaObject;
-    int index = metaObj.indexOfEnumerator("AlertButton");
-    Q_ASSERT(index >= 0);
-    QMetaEnum metaEnum = metaObj.enumerator(index);
+    qDeleteAll(mButtonList);
+    mButtonList.clear();
+    mButtonHash.clear();
 
-    uint mask = PEMessageBox::FirstButton;
-    while (mask <= PEMessageBox::LastButton) {
-        uint sb = buttons & mask;
-        mask <<= 1;
-        if (!sb) {
+    const QMetaEnum metaEnum = QMetaEnum::fromType<AlertButton>();
+    for (int i = 0; i < metaEnum.keyCount(); ++i) {
+        const int value = metaEnum.value(i);
+        const QByteArray key = QByteArray(metaEnum.key(i));
+
+        if (key == "NoButton" || key == "Escape" || key == "FirstButton" ||
+            key == "LastButton") {
             continue;
         }
 
-        QString text = metaEnum.valueToKey((PEMessageBox::AlertButton)sb);
-        mButtonList.append(createButton(text, (PEMessageBox::AlertButton)sb));
+        auto ab = static_cast<AlertButton>(value);
+        if (!(buttons & ab))
+            continue;
+
+        const QString text = QString::fromLatin1(metaEnum.valueToKey(value));
+        mButtonList.append(createButton(text, ab));
     }
+
+    setupLayout();
 }
 
 PEMessageBox::AlertButtons PEMessageBox::alertButtons() const {
-    AlertButtons totalButtons = NoButton;
-    QHash<QPushButton*, AlertButton>::const_iterator it =
-            mButtonHash.constBegin();
-    while (it != mButtonHash.constEnd()) {
-        totalButtons |= it.value();
-        ++it;
-    }
-    return totalButtons;
+    AlertButtons total = NoButton;
+    for (auto it = mButtonHash.constBegin(); it != mButtonHash.constEnd(); ++it)
+        total |= it.value();
+    return total;
 }
 
 PEMessageBox::AlertButton PEMessageBox::alertButton(
         QAbstractButton* button) const {
-    return mButtonHash.value(static_cast<QPushButton*>(button));
+    auto* pb = qobject_cast<QPushButton*>(button);
+    return pb ? mButtonHash.value(pb, NoButton) : NoButton;
 }
 
 QAbstractButton* PEMessageBox::button(AlertButton which) const {
-    return mButtonHash.key(which);
-}
-
-void PEMessageBox::setStyleQss() {
-    QString styleStr = R"(
-        #PEMessageBox {
-            background-color: #232426;
-            border-radius: 24px;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
-        #TitleLabel {
-            font-size: 14px;
-            font-weight: 600;
-            color: rgba(255, 255, 255, 0.95);
-            background-color: transparent;
-        }
-
-        #MsgLabel {
-            font-size: 11px;
-            font-weight: 400;
-            color: rgba(255, 255, 255, 0.75);
-            background-color: transparent;
-        }
-
-        #ClickButton {
-            border-radius: 8px;
-            font-size: 12px;
-            font-weight: 500;
-            color: rgba(255, 255, 255, 0.7);
-            background-color: #353637;
-        }
-        #ClickButton:hover {
-            background-color: #454647;
-        }
-        #ClickButton:pressed {
-            background-color: #535455;
-        }
-        #ClickButton:focus {
-            outline: none;
-        }
-
-        #CheckButton {
-            font-size: 11px;
-            font-weight: 400;
-            color: rgba(255, 255, 255, 0.75);
-            background-color: transparent;
-        }
-        #CheckButton::indicator {
-            width: 20px;
-            height: 20px;
-        }
-        #CheckButton::indicator:checked {
-            image: url(:/pico-dark/msgbox_checked);
-        }
-        #CheckButton::indicator:unchecked {
-            image: url(:/pico-dark/msgbox_unchecked);
-        }
-
-        #DefaultButton {
-            border-radius: 8px;
-            font-size: 12px;
-            font-weight: 500;
-            color: rgba(255, 255, 255, 0.7);
-            background-color: #564dff;
-        }
-        #DefaultButton:hover {
-            background-color: #645bff;
-        }
-        #DefaultButton:pressed {
-            background-color: #7169ff;
-        }
-        #DefaultButton:focus {
-            outline: none;
-        }
-    )";
-
-    setStyleSheet(styleStr);
-}
-
-static QString platformLineSeparator() {
-#ifdef Q_OS_WIN
-    return "\r\n";  // Windows
-#else
-    return "\n";  // Linux/MacOS
-#endif
-}
-
-QString PEMessageBox::elidedText(const QFont& font,
-                                 const QString& text,
-                                 int maxWidth,
-                                 int maxLines) {
-    QFontMetrics fontMetrics(font);
-    QStringList elidedLines;
-
-    QString remainingText = text;
-    while (!remainingText.isEmpty() && elidedLines.size() < maxLines) {
-        QString elidedText =
-                fontMetrics.elidedText(remainingText, Qt::ElideRight, maxWidth);
-        // After calculating new row data with elidedText,
-        // if there is no remaining data, it's the last row.
-        if (elidedText.length() >= remainingText.length()) {
-            elidedLines.append(elidedText);
-            break;
-        }
-
-        // Keep all data for last row; otherwise, remove last character
-        if (elidedLines.size() == maxLines - 1) {
-            elidedLines.append(elidedText);
-            break;
-        }
-
-        // Remove the ellipsis at the end, only one character
-        elidedText.chop(1);
-
-        // Concatenate next the character of remaining data
-        int length = elidedText.length();
-        elidedText += remainingText.mid(length, 1);
-        elidedLines.append(elidedText);
-
-        remainingText = remainingText.mid(length + 1);
-    }
-
-    return elidedLines.join(platformLineSeparator());
-}
-
-void PEMessageBox::updateControlsWidth() {
-    QMargins margins = mMainWidget->layout()->contentsMargins();
-    int spacing = margins.left() + margins.right();
-    int labelMinWidth = kWidgetMinWidth - spacing;
-    int labelMaxWidth = kWidgetMaxWidth - spacing;
-
-    QString msgText = mMsgLabel->property(kLabelTextProp).toString();
-    QFontMetrics metrics(mMsgLabel->font(), mMsgLabel);
-    int msgWidth = metrics.horizontalAdvance(msgText);
-    if (msgWidth >= labelMaxWidth * 2) {
-        mMsgLabel->setFixedWidth(labelMaxWidth);
-    } else if (msgWidth < labelMinWidth * 2) {
-        mMsgLabel->setFixedWidth(labelMinWidth + kLabelMargin);
-    } else {
-        mMsgLabel->setFixedWidth((msgWidth) / 2 + kLabelMargin);
-    }
-
-    const QFont& font = mMsgLabel->font();
-    QString newText = elidedText(font, msgText, mMsgLabel->width());
-    mMsgLabel->setText(newText);
-
-    setFixedWidth(mMsgLabel->width() + spacing - kLabelMargin);
+    return mButtonHash.key(which, nullptr);
 }
 
 QPushButton* PEMessageBox::defaultButton() const {
@@ -383,35 +326,69 @@ QPushButton* PEMessageBox::defaultButton() const {
 }
 
 void PEMessageBox::setDefaultButton(QPushButton* button) {
-    if (!mButtonList.contains(button)) {
+    if (!mButtonList.contains(button))
         return;
+
+    if (mDefaultButton && mDefaultButton != button) {
+        mDefaultButton->setObjectName(QLatin1String(kClickButtonName));
+        mDefaultButton->setDefault(false);
+        style()->polish(mDefaultButton);
     }
 
     mDefaultButton = button;
-    button->setObjectName("DefaultButton");
+    button->setObjectName(QLatin1String(kDefaultButtonName));
     button->setDefault(true);
     button->setFocus();
-
-    // Use polish or setStyleSheet to force style update
     style()->polish(button);
 }
 
-void PEMessageBox::setDefaultButton(PEMessageBox::AlertButton button) {
-    QPushButton* pushButton = mButtonHash.key(button);
-    if (pushButton != nullptr) {
-        setDefaultButton(pushButton);
-    }
+void PEMessageBox::setDefaultButton(AlertButton button) {
+    auto* pb = qobject_cast<QPushButton*>(mButtonHash.key(button, nullptr));
+    if (pb)
+        setDefaultButton(pb);
 }
 
 QAbstractButton* PEMessageBox::clickedButton() const {
     return mClickedButton;
 }
 
+void PEMessageBox::onButtonClicked() {
+    auto* sndObj = qobject_cast<QPushButton*>(sender());
+    if (!sndObj)
+        return;
+
+    mClickedButton = sndObj;
+
+    const auto it = mButtonHash.constFind(sndObj);
+    if (it == mButtonHash.constEnd())
+        return;
+
+    const AlertButton btn = it.value();
+    switch (btn) {
+        case Yes:
+        case Ok:
+            emit accepted();
+            break;
+        case No:
+        case Cancel:
+            emit rejected();
+            break;
+        default:
+            break;
+    }
+
+    emit buttonClicked(sndObj);
+    QDialog::done(btn);
+}
+
+// ---------------------------------------------------------------------------
+// Properties
+// ---------------------------------------------------------------------------
+
 void PEMessageBox::open(QObject* receiver, const char* member) {
-    const char* signal = member && strchr(member, '*')
-                                 ? SIGNAL(buttonClicked(QAbstractButton*))
-                                 : SIGNAL(finished(int));
-    connect(this, signal, receiver, member);
+    disconnect(mOpenConnection);
+    mOpenConnection = connect(this, SIGNAL(buttonClicked(QAbstractButton*)),
+                              receiver, member);
     QDialog::open();
 }
 
@@ -425,12 +402,12 @@ void PEMessageBox::setTitle(const QString& title) {
 }
 
 QString PEMessageBox::text() const {
-    return mMsgLabel->text();
+    return mOriginalText;
 }
 
 void PEMessageBox::setText(const QString& text) {
+    mOriginalText = text;
     mMsgLabel->setText(text);
-    mMsgLabel->setProperty(kLabelTextProp, text);
     setupLayout();
 }
 
@@ -441,17 +418,18 @@ PEMessageBox::Icon PEMessageBox::icon() const {
 void PEMessageBox::setIcon(Icon icon) {
     QIcon tmpIcon;
     switch (icon) {
-        case PEMessageBox::Information:
-            tmpIcon = QIcon(":/pico-dark/msgbox_info");
+        case Information:
+            tmpIcon = QIcon(QStringLiteral(":/pico-dark/msgbox_info"));
             break;
-        case PEMessageBox::Warning:
-            tmpIcon = QIcon(":/pico-dark/msgbox_warn");
+        case Warning:
+            tmpIcon = QIcon(QStringLiteral(":/pico-dark/msgbox_warn"));
             break;
-        case PEMessageBox::Critical:
-            tmpIcon = QIcon(":/pico-dark/msgbox_error");
+        case Critical:
+            tmpIcon = QIcon(QStringLiteral(":/pico-dark/msgbox_error"));
             break;
-        case PEMessageBox::Question:
-            tmpIcon = QIcon(":/pico-dark/msgbox_question");
+        case Question:
+            tmpIcon = QIcon(QStringLiteral(":/pico-dark/msgbox_question"));
+            break;
         default:
             break;
     }
@@ -461,10 +439,8 @@ void PEMessageBox::setIcon(Icon icon) {
 }
 
 QPixmap PEMessageBox::iconPixmap() const {
-    if (mIconLabel && !mIconLabel->pixmap().isNull()) {
-        return mIconLabel->pixmap();
-    }
-    return QPixmap();
+    return (mIconLabel && !mIconLabel->pixmap().isNull()) ? mIconLabel->pixmap()
+                                                          : QPixmap();
 }
 
 void PEMessageBox::setIconPixmap(const QPixmap& pixmap) {
@@ -474,25 +450,27 @@ void PEMessageBox::setIconPixmap(const QPixmap& pixmap) {
 }
 
 void PEMessageBox::setCheckBox(QCheckBox* cb) {
-    if (cb == mCheckBox) {
+    if (cb == mCheckBox)
         return;
-    }
-
-    cb->setObjectName(QLatin1String("CheckButton"));
-    cb->setSizePolicy(QSizePolicy::MinimumExpanding, QSizePolicy::Fixed);
-    cb->setMinimumSize(QSize(0, 20));
-    cb->setMaximumSize(QSize(16777215, 20));
 
     if (mCheckBox) {
         mCheckBox->hide();
-        mMainWidget->layout()->removeWidget(mCheckBox);
-        if (mCheckBox->parentWidget() == this) {
-            mCheckBox->setParent(0);
-            mCheckBox->deleteLater();
-        }
+        if (mMainWidget->layout())
+            mMainWidget->layout()->removeWidget(mCheckBox);
+        if (mCheckBox->parentWidget() == mMainWidget)
+            mCheckBox->setParent(nullptr);
     }
 
     mCheckBox = cb;
+
+    if (mCheckBox) {
+        mCheckBox->setObjectName(QLatin1String(kCheckButtonName));
+        QSizePolicy sp = mCheckBox->sizePolicy();
+        sp.setHorizontalPolicy(QSizePolicy::MinimumExpanding);
+        mCheckBox->setSizePolicy(sp);
+        mCheckBox->setFixedHeight(20);
+    }
+
     setupLayout();
 }
 
@@ -500,29 +478,159 @@ QCheckBox* PEMessageBox::checkBox() const {
     return mCheckBox;
 }
 
-bool PEMessageBox::eventFilter(QObject* watched, QEvent* event) {
-    QWidget* w = qobject_cast<QWidget*>(watched);
-    if (w && !w->property("canMove").toBool()) {
-        return QObject::eventFilter(watched, event);
+void PEMessageBox::setWordWrap(bool wrap) {
+    if (mMsgLabel->wordWrap() == wrap)
+        return;
+    mMsgLabel->setWordWrap(wrap);
+    setupLayout();
+}
+
+bool PEMessageBox::wordWrap() const {
+    return mMsgLabel->wordWrap();
+}
+
+// ---------------------------------------------------------------------------
+// Size Calculation
+// ---------------------------------------------------------------------------
+
+int PEMessageBox::layoutMinimumWidth() {
+    mMainWidget->layout()->activate();
+    layout()->activate();
+    return layout()->totalMinimumSize().width();
+}
+
+void PEMessageBox::updateSize() {
+    if (mUpdatingSize)
+        return;
+    mUpdatingSize = true;
+
+    mMsgLabel->setText(mOriginalText);
+    mMsgLabel->setMinimumSize(0, 0);
+    mMsgLabel->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+
+    const QSize screenSize =
+            screen() ? screen()->availableGeometry().size() : QSize(1920, 1080);
+    int hardLimit = screenSize.width() - 480;
+    if (screenSize.width() <= 1024)
+        hardLimit = screenSize.width();
+    int softLimit = qMin(screenSize.width() / 2, 330);
+    softLimit = qMax(softLimit, kWidgetMinWidth);
+    hardLimit = qMax(hardLimit, softLimit);
+
+    const bool useWordWrap = mMsgLabel->wordWrap();
+    QSizePolicy sp = mMsgLabel->sizePolicy();
+    sp.setHeightForWidth(useWordWrap);
+    mMsgLabel->setSizePolicy(sp);
+
+    int width;
+    if (useWordWrap) {
+        mMsgLabel->setWordWrap(false);
+        width = layoutMinimumWidth();
+        mMsgLabel->setWordWrap(true);
+
+        if (width > softLimit) {
+            width = qMax(softLimit, layoutMinimumWidth());
+            if (width > hardLimit)
+                width = hardLimit;
+        }
+    } else {
+        width = layoutMinimumWidth();
+        if (width > hardLimit) {
+            width = hardLimit;
+            const QMargins m = mMainWidget->layout()->contentsMargins();
+            const int labelWidth = width - m.left() - m.right();
+            mMsgLabel->setText(elidedText(mMsgLabel->font(), mOriginalText,
+                                          labelWidth, 1));
+        }
     }
 
-    static QPoint mousePoint;
-    static bool mousePressed = false;
-    QMouseEvent* mouseEvent = static_cast<QMouseEvent*>(event);
-    if (mouseEvent->type() == QEvent::MouseButtonPress) {
-        if (mouseEvent->button() == Qt::LeftButton) {
-            mousePressed = true;
-            mousePoint = mouseEvent->globalPos() - pos();
+    width = qMax(width, kWidgetMinWidth);
+
+    if (mExplicitWidth > 0)
+        width = mExplicitWidth;
+
+    layout()->activate();
+    const int height = layout()->hasHeightForWidth()
+                               ? layout()->totalHeightForWidth(width)
+                               : layout()->totalMinimumSize().height();
+
+    setFixedSize(width, height);
+    QCoreApplication::removePostedEvents(this, QEvent::LayoutRequest);
+    mUpdatingSize = false;
+}
+
+void PEMessageBox::centerOnWidget(QWidget* target) {
+    if (!target) {
+        return;
+    }
+
+    const QPoint anchorCenter = target->mapToGlobal(target->rect().center());
+    QRect dialogGeometry = frameGeometry();
+    dialogGeometry.moveCenter(anchorCenter);
+    move(dialogGeometry.topLeft());
+}
+
+// ---------------------------------------------------------------------------
+// Text Elision
+// ---------------------------------------------------------------------------
+
+QString PEMessageBox::elidedText(const QFont& font,
+                                 const QString& text,
+                                 int maxWidth,
+                                 int maxLines) {
+    QFontMetrics fm(font);
+    QStringList lines;
+    lines.reserve(maxLines);
+
+    QString remaining = text;
+    while (!remaining.isEmpty() && lines.size() < maxLines) {
+        const bool isLastLine = (lines.size() == maxLines - 1);
+        QString line = fm.elidedText(remaining, Qt::ElideRight, maxWidth);
+
+        if (line.length() >= remaining.length() || isLastLine) {
+            lines.append(line);
+            break;
         }
-    } else if (mouseEvent->type() == QEvent::MouseButtonRelease) {
-        mousePressed = false;
-    } else if (mouseEvent->type() == QEvent::MouseMove) {
-        if (mousePressed) {
-            this->move(mouseEvent->globalPos() - mousePoint);
+
+        line.chop(1);
+        const int consumed = line.length() + 1;
+        lines.append(line + remaining.at(line.length()));
+        remaining = remaining.mid(consumed);
+    }
+
+    return lines.join(QLatin1Char('\n'));
+}
+
+// ---------------------------------------------------------------------------
+// Events
+// ---------------------------------------------------------------------------
+
+bool PEMessageBox::event(QEvent* e) {
+    bool result = QDialog::event(e);
+    if (e->type() == QEvent::LayoutRequest)
+        updateSize();
+    return result;
+}
+
+bool PEMessageBox::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == mMainWidget && event->type() == QEvent::MouseButtonPress) {
+        auto* me = static_cast<QMouseEvent*>(event);
+        if (me->button() == Qt::LeftButton && windowHandle()) {
+            windowHandle()->startSystemMove();
             return true;
         }
     }
-    return QObject::eventFilter(watched, event);
+    return QDialog::eventFilter(watched, event);
+}
+
+void PEMessageBox::showEvent(QShowEvent* event) {
+    updateSize();
+
+    if (mAnchorWidget) {
+        centerOnWidget(mAnchorWidget);
+    }
+
+    QDialog::showEvent(event);
 }
 
 void PEMessageBox::closeEvent(QCloseEvent* e) {
@@ -530,7 +638,7 @@ void PEMessageBox::closeEvent(QCloseEvent* e) {
         e->ignore();
         return;
     }
-
+    mDetectedEscapeKey = false;
     setResult(Escape);
     emit finished(Escape);
     emit rejected();
@@ -542,55 +650,52 @@ void PEMessageBox::keyPressEvent(QKeyEvent* event) {
         close();
         return;
     }
-
     mDetectedEscapeKey = false;
     QDialog::keyPressEvent(event);
 }
 
-void PEMessageBox::clicked() {
-    QPushButton* sndObj = qobject_cast<QPushButton*>(sender());
-    Q_ASSERT(sndObj != nullptr);
-    mClickedButton = sndObj;
+void PEMessageBox::resizeEvent(QResizeEvent* event) {
+    QDialog::resizeEvent(event);
 
-    const auto itrFind = mButtonHash.constFind(sndObj);
-    if (itrFind == mButtonHash.constEnd()) {
+    if (mUpdatingSize || !mMsgLabel || !mMainWidget->layout())
         return;
+
+    const int newWidth = event->size().width();
+    const int oldWidth = event->oldSize().width();
+    if (oldWidth == newWidth || newWidth <= 0)
+        return;
+
+    mExplicitWidth = newWidth;
+    mUpdatingSize = true;
+
+    mMsgLabel->setText(mOriginalText);
+    mMsgLabel->setMinimumSize(0, 0);
+    mMsgLabel->setMaximumSize(QWIDGETSIZE_MAX, QWIDGETSIZE_MAX);
+
+    if (!mMsgLabel->wordWrap()) {
+        const QMargins m = mMainWidget->layout()->contentsMargins();
+        const int labelWidth = newWidth - m.left() - m.right();
+        QFontMetrics fm(mMsgLabel->font(), mMsgLabel);
+        if (fm.horizontalAdvance(mOriginalText) > labelWidth)
+            mMsgLabel->setText(elidedText(mMsgLabel->font(), mOriginalText,
+                                          labelWidth, 1));
     }
 
-    AlertButton enumBtn = itrFind.value();
-    switch (enumBtn) {
-        case PEMessageBox::Yes:
-        case PEMessageBox::Ok:
-            emit accepted();
-            break;
-        case PEMessageBox::No:
-        case PEMessageBox::Cancel:
-            emit rejected();
-        default:
-            break;
-    }
+    QSizePolicy sp = mMsgLabel->sizePolicy();
+    sp.setHeightForWidth(mMsgLabel->wordWrap());
+    mMsgLabel->setSizePolicy(sp);
 
-    emit buttonClicked(sndObj);
-    QDialog::done(enumBtn);
+    layout()->activate();
+    const int height = layout()->hasHeightForWidth()
+                               ? layout()->totalHeightForWidth(newWidth)
+                               : layout()->totalMinimumSize().height();
+    setFixedHeight(height);
+    mUpdatingSize = false;
 }
 
-QString PEMessageBox::generateAlphaString(int length) {
-    QString result;
-    result.reserve(length);
-
-    const QString alphabet = "abcdefghijklmnopqrstuvwxyz";
-    const int alphabetSize = alphabet.length();
-
-    int fullCycles = length / alphabetSize;
-    int remainingLetters = length % alphabetSize;
-
-    result += alphabet.repeated(fullCycles);
-    if (remainingLetters > 0) {
-        result.append(alphabet.left(remainingLetters));
-    }
-
-    return result;
-}
+// ---------------------------------------------------------------------------
+// Static Convenience Functions
+// ---------------------------------------------------------------------------
 
 static PEMessageBox::AlertButton showMessageBox(
         QWidget* parent,
@@ -600,12 +705,9 @@ static PEMessageBox::AlertButton showMessageBox(
         PEMessageBox::AlertButtons buttons,
         PEMessageBox::AlertButton defaultButton) {
     PEMessageBox msgBox(icon, title, text, buttons, parent);
-
-    auto button = qobject_cast<QPushButton*>(msgBox.button(defaultButton));
-    if (button) {
-        msgBox.setDefaultButton(button);
+    if (auto* btn = qobject_cast<QPushButton*>(msgBox.button(defaultButton))) {
+        msgBox.setDefaultButton(btn);
     }
-
     return static_cast<PEMessageBox::AlertButton>(msgBox.exec());
 }
 

@@ -135,6 +135,10 @@ tcp_timers(register struct tcpcb *tp, int timer)
 	 * control block.  Otherwise, check again in a bit.
 	 */
 	case TCPT_2MSL:
+		if (tp->t_socket->so_state & SS_FHOSTRESET) {
+			tp = tcp_close(tp);
+			break;
+		}
 		if (tp->t_state != TCPS_TIME_WAIT &&
 		    tp->t_idle <= TCP_MAXIDLE)
 			tp->t_timer[TCPT_2MSL] = TCPTV_KEEPINTVL;

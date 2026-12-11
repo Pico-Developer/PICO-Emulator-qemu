@@ -22,14 +22,15 @@
 #undef ERROR
 #endif
 
-using namespace gfxstream::gl;
+using namespace gfxstream::host::gl;
 
 namespace android {
 namespace virtualscene {
 
 RenderedCameraDevice::RenderedCameraDevice(
-        std::unique_ptr<CameraRenderer> renderer)
-    : renderer(std::move(renderer)) {
+        std::unique_ptr<CameraRenderer> renderer,
+        RenderedCameraDispatchSource dispatchSource)
+    : mDispatchSource(dispatchSource), renderer(std::move(renderer)) {
     mHeader.opaque = this;
 }
 
@@ -82,11 +83,17 @@ void RenderedCameraDevice::stopCapturing() {
     }
 
     if (mEglDispatch && mEglDisplay != EGL_NO_DISPLAY) {
-        mEglDispatch->eglDestroySurface(mEglDisplay, mEglSurface);
-        mEglDispatch->eglDestroyContext(mEglDisplay, mEglContext);
+        if (mEglSurface != EGL_NO_SURFACE) {
+            mEglDispatch->eglDestroySurface(mEglDisplay, mEglSurface);
+        }
+        if (mEglContext != EGL_NO_CONTEXT) {
+            mEglDispatch->eglDestroyContext(mEglDisplay, mEglContext);
+        }
         // Don't eglTerminate the display, we don't own the instance.
-        mEglDisplay = EGL_NO_DISPLAY;
     }
+    mEglDisplay = EGL_NO_DISPLAY;
+    mEglContext = EGL_NO_CONTEXT;
+    mEglSurface = EGL_NO_SURFACE;
 
     mFramebufferData.clear();
     mFramebufferData.shrink_to_fit();
@@ -103,6 +110,11 @@ int RenderedCameraDevice::readFrame(ClientFrame* resultFrame,
                                     float expComp,
                                     const char* direction,
                                     int orientation) {
+    if (!mEglInitialized) {
+        LOG(ERROR) << "Cannot read rendered camera frame before EGL initialization";
+        return -1;
+    }
+
     auto context = makeEglCurrent();
     if (!context.isValid()) {
         return -1;
@@ -121,8 +133,29 @@ int RenderedCameraDevice::readFrame(ClientFrame* resultFrame,
 }
 
 bool RenderedCameraDevice::initializeEgl() {
-    mEglDispatch = (const EGLDispatch*)android_getEGLDispatch();
-    mGles2 = (const GLESv2Dispatch*)android_getGLESv2Dispatch();
+    if (mDispatchSource == RenderedCameraDispatchSource::VirtualScene) {
+        mEglDispatch =
+                (const EGLDispatch*)android_getVirtualSceneEGLDispatch();
+        mGles2 =
+                (const GLESv2Dispatch*)android_getVirtualSceneGLESv2Dispatch();
+    } else {
+        mEglDispatch = (const EGLDispatch*)android_getEGLDispatch();
+        mGles2 = (const GLESv2Dispatch*)android_getGLESv2Dispatch();
+    }
+    LOG(INFO) << "RenderedCameraDevice::initializeEgl dispatch egl="
+              << (const void*)mEglDispatch << " gles2="
+              << (const void*)mGles2;
+    if (!mEglDispatch || !mGles2) {
+        LOG(ERROR) << "EGL/GLES dispatch unavailable for rendered camera";
+        return false;
+    }
+
+    if (mEglDispatch->eglBindAPI(EGL_OPENGL_ES_API) == EGL_FALSE) {
+        LOG(ERROR) << "eglBindAPI failed, error "
+                   << mEglDispatch->eglGetError();
+        return false;
+    }
+
     mEglDisplay = mEglDispatch->eglGetDisplay(EGL_DEFAULT_DISPLAY);
 
     if (mEglDisplay == EGL_NO_DISPLAY) {
@@ -147,7 +180,7 @@ bool RenderedCameraDevice::initializeEgl() {
     const EGLint attribs[] = {EGL_SURFACE_TYPE,
                               EGL_PBUFFER_BIT,
                               EGL_RENDERABLE_TYPE,
-                              EGL_OPENGL_ES_BIT,
+                              EGL_OPENGL_ES2_BIT,
                               EGL_BLUE_SIZE,
                               8,
                               EGL_GREEN_SIZE,
@@ -193,6 +226,12 @@ bool RenderedCameraDevice::initializeEgl() {
 }
 
 ScopedEglContext RenderedCameraDevice::makeEglCurrent() {
+    if (!mEglDispatch || mEglDisplay == EGL_NO_DISPLAY ||
+        mEglSurface == EGL_NO_SURFACE || mEglContext == EGL_NO_CONTEXT) {
+        LOG(ERROR) << "Cannot make incomplete rendered camera EGL state current";
+        return ScopedEglContext(nullptr, EGL_NO_DISPLAY);
+    }
+
     const EGLBoolean result = mEglDispatch->eglMakeCurrent(
             mEglDisplay, mEglSurface, mEglSurface, mEglContext);
     if (result == EGL_FALSE) {

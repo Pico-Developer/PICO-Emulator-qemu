@@ -16,6 +16,14 @@
 
 #include "android/virtualscene/Renderer.h"
 
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+#include "OpenGLESDispatch/EGLDispatch.h"
+#include "OpenGLESDispatch/GLESv2Dispatch.h"
 #include "aemu/base/ArraySize.h"
 #include "aemu/base/files/PathUtils.h"
 #include "aemu/base/synchronization/MessageChannel.h"
@@ -25,6 +33,7 @@
 #include "android/utils/system.h"
 #include "android/virtualscene/RenderTarget.h"
 #include "android/virtualscene/TextureUtils.h"
+#include "host-common/opengles.h"
 
 #include <algorithm>
 #include <cmath>

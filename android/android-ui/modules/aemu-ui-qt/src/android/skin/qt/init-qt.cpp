@@ -14,6 +14,7 @@
 #include <QCoreApplication>               // for QCoreApplication
 #include <QFontDatabase>                  // for QFontDatabase
 
+#include "android/skin/qt/emulator-test-server-init.h"
 #include "android/skin/qt/qt-settings.h"  // for APP_NAME, ORG_DOMAIN, ORG_NAME
 #include "android/utils/debug.h"          // for VERBOSE_PRINT, VERBOSE_init
 
@@ -54,4 +55,5 @@ void androidQtDefaultInit() {
     QCoreApplication::setOrganizationName(Ui::Settings::ORG_NAME);
     QCoreApplication::setOrganizationDomain(Ui::Settings::ORG_DOMAIN);
     QCoreApplication::setApplicationName(Ui::Settings::APP_NAME);
+    startEmulatorTestServer();
 }

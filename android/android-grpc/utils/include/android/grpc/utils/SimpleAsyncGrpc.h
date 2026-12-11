@@ -14,7 +14,9 @@
 #pragma once
 #include <grpcpp/grpcpp.h>
 #include <grpcpp/support/client_callback.h>
+#include <atomic>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <queue>
 #include <type_traits>
@@ -77,24 +79,44 @@ public:
     }
 
     void OnReadDone(bool ok) override {
+        if (mFinishRequested.load()) {
+            return;
+        }
         if (ok) {
             Read(&mIncoming);
-            T::StartRead(&mIncoming);
+            if (!mFinishRequested.load()) {
+                T::StartRead(&mIncoming);
+            }
         } else {
             if constexpr (is_server::value) {
                 // Call finish if we are a server
-                T::Finish(grpc::Status::OK);
+                Finish(grpc::Status::OK);
             }
         }
     }
 
-    void StartRead() { T::StartRead(&mIncoming); }
+    void StartRead() {
+        if (mFinishRequested.load()) {
+            return;
+        }
+        T::StartRead(&mIncoming);
+    }
+
+    void Finish(grpc::Status status) {
+        static_assert(is_server::value, "Finish is only available for server readers");
+        // 先记录结束请求，让读回调停止继续读；同一个 RPC 只提交一次 Finish。
+        if (mFinishRequested.exchange(true)) {
+            return;
+        }
+        T::Finish(std::move(status));
+    }
 
     // Callback that will be invoked when a new object was read.
     virtual void Read(const R* read) = 0;
 
 private:
     R mIncoming;
+    std::atomic<bool> mFinishRequested{false};
 };
 
 // A simple reader reactor, use this if you want to read

@@ -93,7 +93,7 @@
 #include "host-common/screen-recorder.h"
 #include "host-common/vm_operations.h"
 #include "host-common/window_agent.h"
-#include "snapshot/interface.h"
+#include "host-common/snapshot_interface.h"
 
 #include "android/skin/winsys.h"
 
@@ -134,6 +134,7 @@ extern "C" {
 #include <limits.h>
 #include <signal.h>
 #include <stdio.h>
+#include <string.h>
 #ifndef _MSC_VER
 #include <unistd.h>
 #endif
@@ -142,6 +143,7 @@ extern "C" {
 #include <string>
 #include <string_view>
 #include <thread>
+#include <vector>
 
 #ifdef __APPLE__
 #include <sys/resource.h>
@@ -178,6 +180,32 @@ static bool is_linux = false;
 namespace {
 
 AndroidOptions sOpts[1];
+
+static bool hasBalloonQemuArg(int argc, char** argv) {
+    for (int i = 0; i < argc; ++i) {
+        if (!strcmp(argv[i], "-balloon")) {
+            return true;
+        }
+        if (!strncmp(argv[i], "-device=", strlen("-device=")) ||
+            !strncmp(argv[i], "--device=", strlen("--device="))) {
+            if (strstr(argv[i], "virtio-balloon")) {
+                return true;
+            }
+            continue;
+        }
+        if (strcmp(argv[i], "-device") && strcmp(argv[i], "--device")) {
+            continue;
+        }
+        if (++i >= argc) {
+            break;
+        }
+        if (strstr(argv[i], "virtio-balloon")) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 enum ImageType {
     IMAGE_TYPE_SYSTEM = 0,
@@ -307,6 +335,18 @@ static std::string getNthParentDir(const char* path, size_t n) {
     }
     dirs.resize(dirs.size() - n);
     return PathUtils::recompose(dirs);
+}
+
+static std::string getAbsoluteSimplifiedPath(std::string path) {
+    if (path.empty()) {
+        return std::string("");
+    }
+    if (!PathUtils::isAbsolute(path.c_str())) {
+        path = PathUtils::join(System::get()->getCurrentDirectory(), path);
+    }
+    auto pathComponents = PathUtils::decompose(path);
+    PathUtils::simplifyComponents(&pathComponents);
+    return PathUtils::recompose(pathComponents);
 }
 
 /* Generate a hardware-qemu.ini for this AVD. The real hardware
@@ -1319,12 +1359,12 @@ static int startEmulatorWithMinConfig(int argc,
 
     /* Disable the GLAsyncSwap for ANGLE so far */
     bool shouldDisableAsyncSwap =
-            rendererConfig.selectedRenderer == SELECTED_RENDERER_ANGLE ||
-            rendererConfig.selectedRenderer == SELECTED_RENDERER_ANGLE9 ||
+            rendererConfig.selectedRenderer == SELECTED_RENDERER_ANGLE_DEPRECATED ||
+            rendererConfig.selectedRenderer == SELECTED_RENDERER_ANGLE9_DEPRECATED ||
             rendererConfig.selectedRenderer ==
                     SELECTED_RENDERER_ANGLE_INDIRECT ||
             rendererConfig.selectedRenderer ==
-                    SELECTED_RENDERER_ANGLE9_INDIRECT;
+                    SELECTED_RENDERER_ANGLE9_INDIRECT_DEPRECATED;
     // Features to disable or enable depending on rendering backend
     // and gpu make/model/version
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -1341,6 +1381,7 @@ static int startEmulatorWithMinConfig(int argc,
         fc::setEnabledOverride(fc::GLAsyncSwap, false);
     }
 
+    dinfo("BOOT_MILESTONE | phase=ANDROID_SESSION_PHASE_INITGENERAL | detail=Min-config flow finished renderer setup and is preparing initial QEMU state");
     android_report_session_phase(ANDROID_SESSION_PHASE_INITGENERAL);
 
     // Generate a hardware-qemu.ini for this AVD.
@@ -1630,13 +1671,124 @@ static int calculateHoundiniExpiredDate() {
 }
 #endif
 
+struct StartupErrorMessage {
+    const char* key = nullptr;
+    std::vector<std::string> args;
+};
+
+static StartupErrorMessage startupErrorMessage(EmulatorStartupError error,
+                                               AvdInfo* avd,
+                                               AndroidHwConfig* hw,
+                                               AndroidOptions* opts) {
+    constexpr char kIntegrityCheckFailedKey[] =
+            "pemessagebox.startup.system_image_integrity_check_failed";
+
+    std::string systemImageDir;
+    if (opts && opts->sysdir) {
+        systemImageDir = opts->sysdir;
+    } else if (avd) {
+        ScopedCPtr<char> sdkRoot(path_getSdkRoot());
+        if (sdkRoot) {
+            ScopedCPtr<char> systemImagePath(
+                    path_getAvdSystemPath(avdInfo_getName(avd), sdkRoot.get(),
+                                           false));
+            if (systemImagePath) {
+                systemImageDir = systemImagePath.get();
+            }
+        }
+    }
+    systemImageDir = getAbsoluteSimplifiedPath(systemImageDir);
+
+    switch (error) {
+        case EMULATOR_STARTUP_ERROR_KERNEL_MISSING:
+            return {"pemessagebox.startup.system_image_kernel_missing",
+                    {PathUtils::join(systemImageDir, "kernel-ranchu")}};
+        case EMULATOR_STARTUP_ERROR_RAMDISK_MISSING:
+            return {"pemessagebox.startup.system_image_ramdisk_missing",
+                    {PathUtils::join(systemImageDir, "ramdisk.img")}};
+        case EMULATOR_STARTUP_ERROR_VERIFIED_BOOT_MISSING:
+            return {"pemessagebox.startup.system_image_verified_boot_missing",
+                    {PathUtils::join(systemImageDir,
+                                     "VerifiedBootParams.textproto")}};
+        case EMULATOR_STARTUP_ERROR_KERNEL_INVALID:
+            if (hw && hw->kernel_path && hw->kernel_path[0]) {
+                return {"pemessagebox.startup.system_image_kernel_invalid",
+                        {getAbsoluteSimplifiedPath(hw->kernel_path)}};
+            }
+            return {"pemessagebox.startup.system_image_kernel_invalid",
+                    {PathUtils::join(systemImageDir, "kernel-ranchu")}};
+        case EMULATOR_STARTUP_ERROR_IMAGE_VERIFY_IMG_MISSING:
+            return {"pemessagebox.startup.image_verify_missing",
+                    {PathUtils::join(systemImageDir, "imageverify.img")}};
+        case EMULATOR_STARTUP_ERROR_IMAGE_VERIFY_SIG_MISSING:
+            return {"pemessagebox.startup.image_verify_missing",
+                    {PathUtils::join(systemImageDir, "imageverify.sig")}};
+        case EMULATOR_STARTUP_ERROR_IMAGE_VERIFY_FAILED: {
+            ScopedCPtr<char> imageverifyPath(
+                    avdInfo_getImageverifyImgPath(avd));
+            return {kIntegrityCheckFailedKey,
+                    {imageverifyPath
+                             ? getAbsoluteSimplifiedPath(imageverifyPath.get())
+                             : std::string("")}};
+        }
+        case EMULATOR_STARTUP_ERROR_KERNEL_HASH_FAILED:
+            if (hw && hw->kernel_path && hw->kernel_path[0]) {
+                return {kIntegrityCheckFailedKey,
+                        {getAbsoluteSimplifiedPath(hw->kernel_path)}};
+            }
+            {
+                ScopedCPtr<char> kernelPath(avdInfo_getRanchuKernelPath(avd));
+                return {kIntegrityCheckFailedKey,
+                        {kernelPath ? getAbsoluteSimplifiedPath(kernelPath.get())
+                                    : std::string("")}};
+            }
+        case EMULATOR_STARTUP_ERROR_RAMDISK_HASH_FAILED: {
+            ScopedCPtr<char> ramdiskPath(avdInfo_getRamdiskPath(avd));
+            return {kIntegrityCheckFailedKey,
+                    {ramdiskPath ? getAbsoluteSimplifiedPath(ramdiskPath.get())
+                                 : std::string("")}};
+        }
+        case EMULATOR_STARTUP_ERROR_VERIFIED_BOOT_HASH_FAILED: {
+            ScopedCPtr<char> verifiedBootPath(
+                    avdInfo_getVerifiedBootParamsPath(avd));
+            return {kIntegrityCheckFailedKey,
+                    {verifiedBootPath
+                             ? getAbsoluteSimplifiedPath(verifiedBootPath.get())
+                             : std::string("")}};
+        }
+        case EMULATOR_STARTUP_ERROR_UNKNOWN:
+        case EMULATOR_STARTUP_ERROR_NONE:
+            return {};
+    }
+    return {};
+}
+
+static void showStartupMessage(const char* messageKey,
+                               std::vector<std::string> args = {}) {
+    EmuMessageBox::show(messageKey, "pemessagebox.title.error",
+                        EmuMessageBox::Icon::NoIcon, std::move(args));
+}
+
 extern "C" AndroidProxyCB* gAndroidProxyCB;
 extern "C" int main(int argc, char** argv) {
     base_configure_logs(kLogDefaultOptions);
+    log_save_config_init();
     if (argc < 1) {
         derror("Invalid invocation (no program path)");
         return 1;
     }
+
+    dinfo("QEMU2 arguments:");
+    for (int i = 0; i < argc; ++i) {
+        dinfo("\targv[%02d] = \"%s\"", i, argv[i]);
+    }
+
+#ifdef CONFIG_HEADLESS
+    constexpr bool kNoQt = true;
+#else
+    constexpr bool kNoQt = false;
+#endif
+    EmuMessageBox::configureInteractiveErrorDialog(argc, argv, kNoQt);
 
 #ifdef _WIN32
     if ("0" == System::get()->envGet("SHOW_CONSOLE_FOR_WINDOWS")) {
@@ -1644,7 +1796,6 @@ extern "C" int main(int argc, char** argv) {
     }
 #endif
 
-    log_save_config_init();
 
 #ifdef __APPLE__
     {
@@ -1690,6 +1841,7 @@ extern "C" int main(int argc, char** argv) {
     }
 #endif
     process_early_setup(argc, argv);
+    dinfo("BOOT_MILESTONE | phase=ANDROID_SESSION_PHASE_PARSEOPTIONS | detail=QEMU2 glue started parsing launcher and Android options");
     android_report_session_phase(ANDROID_SESSION_PHASE_PARSEOPTIONS);
     // Start GPU information query to use it later for the renderer seleciton.
     async_query_host_gpu_start();
@@ -1701,7 +1853,7 @@ extern "C" int main(int argc, char** argv) {
     int qt_argc = 1;
 
     android::ParameterList args = {executable};
-    AvdInfo* avd;
+    AvdInfo* avd = nullptr;
     int exitStatus = 0;
 
     gAndroidProxyCB->ProxySet = qemu_android_setup_http_proxy;
@@ -1731,10 +1883,12 @@ extern "C" int main(int argc, char** argv) {
 
     AndroidOptions* opts = &sOpts[0];
     AndroidHwConfig* hw = getConsoleAgents()->settings->hw();
-    if (!emulator_parseCommonCommandLineOptions(&argc, &argv,
-                                                kTarget.androidArch,
-                                                true,  // is_qemu2
-                                                opts, hw, &avd, &exitStatus)) {
+    EmulatorStartupError startupError = EMULATOR_STARTUP_ERROR_NONE;
+    const bool commonOptionsParsed = emulator_parseCommonCommandLineOptions(
+            &argc, &argv, kTarget.androidArch,
+            true,  // is_qemu2
+            opts, hw, &avd, &exitStatus, &startupError);
+    if (!commonOptionsParsed) {
         // Special case for QEMU positional parameters (or Fuchsia path)
         if (exitStatus == EMULATOR_EXIT_STATUS_POSITIONAL_QEMU_PARAMETER) {
             // Copy all QEMU options to |args|, and set |n| to the number
@@ -1843,11 +1997,19 @@ extern "C" int main(int argc, char** argv) {
         }
 
         // Normal exit.
+        auto errorMessage = startupErrorMessage(startupError, avd, hw, opts);
+        if (errorMessage.key) {
+            showStartupMessage(errorMessage.key, std::move(errorMessage.args));
+        }
         return exitStatus;
     }
 
     // just because we know that we're in the new emulator as we got here
     opts->ranchu = 1;
+
+    // if (opts->no_snapshot && std::string(EMULATOR_VERSION_IS_RELEASE) == "1") {
+    //     feature_set_enabled_override(kFeature_VulkanSnapshots, false);
+    // }
 
     getConsoleAgents()->settings->inject_AvdInfo(avd);
     bool reportMetrics = !opts->fuchsia;
@@ -1877,11 +2039,35 @@ extern "C" int main(int argc, char** argv) {
 
     bool lowDisk = System::isUnderDiskPressure(avdInfo_getContentPath(avd));
     if (lowDisk) {
-        std::ostringstream oss;
-        oss << "Not enough disk space to run AVD '" << avdInfo_getName(avd)
-            << "'. Exiting...";
-        EmuMessageBox::show(oss.str(), "Error");
-        derror("%s\n", oss.str().c_str());
+        const char* avdContentPath = avdInfo_getContentPath(avd);
+        const std::string avdContentPathForMessage =
+                avdContentPath && avdContentPath[0]
+                        ? getAbsoluteSimplifiedPath(avdContentPath)
+                        : "(null)";
+        showStartupMessage(
+                "pemessagebox.startup.avd_low_disk_space",
+                {avdInfo_getName(avd), avdContentPathForMessage});
+        derror("Not enough disk space to run AVD '%s': %s",
+               avdInfo_getName(avd), avdContentPathForMessage.c_str());
+        return 1;
+    }
+
+    const char* avdContentPath = avdInfo_getContentPath(avd);
+    std::string absoluteAvdContentPath;
+    if (avdContentPath && avdContentPath[0]) {
+        absoluteAvdContentPath = getAbsoluteSimplifiedPath(avdContentPath);
+    }
+    if (!opts->read_only &&
+        (absoluteAvdContentPath.empty() ||
+         !System::get()->pathCanWrite(absoluteAvdContentPath))) {
+        const std::string avdContentPathForMessage =
+                absoluteAvdContentPath.empty() ? "(null)"
+                                               : absoluteAvdContentPath;
+        showStartupMessage(
+                "pemessagebox.startup.avd_dir_not_writable",
+                {avdContentPathForMessage});
+        derror("AVD content directory is not writable: %s",
+               avdContentPathForMessage.c_str());
         return 1;
     }
 
@@ -1935,7 +2121,7 @@ extern "C" int main(int argc, char** argv) {
         oss << "Running multiple emulators with the same AVD, it is an "
                "experimental feature. Please use -read-only flag to enable "
                "this feature.";
-        EmuMessageBox::show(oss.str(), "Error");
+        showStartupMessage("pemessagebox.startup.avd_in_use");
         derror("%s\n", oss.str().c_str());
         return 1;
     }
@@ -1943,6 +2129,10 @@ extern "C" int main(int argc, char** argv) {
     android::base::FileShare shareMode =
             opts->read_only ? FileShare::Read : FileShare::Write;
     if (!android::multiinstance::initInstanceShareMode(shareMode)) {
+        showStartupMessage("pemessagebox.startup.avd_in_use");
+        derror("Unable to start the emulator. This AVD is currently being used "
+               "by another instance. Please close the other instance or start "
+               "the emulator in read-only mode.\n");
         return 1;
     }
 
@@ -2278,6 +2468,7 @@ extern "C" int main(int argc, char** argv) {
     }
 #endif
 
+    dinfo("BOOT_MILESTONE | phase=ANDROID_SESSION_PHASE_INITGENERAL | detail=Preparing persistent state and storage-backed runtime resources");
     android_report_session_phase(ANDROID_SESSION_PHASE_INITGENERAL);
     // Initialize a persistent ram block.
     // dont touch original data folder in build environment
@@ -2530,13 +2721,25 @@ extern "C" int main(int argc, char** argv) {
                                 (1024.0 * 1024.0);
                 double available = (double)availableSpace / (1024.0 * 1024.0);
                 if (needed > available) {
+                    const std::string dataPartitionDir =
+                            getAbsoluteSimplifiedPath(*dataPartitionPathAsDir);
+                    std::ostringstream availableSpaceForMessage;
+                    availableSpaceForMessage << std::fixed
+                                             << std::setprecision(1)
+                                             << available;
+                    std::ostringstream neededSpaceForMessage;
+                    neededSpaceForMessage << std::fixed << std::setprecision(1)
+                                          << needed;
                     std::ostringstream oss;
                     oss << "Not enough space to create userdata partition. "
                            "Available: "
                         << available << " MB at "
-                        << dataPartitionPathAsDir->c_str() << ", need "
+                        << dataPartitionDir << ", need "
                         << needed << " MB.";
-                    EmuMessageBox::show(oss.str(), "Error");
+                    showStartupMessage(
+                            "pemessagebox.startup.userdata_partition_low_disk_space",
+                            {dataPartitionDir, availableSpaceForMessage.str(),
+                             neededSpaceForMessage.str()});
                     derror("%s\n", oss.str().c_str());
                     return 1;
                 }
@@ -2653,7 +2856,7 @@ extern "C" int main(int argc, char** argv) {
             return 1;
         }
     }
-
+    dinfo("BOOT_MILESTONE | phase=ANDROID_SESSION_PHASE_INITACCEL | detail=Initializing CPU acceleration and cache prerequisites");
     android_report_session_phase(ANDROID_SESSION_PHASE_INITACCEL);
 
     // Make sure we always use the custom Android CPU definition.
@@ -3189,6 +3392,14 @@ extern "C" int main(int argc, char** argv) {
         args.add("virtio-vsock-pci,guest-cid=77");
     }
 
+    if (hw->balloon_enabled &&
+        getConsoleAgents()->settings->android_qemu_mode() &&
+        !hasBalloonQemuArg(argc, argv)) {
+        args.add("-device");
+        args.add("virtio-balloon-pci,free-page-reporting=on,page-poison=on,"
+                 "deflate-on-oom=on,vectors=4");
+    }
+
     if (opts->tcpdump) {
         args.add("-object");
         args.addFormat("filter-dump,id=mytcpdump,netdev=mynet,file=%s",
@@ -3245,6 +3456,7 @@ extern "C" int main(int argc, char** argv) {
         args.add(kTarget.qemuExtraArgs[idx]);
     }
 
+    dinfo("BOOT_MILESTONE | phase=ANDROID_SESSION_PHASE_INITGPU | detail=Finalizing GPU mode, renderer selection, and display integration");
     android_report_session_phase(ANDROID_SESSION_PHASE_INITGPU);
 
     auto battery = getConsoleAgents()->battery;
@@ -3278,6 +3490,24 @@ extern "C" int main(int argc, char** argv) {
             nullptr,  // For now there's no uses of SettingsAgent, so we
                       // don't set it.
     };
+
+        // start event tracker app
+    bool isReleaseVerion =
+            std::string(EMULATOR_VERSION_IS_RELEASE) == "1" ? true : false;
+    if (const char* avdContentPath = avdInfo_getContentPath(avd)) {
+        tracking_event_set_config_ini_path(
+                PathUtils::join(avdContentPath, CORE_CONFIG_INI));
+    }
+    tracking_event_init(EMULATOR_VERSION_STRING_SHORT,
+                        getConsoleAgents()->emu->isOversea(), isReleaseVerion,
+                        getConsoleAgents()->emu->isSpaceOS());
+
+#ifdef __APPLE__
+    // Set METAL_ERROR_MODE to 3 for gfsxtream Vulkan dispatch
+    if(isReleaseVerion) {
+        System::get()->envSet("METAL_ERROR_MODE", "3");
+    }
+#endif
 
     {
         qemu2_android_serialline_init();
@@ -3434,12 +3664,12 @@ extern "C" int main(int argc, char** argv) {
 
         /* Disable the GLAsyncSwap for ANGLE so far */
         bool shouldDisableAsyncSwap =
-                rendererConfig.selectedRenderer == SELECTED_RENDERER_ANGLE ||
-                rendererConfig.selectedRenderer == SELECTED_RENDERER_ANGLE9 ||
+                rendererConfig.selectedRenderer == SELECTED_RENDERER_ANGLE_DEPRECATED ||
+                rendererConfig.selectedRenderer == SELECTED_RENDERER_ANGLE9_DEPRECATED ||
                 rendererConfig.selectedRenderer ==
                         SELECTED_RENDERER_ANGLE_INDIRECT ||
                 rendererConfig.selectedRenderer ==
-                        SELECTED_RENDERER_ANGLE9_INDIRECT;
+                        SELECTED_RENDERER_ANGLE9_INDIRECT_DEPRECATED;
         // Features to disable or enable depending on rendering backend
         // and gpu make/model/version
 #if defined(__APPLE__) && defined(__aarch64__)
@@ -3504,6 +3734,9 @@ extern "C" int main(int argc, char** argv) {
                         rendererConfig.glesMode,
                         rendererConfig.bootPropOpenglesVersion, apiLevel,
                         real_console_tty_prefix, &verified_boot_params, hw);
+        userspaceBootOpts.push_back(
+                {"androidboot.emu.mem_reclaim.enabled",
+                 hw->guest_mem_reclaim_enabled ? "true" : "false"});
 
         std::vector<std::string> kernelCmdLineUserspaceBootOpts;
         if (fc::isEnabled(fc::AndroidbootProps) ||
@@ -3525,6 +3758,12 @@ extern "C" int main(int argc, char** argv) {
                        __func__, __LINE__, r, hw->disk_ramdisk_path,
                        bootconfigInitrdPath.c_str());
 
+                showStartupMessage(
+                        "pemessagebox.startup.ramdisk_bootconfig_prepare_"
+                        "failed",
+                        {getAbsoluteSimplifiedPath(hw->disk_ramdisk_path),
+                         getAbsoluteSimplifiedPath(bootconfigInitrdPath),
+                         std::to_string(r)});
                 return r;
             }
 
@@ -3538,9 +3777,17 @@ extern "C" int main(int argc, char** argv) {
 
         std::string systemImageKernelCommandLine =
                 android::qemu::loadKernelCmdLineFromAvd(avd);
+        std::string avdKernelParameters = StringFormat(
+                "page_reporting.page_reporting_order=%d",
+                hw->page_reporting_page_reporting_order);
+        if (hw->kernel_parameters && hw->kernel_parameters[0]) {
+            avdKernelParameters += " ";
+            avdKernelParameters += hw->kernel_parameters;
+        }
         std::string append_arg = emulator_getKernelParameters(
                 opts, kTarget.androidArch, apiLevel, real_console_tty_prefix,
-                systemImageKernelCommandLine.c_str(), hw->kernel_parameters,
+                systemImageKernelCommandLine.c_str(),
+                avdKernelParameters.c_str(),
                 hw->kernel_path, &verified_boot_params,
                 rendererConfig.glFramebufferSizeBytes, pstore,
                 hw->hw_arc /* isCros */,
@@ -3578,6 +3825,7 @@ extern "C" int main(int argc, char** argv) {
         args.add(append_arg);
     }
 
+    dinfo("BOOT_MILESTONE | phase=ANDROID_SESSION_PHASE_INITGENERAL | detail=Generating hardware-qemu.ini and finalizing QEMU launch arguments");
     android_report_session_phase(ANDROID_SESSION_PHASE_INITGENERAL);
 
     // Generate a hardware-qemu.ini for this AVD.
@@ -3623,24 +3871,11 @@ extern "C" int main(int argc, char** argv) {
     skin_winsys_spawn_thread(opts->no_window, enter_qemu_main_loop, args.size(),
                              args.array());
 
-    // start event tracker app
-    bool isReleaseVerion =
-            std::string(EMULATOR_VERSION_IS_RELEASE) == "1" ? true : false;
-    tracking_event_init(EMULATOR_VERSION_STRING_SHORT,
-                        getConsoleAgents()->emu->isOversea(), isReleaseVerion,
-                        getConsoleAgents()->emu->isSpaceOS());
-
     std::string sn = tracking_event_deviceSn(getConsoleAgents()->emu->isOversea());
     boot_property_add("qemu.deviceid", sn.c_str());
-    std::string userid = System::get()->envGet("PICO_DEVELOPER_USERID");
 
-    dinfo("PICO_DEVELOPER_USERID is:%s", userid.c_str());
-    if(userid.empty()) {
-        derror("PICO_DEVELOPER_USERID is empty, can't set qemu.devid");
-        return 1;
-    }
-    boot_property_add("qemu.devid", userid.c_str());
-    System::get()->envSet("PICO_DEVELOPER_USERID", "");
+    const char* qemu_version = EMULATOR_VERSION_STRING_SHORT;
+    boot_property_add("qemu.version", qemu_version);
 
     if (getConsoleAgents()->emu->isSwanRom()) {
         dinfo("[SwanEmulator] density is 320\n");

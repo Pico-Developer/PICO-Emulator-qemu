@@ -37,10 +37,14 @@
 #include <wrl/client.h>
 
 #include <algorithm>
+#include <atomic>
+#include <cstdint>
+#include <cstdio>
 #include <map>
 #include <memory>
 #include <set>
 #include <sstream>
+#include <string>
 #include <vector>
 
 // Conflicts with Log.h
@@ -50,6 +54,8 @@
 
 using namespace Microsoft::WRL;
 using namespace android::base;
+
+static std::atomic<int> gRawFrameEnabled{0};
 
 // These are already defined in msvc
 static constexpr GUID ANDROID_MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE = {
@@ -83,6 +89,11 @@ static constexpr GUID ANDROID_CLSID_VideoProcessorMFT = {
 static constexpr GUID kGuidNull = {};
 static constexpr uint32_t kMaxRetries = 30;
 static constexpr DWORD kWaitTimeoutMs = 10;
+static constexpr int kPollFrameUseEmptyFrame = 2;
+
+static std::string cameraDeviceKey(const char* name, int inputChannel) {
+    return std::string(name ? name : "") + "#" + std::to_string(inputChannel);
+}
 
 // The mingw headers don't include this function, declare it here.
 STDAPI MFCreateDeviceSource(IMFAttributes* pAttributes,
@@ -127,6 +138,19 @@ static std::vector<CameraFrameDim> getAllFrameDims() {
     }
 
     return allDims;
+}
+
+static std::string frameDimsToString(const std::vector<CameraFrameDim>& dims) {
+    std::ostringstream stream;
+    bool showSeparator = false;
+    for (const auto& dim : dims) {
+        if (showSeparator) {
+            stream << ", ";
+        }
+        stream << dim.width << "x" << dim.height;
+        showSeparator = true;
+    }
+    return stream.str();
 }
 
 /// Map a V4L2 pixel format to a MediaFoundation subtype.
@@ -497,9 +521,16 @@ public:
 
     bool isMFInitialized() { return mMF; }
     CameraDevice* getCameraDevice() { return &mHeader; }
+    const std::string& sharedKey() const { return mSharedKey; }
+    void addReference();
+    bool releaseReference();
 
-    int startCapturing(uint32_t pixelFormat, int frameWidth, int frameHeight);
+    int startCapturing(uint32_t pixelFormat,
+                       int frameWidth,
+                       int frameHeight,
+                       bool preferWideAspectRatio);
     void stopCapturing();
+    int getCapturingFrameSize(int* frameWidth, int* frameHeight);
 
     int readFrame(ClientFrame* resultFrame,
                   float rScale,
@@ -508,14 +539,20 @@ public:
                   float expComp,
                   const char* direction,
                   int orientation);
+    int readFrameRaw(CameraRawFrame* resultFrame);
 
 private:
-    HRESULT configureMediaSource(const ComPtr<IMFMediaSource>& source);
+    HRESULT configureMediaSource(const ComPtr<IMFMediaSource>& source,
+                                 bool preferWideAspectRatio);
     HRESULT createSourceReader(const ComPtr<IMFMediaSource>& source);
+    int pollFrameLocked();
+    int updateCachedFrameLocked(IMFSample* sample);
+    void resetCaptureLocked();
 
     struct WebcamInfo {
         std::vector<CameraFrameDim> dims;
         std::vector<CameraFrameDim> unsupportedDims;
+        std::vector<CameraFrameDim> ignoredDims;
         GUID subtype = {};
     };
 
@@ -527,6 +564,18 @@ private:
 
     // Common camera header.
     CameraDevice mHeader;
+
+    // Shared registry key for this physical camera.
+    std::string mSharedKey;
+
+    // Guards source reader state and shared frame caches.
+    Lock mLock;
+
+    // Number of CameraDevice handles sharing this physical camera.
+    int mRefCount = 1;
+
+    // Number of active capturing clients.
+    int mActiveClients = 0;
 
     // Device name, used to create the webcam media source.
     std::string mDeviceName;
@@ -551,18 +600,44 @@ private:
     int mSourceFramebufferWidth = 0;
     int mSourceFramebufferHeight = 0;
 
+    std::vector<uint8_t> mCachedFrameBuffer;
+    size_t mCachedFrameSize = 0;
+    int mCachedFrameStride = 0;
+    uint32_t mCachedFramePixelFormat = 0;
+
+    std::vector<uint8_t> mRawFrameBuffer;
+    size_t mRawFrameSize = 0;
+    int mRawFrameStride = 0;
+    uint32_t mRawFramePixelFormat = 0;
+
     uint32_t mRetries = 0;
 };
 
 MediaFoundationCameraDevice::MediaFoundationCameraDevice(const char* name,
                                                          int inputChannel)
-    : mDeviceName(name), mInputChannel(inputChannel) {
+    : mSharedKey(cameraDeviceKey(name, inputChannel)),
+      mDeviceName(name ? name : ""),
+      mInputChannel(inputChannel) {
     mHeader.opaque = this;
 }
 
 MediaFoundationCameraDevice::~MediaFoundationCameraDevice() {
     stopCapturing();
 }
+
+void MediaFoundationCameraDevice::addReference() {
+    AutoLock lock(mLock);
+    ++mRefCount;
+}
+
+bool MediaFoundationCameraDevice::releaseReference() {
+    AutoLock lock(mLock);
+    --mRefCount;
+    return mRefCount == 0;
+}
+
+static Lock sSharedCameraDevicesLock;
+static std::map<std::string, MediaFoundationCameraDevice*> sSharedCameraDevices;
 
 static std::string formatsToString(const std::set<GUID>& formats) {
     bool showSeparator = false;
@@ -577,6 +652,20 @@ static std::string formatsToString(const std::set<GUID>& formats) {
     }
 
     return stream.str();
+}
+
+static int rawFrameStrideForPixelFormat(uint32_t pixelFormat, int width) {
+    switch (pixelFormat) {
+        case V4L2_PIX_FMT_NV12:
+        case V4L2_PIX_FMT_YUV420:
+            return width;
+        case V4L2_PIX_FMT_BGR32:
+            return width * 4;
+        case V4L2_PIX_FMT_BGR24:
+            return width * 3;
+        default:
+            return 0;
+    }
 }
 
 MediaFoundationCameraDevice::WebcamInfo
@@ -672,6 +761,13 @@ MediaFoundationCameraDevice::getWebcamInfo(
         subtypes = intersection;
     }
 
+    for (const auto& dimFormats : supportedDimsAndFormats) {
+        if (std::find(info.dims.begin(), info.dims.end(), dimFormats.first) ==
+            info.dims.end()) {
+            info.ignoredDims.push_back(dimFormats.first);
+        }
+    }
+
     // Find the first supported subtype pixel format that matches all cameras.
     for (const auto& item : kSupportedPixelFormats) {
         if (subtypes.count(item.mfSubtype)) {
@@ -719,6 +815,8 @@ int MediaFoundationCameraDevice::enumerateDevices(MFInitialize& mf,
         LOG(INFO) << "MFEnumDeviceSources, hr=" << hrToString(hr);
         return -1;
     }
+    LOG(INFO) << "MediaFoundation camera enumeration found " << deviceCount
+              << " device(s).";
 
     int found = 0;
     for (DWORD i = 0; i < deviceCount && found < maxCount; ++i) {
@@ -799,6 +897,16 @@ int MediaFoundationCameraDevice::enumerateDevices(MFInitialize& mf,
             info.pixel_format = subtypeToPixelFormat(webcamInfo.subtype);
             info.in_use = 0;
 
+            LOG(INFO) << "MediaFoundation camera enumeration selected webcam"
+                      << found << " device=" << deviceName.toString()
+                      << ", pixel_format="
+                      << subtypeHumanReadableName(webcamInfo.subtype)
+                      << ", exported_supported_dims=["
+                      << frameDimsToString(webcamInfo.dims) << "]"
+                      << ", ignored_native_dims=["
+                      << frameDimsToString(webcamInfo.ignoredDims) << "]"
+                      << ", exported_frame_sizes=" << info.frame_sizes_num;
+
             ++found;
         }
     }
@@ -806,13 +914,23 @@ int MediaFoundationCameraDevice::enumerateDevices(MFInitialize& mf,
     // Free devices list array, freeing a null pointer is a no-op.
     CoTaskMemFree(devices);
 
+    LOG(INFO) << "MediaFoundation camera enumeration exported " << found
+              << " webcam(s).";
+
     return found;
 }
 
 int MediaFoundationCameraDevice::startCapturing(uint32_t pixelFormat,
                                                 int frameWidth,
-                                                int frameHeight) {
+                                                int frameHeight,
+                                                bool preferWideAspectRatio) {
+    AutoLock lock(mLock);
     QLOG(INFO) << "Starting webcam at " << frameWidth << "x" << frameHeight;
+
+    if (mSourceReader && mCallback) {
+        ++mActiveClients;
+        return 0;
+    }
 
     ComPtr<IMFAttributes> attributes;
     HRESULT hr = mMF.getMFApi().mfCreateAttributes(&attributes, 2);
@@ -847,11 +965,13 @@ int MediaFoundationCameraDevice::startCapturing(uint32_t pixelFormat,
     QLOG(DEBUG) << "Getting webcam info for '" << mDeviceName << "'";
     WebcamInfo info = getWebcamInfo(source);
 
-    bool foundDim = false;
-    for (const auto& dim : getAllFrameDims()) {
-        if (dim.width == frameWidth && dim.height == frameHeight) {
-            foundDim = true;
-            break;
+    bool foundDim = preferWideAspectRatio;
+    if (!foundDim) {
+        for (const auto& dim : getAllFrameDims()) {
+            if (dim.width == frameWidth && dim.height == frameHeight) {
+                foundDim = true;
+                break;
+            }
         }
     }
 
@@ -866,10 +986,10 @@ int MediaFoundationCameraDevice::startCapturing(uint32_t pixelFormat,
     mFramebufferHeight = frameHeight;
     mSubtype = info.subtype;
 
-    hr = configureMediaSource(source);
+    hr = configureMediaSource(source, preferWideAspectRatio);
     if (FAILED(hr)) {
         LOG(INFO) << "Configure webcam source failed, hr=" << hrToString(hr);
-        stopCapturing();
+        resetCaptureLocked();
         return -1;
     }
 
@@ -880,7 +1000,7 @@ int MediaFoundationCameraDevice::startCapturing(uint32_t pixelFormat,
         // Normally the SourceReader automatically calls Shutdown on the source,
         // but since that failed we should do it manually.
         (void)source->Shutdown();
-        stopCapturing();
+        resetCaptureLocked();
         return -1;
     }
 
@@ -892,15 +1012,44 @@ int MediaFoundationCameraDevice::startCapturing(uint32_t pixelFormat,
                                    0, nullptr, nullptr, nullptr, nullptr);
     if (FAILED(hr)) {
         LOG(INFO) << "ReadSample failed, hr=" << hrToString(hr);
-        stopCapturing();
+        resetCaptureLocked();
         return -1;
     }
 
+    ++mActiveClients;
     QLOG(DEBUG) << "Webcam started.";
     return 0;
 }
 
 void MediaFoundationCameraDevice::stopCapturing() {
+    AutoLock lock(mLock);
+    if (mActiveClients > 0) {
+        --mActiveClients;
+    }
+    if (mActiveClients > 0) {
+        return;
+    }
+    resetCaptureLocked();
+}
+
+int MediaFoundationCameraDevice::getCapturingFrameSize(int* frameWidth,
+                                                       int* frameHeight) {
+    if (!frameWidth || !frameHeight) {
+        return -1;
+    }
+
+    AutoLock lock(mLock);
+    if (mSourceFramebufferWidth <= 0 || mSourceFramebufferHeight <= 0) {
+        return -1;
+    }
+
+    *frameWidth = mSourceFramebufferWidth;
+    *frameHeight = mSourceFramebufferHeight;
+    return 0;
+}
+
+void MediaFoundationCameraDevice::resetCaptureLocked() {
+    mActiveClients = 0;
     mSourceReader.Reset();
     mCallback.Reset();
     mFramebufferWidth = 0;
@@ -908,16 +1057,55 @@ void MediaFoundationCameraDevice::stopCapturing() {
     mSourceFramebufferWidth = 0;
     mSourceFramebufferHeight = 0;
     mSubtype = {};
+    mCachedFrameBuffer.clear();
+    mCachedFrameSize = 0;
+    mCachedFrameStride = 0;
+    mCachedFramePixelFormat = 0;
+    mRawFrameBuffer.clear();
+    mRawFrameSize = 0;
+    mRawFrameStride = 0;
+    mRawFramePixelFormat = 0;
     mRetries = 0;
 }
 
-int MediaFoundationCameraDevice::readFrame(ClientFrame* resultFrame,
-                                           float rScale,
-                                           float gScale,
-                                           float bScale,
-                                           float expComp,
-                                           const char* direction,
-                                           int orientation) {
+int MediaFoundationCameraDevice::updateCachedFrameLocked(IMFSample* sample) {
+    ComPtr<IMFMediaBuffer> buffer;
+    HRESULT hr = sample->ConvertToContiguousBuffer(&buffer);
+    if (FAILED(hr)) {
+        LOG(INFO) << "ConvertToContiguousBuffer failed, hr=" << hrToString(hr);
+        return -1;
+    }
+
+    BYTE* data = nullptr;
+    DWORD maxLength = 0;
+    DWORD currentLength = 0;
+    hr = buffer->Lock(&data, &maxLength, &currentLength);
+    if (FAILED(hr)) {
+        LOG(INFO) << "Locking the webcam buffer failed, hr=" << hrToString(hr);
+        return -1;
+    }
+
+    const uint32_t pixelFormat = subtypeToPixelFormat(mSubtype);
+    const int stride =
+            rawFrameStrideForPixelFormat(pixelFormat, mSourceFramebufferWidth);
+    if (pixelFormat == 0 || stride <= 0) {
+        LOG(INFO) << "Unsupported webcam pixel format: "
+                  << subtypeHumanReadableName(mSubtype);
+        (void)buffer->Unlock();
+        return -1;
+    }
+
+    mCachedFrameBuffer.resize(currentLength);
+    memcpy(mCachedFrameBuffer.data(), data, currentLength);
+    mCachedFrameSize = currentLength;
+    mCachedFrameStride = stride;
+    mCachedFramePixelFormat = pixelFormat;
+
+    (void)buffer->Unlock();
+    return 0;
+}
+
+int MediaFoundationCameraDevice::pollFrameLocked() {
     if (!mSourceReader || !mCallback) {
         LOG(INFO) << "No webcam source reader, read frame failed.";
         return -1;
@@ -928,15 +1116,14 @@ int MediaFoundationCameraDevice::readFrame(ClientFrame* resultFrame,
     ComPtr<IMFSample> sample;
     const bool isNew = mCallback->TryGetSample(&hr, &streamFlags, &sample);
 
-    if (FAILED(hr) || streamFlags & (MF_SOURCE_READERF_ERROR |
-                                     MF_SOURCE_READERF_ENDOFSTREAM)) {
+    if (FAILED(hr) ||
+        streamFlags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM)) {
         LOG(INFO) << "ReadSample failed, hr=" << hrToString(hr)
                   << ", streamFlags=" << streamFlags;
-        stopCapturing();
+        resetCaptureLocked();
         return -1;
     }
 
-    // Queue next frame.
     if (isNew) {
         if (streamFlags & MF_SOURCE_READERF_STREAMTICK) {
             VLOG(camera) << "Camera stream discontinuity detected.";
@@ -947,72 +1134,122 @@ int MediaFoundationCameraDevice::readFrame(ClientFrame* resultFrame,
                 nullptr, nullptr);
         if (FAILED(hr)) {
             LOG(INFO) << "ReadSample failed, hr=" << hrToString(hr);
-            stopCapturing();
+            resetCaptureLocked();
             return -1;
         }
     }
 
-
-    if (!sample) {
-        if (mRetries > kMaxRetries) {
-            VLOG(camera) << "Sample not available, returning empty frame.";
-            uint32_t emptyPixel = 0;
-            return convert_frame_fast(&emptyPixel, V4L2_PIX_FMT_BGR32,
-                                      sizeof(emptyPixel), 1, 1, resultFrame,
-                                      expComp, 0);
-        }
-
-        ++mRetries;
-
-        HANDLE event = mCallback->getEvent();
-        DWORD index = 0;
-        hr = CoWaitForMultipleHandles(COWAIT_DEFAULT, kWaitTimeoutMs, 1, &event,
-                                      &index);
-        if (SUCCEEDED(hr) || hr == RPC_S_CALLPENDING) {
-            VLOG(camera) << "Retrying read sample.";
-            return 1;
-        } else {
-            LOG(INFO) << "Waiting for camera frame failed, hr="
-                      << hrToString(hr);
-            stopCapturing();
+    if (sample) {
+        if (updateCachedFrameLocked(sample.Get()) != 0) {
+            resetCaptureLocked();
             return -1;
         }
-    } else {
         mRetries = 0;
+        return 0;
     }
 
-    ComPtr<IMFMediaBuffer> buffer;
-    hr = sample->ConvertToContiguousBuffer(&buffer);
-    if (FAILED(hr)) {
-        LOG(INFO) << "ConvertToContiguousBuffer failed, hr=" << hrToString(hr);
-        stopCapturing();
+    if (mCachedFrameSize != 0) {
+        return 0;
+    }
+
+    if (mRetries > kMaxRetries) {
+        return kPollFrameUseEmptyFrame;
+    }
+
+    ++mRetries;
+    HANDLE event = mCallback->getEvent();
+    DWORD index = 0;
+    hr = CoWaitForMultipleHandles(COWAIT_DEFAULT, kWaitTimeoutMs, 1, &event,
+                                  &index);
+    if (SUCCEEDED(hr) || hr == RPC_S_CALLPENDING) {
+        VLOG(camera) << "Retrying read sample.";
+        return 1;
+    }
+
+    LOG(INFO) << "Waiting for camera frame failed, hr=" << hrToString(hr);
+    resetCaptureLocked();
+    return -1;
+}
+
+int MediaFoundationCameraDevice::readFrame(ClientFrame* resultFrame,
+                                           float rScale,
+                                           float gScale,
+                                           float bScale,
+                                           float expComp,
+                                           const char* direction,
+                                           int orientation) {
+    (void)rScale;
+    (void)gScale;
+    (void)bScale;
+    AutoLock lock(mLock);
+    const int pollResult = pollFrameLocked();
+    if (pollResult == 1) {
+        return 1;
+    }
+    if (pollResult == kPollFrameUseEmptyFrame) {
+        VLOG(camera) << "Sample not available, returning empty frame.";
+        uint32_t emptyPixel = 0;
+        return convert_frame_fast(&emptyPixel, V4L2_PIX_FMT_BGR32,
+                                  sizeof(emptyPixel), 1, 1, resultFrame,
+                                  expComp, 0);
+    }
+    if (pollResult < 0) {
+        return -1;
+    }
+    if (mCachedFrameSize == 0 || mCachedFrameBuffer.empty()) {
+        return 1;
+    }
+
+    const bool isBackCamera = direction && strcmp("back", direction) == 0;
+    int rotation = isBackCamera ? (7 - orientation) % 4
+                                : (3 + orientation) % 4;
+    return convert_frame_fast(mCachedFrameBuffer.data(), mCachedFramePixelFormat,
+                              mCachedFrameSize, mSourceFramebufferWidth,
+                              mSourceFramebufferHeight, resultFrame, expComp,
+                              rotation);
+}
+
+int MediaFoundationCameraDevice::readFrameRaw(CameraRawFrame* resultFrame) {
+    if (!camera_is_raw_frame_enabled()) {
+        return -1;
+    }
+    if (!resultFrame) {
+        LOG(ERROR) << "Invalid raw frame output.";
         return -1;
     }
 
-    BYTE* data = nullptr;
-    DWORD maxLength = 0;
-    DWORD currentLength = 0;
-    hr = buffer->Lock(&data, &maxLength, &currentLength);
-    if (FAILED(hr)) {
-        LOG(INFO) << "Locking the webcam buffer failed, hr=" << hrToString(hr);
-        stopCapturing();
+    AutoLock lock(mLock);
+    const int pollResult = pollFrameLocked();
+    if (pollResult == kPollFrameUseEmptyFrame) {
+        return 1;
+    }
+    if (pollResult != 0) {
+        return pollResult;
+    }
+    if (mCachedFrameSize == 0 || mCachedFrameBuffer.empty()) {
+        return 1;
+    }
+    if (mCachedFramePixelFormat == 0 || mCachedFrameStride <= 0) {
         return -1;
     }
 
-    int rotation = 0 == strcmp("back", direction) ? (7 - orientation) % 4
-                                                  : (3 + orientation) % 4;
-    // Convert frame to the receiving buffers.
-    const int result = convert_frame_fast(
-            data, subtypeToPixelFormat(mSubtype), currentLength,
-            mSourceFramebufferWidth, mSourceFramebufferHeight, resultFrame,
-            expComp, rotation);
-    (void)buffer->Unlock();
+    mRawFrameBuffer = mCachedFrameBuffer;
+    mRawFrameSize = mCachedFrameSize;
+    mRawFrameStride = mCachedFrameStride;
+    mRawFramePixelFormat = mCachedFramePixelFormat;
 
-    return result;
+    resultFrame->framebuffer = mRawFrameBuffer.data();
+    resultFrame->size = mRawFrameSize;
+    resultFrame->width = mSourceFramebufferWidth;
+    resultFrame->height = mSourceFramebufferHeight;
+    resultFrame->stride = mRawFrameStride;
+    resultFrame->pixel_format = mRawFramePixelFormat;
+    return 0;
 }
 
 HRESULT MediaFoundationCameraDevice::configureMediaSource(
-        const ComPtr<IMFMediaSource>& source) {
+        const ComPtr<IMFMediaSource>& source,
+        bool preferWideAspectRatio) {
     ComPtr<IMFMediaTypeHandler> mediaHandler;
     HRESULT hr = getMediaHandler(source, &mediaHandler);
 
@@ -1021,14 +1258,56 @@ HRESULT MediaFoundationCameraDevice::configureMediaSource(
         hr = mediaHandler->GetMediaTypeCount(&mediaTypeCount);
     }
 
+    UINT32 widestAspectWidth = 0;
+    UINT32 widestAspectHeight = 1;
+    if (SUCCEEDED(hr) && preferWideAspectRatio) {
+        for (DWORD i = 0; i < mediaTypeCount; ++i) {
+            ComPtr<IMFMediaType> type;
+            const HRESULT typeHr = mediaHandler->GetMediaTypeByIndex(i, &type);
+
+            if (SUCCEEDED(typeHr)) {
+                GUID major = {};
+                GUID subtype = {};
+                UINT32 width = 0;
+                UINT32 height = 0;
+                BOOL compressed = FALSE;
+                if (FAILED(type->GetGUID(MF_MT_MAJOR_TYPE, &major)) ||
+                    FAILED(type->GetGUID(MF_MT_SUBTYPE, &subtype)) ||
+                    FAILED(MFGetAttributeSize(type.Get(), MF_MT_FRAME_SIZE,
+                                              &width, &height)) ||
+                    FAILED(type->IsCompressedFormat(&compressed))) {
+                    continue;
+                }
+
+                if (major != MFMediaType_Video || compressed ||
+                    subtypeToPixelFormat(subtype) == 0 || height == 0) {
+                    continue;
+                }
+
+                if (widestAspectWidth == 0 ||
+                    static_cast<uint64_t>(width) * widestAspectHeight >
+                            static_cast<uint64_t>(widestAspectWidth) * height) {
+                    widestAspectWidth = width;
+                    widestAspectHeight = height;
+                }
+            }
+        }
+
+        if (widestAspectWidth != 0) {
+            LOG(INFO) << "Handtracking webcam selection prefers widest native "
+                         "aspect ratio "
+                      << widestAspectWidth << "x" << widestAspectHeight;
+        }
+    }
+
     ComPtr<IMFMediaType> bestMediaType;
     UINT32 bestScore = 0;
     if (SUCCEEDED(hr)) {
         for (DWORD i = 0; i < mediaTypeCount; ++i) {
             ComPtr<IMFMediaType> type;
-            hr = mediaHandler->GetMediaTypeByIndex(i, &type);
+            const HRESULT typeHr = mediaHandler->GetMediaTypeByIndex(i, &type);
 
-            if (SUCCEEDED(hr)) {
+            if (SUCCEEDED(typeHr)) {
                 GUID major = {};
                 GUID subtype = {};
                 UINT32 width = 0;
@@ -1065,25 +1344,52 @@ HRESULT MediaFoundationCameraDevice::configureMediaSource(
                 // If the host supports video processor, we can choose the
                 // closest resolution and a non-matching pixel format.
                 UINT32 score = 0;
-                // Prefer matching resolution, then by matching aspect
-                // ratio.  Don't check for the subtype, it can be converted
-                // by the VideoProcessor.
-                bool ratioMultiplier = 1;
-                if (width == static_cast<UINT32>(mFramebufferWidth) &&
-                    height == static_cast<UINT32>(mFramebufferHeight)) {
-                    score += 1000;
-                } else if (width * mFramebufferHeight ==
-                           height * mFramebufferWidth) {
-                    ratioMultiplier = 2;
-                }
 
-                // Prefer larger sizes.
-                if (width > static_cast<UINT32>(mFramebufferWidth)) {
-                    score += 125 * ratioMultiplier;
+                if (preferWideAspectRatio && widestAspectWidth != 0) {
+                    if (static_cast<uint64_t>(width) * widestAspectHeight !=
+                        static_cast<uint64_t>(widestAspectWidth) * height) {
+                        continue;
+                    }
+
+                    // Within the widest-aspect group, choose the native mode
+                    // closest to the requested dimensions.
+                    const UINT32 widthDistance =
+                            width > static_cast<UINT32>(mFramebufferWidth)
+                                    ? width -
+                                              static_cast<UINT32>(
+                                                      mFramebufferWidth)
+                                    : static_cast<UINT32>(mFramebufferWidth) -
+                                              width;
+                    const UINT32 heightDistance =
+                            height > static_cast<UINT32>(mFramebufferHeight)
+                                    ? height -
+                                              static_cast<UINT32>(
+                                                      mFramebufferHeight)
+                                    : static_cast<UINT32>(mFramebufferHeight) -
+                                              height;
+                    const UINT32 sizeDistance = widthDistance + heightDistance;
+                    score += 100000 - std::min<UINT32>(sizeDistance, 99999);
                 } else {
-                    score += static_cast<UINT32>(125.0f * width /
-                                                 mFramebufferWidth) *
-                             ratioMultiplier;
+                    // Prefer matching resolution, then by matching aspect
+                    // ratio.  Don't check for the subtype, it can be converted
+                    // by the VideoProcessor.
+                    bool ratioMultiplier = 1;
+                    if (width == static_cast<UINT32>(mFramebufferWidth) &&
+                        height == static_cast<UINT32>(mFramebufferHeight)) {
+                        score += 1000;
+                    } else if (width * mFramebufferHeight ==
+                               height * mFramebufferWidth) {
+                        ratioMultiplier = 2;
+                    }
+
+                    // Prefer larger sizes.
+                    if (width > static_cast<UINT32>(mFramebufferWidth)) {
+                        score += 125 * ratioMultiplier;
+                    } else {
+                        score += static_cast<UINT32>(125.0f * width /
+                                                     mFramebufferWidth) *
+                                 ratioMultiplier;
+                    }
                 }
 
                 // Prefer 30 FPS, but accept the greatest one.
@@ -1113,7 +1419,10 @@ HRESULT MediaFoundationCameraDevice::configureMediaSource(
                                 &height);
 
         if (SUCCEEDED(hr)) {
-            if (mMF.getMFApi().supportsAdvancedVideoProcessor()) {
+            if (preferWideAspectRatio) {
+                mSourceFramebufferWidth = width;
+                mSourceFramebufferHeight = height;
+            } else if (mMF.getMFApi().supportsAdvancedVideoProcessor()) {
                 // The frame will be resized by MF.
                 mSourceFramebufferWidth = mFramebufferWidth;
                 mSourceFramebufferHeight = mFramebufferHeight;
@@ -1134,12 +1443,14 @@ HRESULT MediaFoundationCameraDevice::configureMediaSource(
             // mapping list, so subtypeToPixelFormat cannot be used here. In
             // this situation, the SourceReader's advanced video processing will
             // convert to a supported format.
-            LOG(DEBUG) << "SetCurrentMediaType to subtype "
-                         << subtypeHumanReadableName(subtype) << ", size "
-                         << width << "x" << height << ", frame rate "
-                         << frameRateNum << "/" << frameRateDenom << " (~"
-                         << static_cast<float>(frameRateNum) / frameRateDenom
-                         << " fps)";
+            LOG(INFO) << "Selected webcam native media type subtype "
+                      << subtypeHumanReadableName(subtype) << ", native size "
+                      << width << "x" << height << ", frame rate "
+                      << frameRateNum << "/" << frameRateDenom << " (~"
+                      << static_cast<float>(frameRateNum) / frameRateDenom
+                      << " fps), output size " << mSourceFramebufferWidth
+                      << "x" << mSourceFramebufferHeight
+                      << ", prefer_wide_aspect=" << preferWideAspectRatio;
 
             hr = mediaHandler->SetCurrentMediaType(bestMediaType.Get());
         }
@@ -1226,6 +1537,16 @@ static MediaFoundationCameraDevice* toMediaFoundationCameraDevice(
 }
 
 CameraDevice* camera_device_open(const char* name, int inp_channel) {
+    const std::string key = cameraDeviceKey(name, inp_channel);
+    {
+        AutoLock lock(sSharedCameraDevicesLock);
+        auto it = sSharedCameraDevices.find(key);
+        if (it != sSharedCameraDevices.end()) {
+            it->second->addReference();
+            return it->second->getCameraDevice();
+        }
+    }
+
     std::unique_ptr<MediaFoundationCameraDevice> cd(
             new MediaFoundationCameraDevice(name, inp_channel));
 
@@ -1234,22 +1555,44 @@ CameraDevice* camera_device_open(const char* name, int inp_channel) {
         return nullptr;
     }
 
-    CameraDevice* device = cd->getCameraDevice();
-    cd.release();  // The caller will now manage the lifetime.
-    return device;
+    {
+        AutoLock lock(sSharedCameraDevicesLock);
+        auto it = sSharedCameraDevices.find(key);
+        if (it != sSharedCameraDevices.end()) {
+            it->second->addReference();
+            return it->second->getCameraDevice();
+        }
+
+        CameraDevice* device = cd->getCameraDevice();
+        sSharedCameraDevices[key] = cd.release();
+        return device;
+    }
 }
 
 int camera_device_start_capturing(CameraDevice* ccd,
                                   uint32_t pixel_format,
                                   int frame_width,
                                   int frame_height) {
+    return camera_device_start_capturing_with_flags(
+            ccd, pixel_format, frame_width, frame_height,
+            CAMERA_START_DEFAULT);
+}
+
+int camera_device_start_capturing_with_flags(CameraDevice* ccd,
+                                             uint32_t pixel_format,
+                                             int frame_width,
+                                             int frame_height,
+                                             int flags) {
     MediaFoundationCameraDevice* cd = toMediaFoundationCameraDevice(ccd);
     if (!cd) {
         LOG(ERROR) << "Invalid camera device descriptor.";
         return -1;
     }
 
-    return cd->startCapturing(pixel_format, frame_width, frame_height);
+    const bool preferWideAspectRatio =
+            (flags & CAMERA_START_PREFER_WIDE_ASPECT_RATIO) != 0;
+    return cd->startCapturing(pixel_format, frame_width, frame_height,
+                              preferWideAspectRatio);
 }
 
 int camera_device_stop_capturing(CameraDevice* ccd) {
@@ -1262,6 +1605,18 @@ int camera_device_stop_capturing(CameraDevice* ccd) {
     cd->stopCapturing();
 
     return 0;
+}
+
+int camera_device_get_capturing_frame_size(CameraDevice* ccd,
+                                           int* frame_width,
+                                           int* frame_height) {
+    MediaFoundationCameraDevice* cd = toMediaFoundationCameraDevice(ccd);
+    if (!cd) {
+        LOG(ERROR) << "Invalid camera device descriptor.";
+        return -1;
+    }
+
+    return cd->getCapturingFrameSize(frame_width, frame_height);
 }
 
 int camera_device_read_frame(CameraDevice* ccd,
@@ -1281,6 +1636,48 @@ int camera_device_read_frame(CameraDevice* ccd,
                          direction, get_coarse_orientation());
 }
 
+int camera_device_read_frame_no_rotation(CameraDevice* ccd,
+                                         ClientFrame* result_frame,
+                                         float r_scale,
+                                         float g_scale,
+                                         float b_scale,
+                                         float exp_comp,
+                                         const char* direction) {
+    MediaFoundationCameraDevice* cd = toMediaFoundationCameraDevice(ccd);
+    if (!cd) {
+        LOG(ERROR) << "Invalid camera descriptor.";
+        return -1;
+    }
+
+    const bool isBackCamera = direction && strcmp("back", direction) == 0;
+    // Pick an orientation value that makes the existing rotation formula yield
+    // zero so we can reuse the regular format-conversion path unchanged.
+    const int neutralOrientation = isBackCamera ? 3 : 1;
+    return cd->readFrame(result_frame, r_scale, g_scale, b_scale, exp_comp,
+                         direction, neutralOrientation);
+}
+
+int camera_device_read_frame_raw(CameraDevice* ccd,
+                                 CameraRawFrame* result_frame,
+                                 const char* direction) {
+    (void)direction;
+    MediaFoundationCameraDevice* cd = toMediaFoundationCameraDevice(ccd);
+    if (!cd) {
+        LOG(ERROR) << "Invalid camera descriptor.";
+        return -1;
+    }
+
+    return cd->readFrameRaw(result_frame);
+}
+
+void camera_set_raw_frame_enabled(int enabled) {
+    gRawFrameEnabled.store(enabled ? 1 : 0);
+}
+
+int camera_is_raw_frame_enabled(void) {
+    return gRawFrameEnabled.load();
+}
+
 void camera_device_close(CameraDevice* ccd) {
     MediaFoundationCameraDevice* cd = toMediaFoundationCameraDevice(ccd);
     if (!cd) {
@@ -1288,7 +1685,21 @@ void camera_device_close(CameraDevice* ccd) {
         return;
     }
 
-    delete cd;
+    bool shouldDelete = false;
+    {
+        AutoLock lock(sSharedCameraDevicesLock);
+        shouldDelete = cd->releaseReference();
+        if (shouldDelete) {
+            auto it = sSharedCameraDevices.find(cd->sharedKey());
+            if (it != sSharedCameraDevices.end() && it->second == cd) {
+                sSharedCameraDevices.erase(it);
+            }
+        }
+    }
+
+    if (shouldDelete) {
+        delete cd;
+    }
 }
 
 int camera_enumerate_devices(CameraInfo* cis, int max) {

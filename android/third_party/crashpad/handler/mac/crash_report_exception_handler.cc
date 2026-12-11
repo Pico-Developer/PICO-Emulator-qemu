@@ -194,7 +194,7 @@ kern_return_t CrashReportExceptionHandler::CatchMachException(
         continue;
       }
       CopyFileContent(&file_reader, file_writer);
-  }
+    }
 
     UUID uuid;
     database_status =
@@ -206,6 +206,7 @@ kern_return_t CrashReportExceptionHandler::CatchMachException(
     }
 
     if (upload_thread_) {
+      printf("crash_report_exception_handler.cc CatchMachException invoke reportPending\n");
       upload_thread_->ReportPending(uuid);
     }
   }

@@ -27,7 +27,7 @@ android_add_prebuilt_library(
   URL "https://code.videolan.org/videolan/x264/blob/master/"
   LICENSE "GPL-2.0-only"
   NOTICE "https://code.videolan.org/videolan/x264/blob/master/COPYING"
-  LOCAL "${ANDROID_QEMU2_TOP_DIR}/LICENSES/LICENSE.GPLv2")
+  LOCAL "${ANDROID_QEMU2_TOP_DIR}/LICENSES/NOTICE.X264")
 
 set(PACKAGE_EXPORT
     "X264_INCLUDE_DIR;X264_INCLUDE_DIRS;X264_LIBRARIES;X264_FOUND")

@@ -31,7 +31,8 @@ else(DARWIN_X86_64 OR DARWIN_AARCH64)
 
 target_link_libraries(
       crashpad_handler_handler_common PUBLIC crashpad_util crashpad_compat
-                                            crashpad_client_common)
+                                            crashpad_client_common
+      PRIVATE "-framework IOKit" "-framework CoreFoundation")
 endif()
 
 target_link_libraries(

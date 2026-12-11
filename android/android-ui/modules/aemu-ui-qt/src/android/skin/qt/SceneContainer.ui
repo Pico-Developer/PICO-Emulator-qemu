@@ -1,0 +1,1243 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<ui version="4.0">
+ <class>SceneContainer</class>
+ <widget class="QDialog" name="SceneContainer">
+  <property name="geometry">
+   <rect>
+    <x>0</x>
+    <y>0</y>
+    <width>552</width>
+    <height>560</height>
+   </rect>
+  </property>
+  <property name="sizePolicy">
+   <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+    <horstretch>0</horstretch>
+    <verstretch>0</verstretch>
+   </sizepolicy>
+  </property>
+  <property name="minimumSize">
+   <size>
+    <width>552</width>
+    <height>560</height>
+   </size>
+  </property>
+  <property name="maximumSize">
+   <size>
+    <width>552</width>
+    <height>560</height>
+   </size>
+  </property>
+  <property name="windowTitle">
+   <string>Dialog</string>
+  </property>
+  <property name="styleSheet">
+   <string notr="true">QDialog[ColorGroup=&quot;SceneContainer&quot;] #widgetHeader {
+border-top-left-radius: 8px;
+border-top-right-radius: 8px;
+background-color: #232426;
+border-top: 1px solid #2f2f2f;
+border-left: 1px solid #2f2f2f;
+border-right: 1px solid #2f2f2f;
+border-bottom: 1px solid #343537;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #widgetFooter {
+border-bottom-left-radius: 8px;
+border-bottom-right-radius: 8px;
+background-color: #232426;
+border-left: 1px solid #2f2f2f;
+border-right: 1px solid #2f2f2f;
+border-bottom: 1px solid #2f2f2f;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] QLabel {
+font-size: 12px;
+font-style: normal;
+font-weight: 500;
+color: #ffffff;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #labelImmerAdjust,
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #labelSettings {
+color: rgba(255,255,255,0.45);
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #widgetBody {
+background-color: #232426;
+border-left: 1px solid #2f2f2f;
+border-right: 1px solid #2f2f2f;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #labelImmerTip {
+color: rgba(255,255,255,0.95);
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #lineEditImmer {
+color: rgba(255,255,255,0.75);
+border-radius: 6px;
+padding-left: 8px;
+background-color:  #2c2d2f;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #lineEditImmer:focus {
+border: 1px solid  #564dff;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #lineEditImmer:disabled {
+color: rgba(255,255,255,0.20);
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #labelPercent {
+color: rgba(255,255,255,0.75);
+}
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #labelPercent:disabled {
+color: rgba(255,255,255,0.00);
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #btnClose {
+border: none;
+image: url(:/virtualscene/icon_close);
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #btnClose:pressed {
+image: url(:/virtualscene/icon_close_no);
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #scWidgetContents {
+background-color: #232426;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] QWidget[WidgetSceneImg=true]  {
+border: 2px solid #564dff;
+border-radius: 12px;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] QWidget[WidgetSceneImg=false]:enabled:hover  {
+border: 2px solid #4f5051;
+border-radius: 12px;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] QLabel[LabelSceneName=true]  {
+color: rgba(255,255,255,0.8);
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] QLabel[LabelSceneImg=true]  {
+border: none;
+border-radius: 10px;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #labelSceneImg1  {
+border-image: url(:/virtualscene/bedroom_day) 0 stretch;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #labelSceneImg2  {
+border-image: url(:/virtualscene/bedroom_night) 0 stretch;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #labelSceneImg3  {
+border-image: url(:/virtualscene/liveroom_day) 0 stretch;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #labelSceneImg4  {
+border-image: url(:/virtualscene/liveroom_night) 0 stretch;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #labelSceneImg5  {
+border-image: url(:/virtualscene/museum_day) 0 stretch;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #labelSceneImg6  {
+border-image: url(:/virtualscene/museum_night) 0 stretch;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #labelSceneImgCustom[CustomSceneEmpty=true] {
+background-color: transparent;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #btnCustomSceneUpload {
+border: none;
+border-radius: 10px;
+padding: 0px;
+background-color: #353637;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #btnCustomSceneUpload:hover {
+background-color: #3d3e40;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #btnCustomSceneEdit,
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #btnCustomSceneDelete {
+border: none;
+border-radius: 4px;
+padding: 0px;
+background-color: #232426;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #btnCustomSceneEdit:hover,
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #btnCustomSceneDelete:hover {
+background-color: #464749;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #btnCustomSceneEdit:pressed,
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #btnCustomSceneDelete:pressed {
+background-color: #191a1b;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #btnCustomSceneHint {
+border: none;
+padding: 0px;
+qproperty-icon: url(:/pico-dark/question_mark_normal);
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #btnCustomSceneHint:hover {
+qproperty-icon: url(:/pico-dark/question_mark_hover);
+}
+
+QWidget[ColorGroup=&quot;SceneContainer&quot;] PToolTipLabel QLabel {
+border-radius: 8px;
+padding: 4px 6px;
+min-height: 40px;
+max-height: 40px;
+color: rgb(255, 255, 255);
+background-color: #121315;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] #labelIconTip {
+image: url(:/virtualscene/warn_tip);
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] QSlider::groove:horizontal {
+border: none;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] QSlider::sub-page:horizontal {
+background: #564dff;
+border-radius: 4px;
+margin-top: 10px;
+margin-bottom: 10px;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] QSlider::add-page:horizontal {
+background: #343537;
+border-radius: 4px;
+margin-top: 10px;
+margin-bottom: 10px;
+}
+
+QDialog[ColorGroup=&quot;SceneContainer&quot;] QSlider::handle:horizontal {
+background: rgb(255, 255, 255);
+width: 7px;
+border-radius: 3px;
+margin-top: 8px;
+margin-bottom: 8px;
+}
+
+</string>
+  </property>
+  <property name="ColorGroup" stdset="0">
+   <string>SceneContainer</string>
+  </property>
+  <layout class="QVBoxLayout" name="vLayoutContainer">
+   <property name="spacing">
+    <number>0</number>
+   </property>
+   <property name="leftMargin">
+    <number>0</number>
+   </property>
+   <property name="topMargin">
+    <number>0</number>
+   </property>
+   <property name="rightMargin">
+    <number>0</number>
+   </property>
+   <property name="bottomMargin">
+    <number>0</number>
+   </property>
+   <item>
+    <widget class="QWidget" name="widgetHeader" native="true">
+     <property name="styleSheet">
+      <string notr="true"/>
+     </property>
+     <layout class="QHBoxLayout" name="hLayoutHeader">
+      <property name="spacing">
+       <number>6</number>
+      </property>
+      <property name="leftMargin">
+       <number>15</number>
+      </property>
+      <property name="topMargin">
+       <number>6</number>
+      </property>
+      <property name="rightMargin">
+       <number>15</number>
+      </property>
+      <property name="bottomMargin">
+       <number>6</number>
+      </property>
+      <item>
+       <widget class="QLabel" name="labelTitle">
+        <property name="text">
+         <string>Environment Preview</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <spacer name="horizontalSpacer">
+        <property name="orientation">
+         <enum>Qt::Orientation::Horizontal</enum>
+        </property>
+        <property name="sizeHint" stdset="0">
+         <size>
+          <width>561</width>
+          <height>20</height>
+         </size>
+        </property>
+       </spacer>
+      </item>
+      <item>
+       <widget class="QPushButton" name="btnClose">
+        <property name="sizePolicy">
+         <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+          <horstretch>0</horstretch>
+          <verstretch>0</verstretch>
+         </sizepolicy>
+        </property>
+        <property name="minimumSize">
+         <size>
+          <width>16</width>
+          <height>16</height>
+         </size>
+        </property>
+        <property name="maximumSize">
+         <size>
+          <width>16</width>
+          <height>16</height>
+         </size>
+        </property>
+        <property name="styleSheet">
+         <string notr="true"/>
+        </property>
+        <property name="text">
+         <string/>
+        </property>
+        <property name="autoDefault">
+         <bool>false</bool>
+        </property>
+        <property name="flat">
+         <bool>true</bool>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QWidget" name="widgetBody" native="true">
+     <property name="styleSheet">
+      <string notr="true"/>
+     </property>
+     <layout class="QVBoxLayout" name="vLayoutBody">
+      <property name="spacing">
+       <number>6</number>
+      </property>
+      <property name="leftMargin">
+       <number>20</number>
+      </property>
+      <property name="topMargin">
+       <number>20</number>
+      </property>
+      <property name="rightMargin">
+       <number>20</number>
+      </property>
+      <property name="bottomMargin">
+       <number>20</number>
+      </property>
+      <item>
+       <widget class="QLabel" name="labelSettings">
+        <property name="text">
+         <string>Environment Settings</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <widget class="QScrollArea" name="scrollArea">
+        <property name="frameShape">
+         <enum>QFrame::Shape::NoFrame</enum>
+        </property>
+        <property name="frameShadow">
+         <enum>QFrame::Shadow::Plain</enum>
+        </property>
+        <property name="verticalScrollBarPolicy">
+         <enum>Qt::ScrollBarPolicy::ScrollBarAlwaysOff</enum>
+        </property>
+        <property name="horizontalScrollBarPolicy">
+         <enum>Qt::ScrollBarPolicy::ScrollBarAlwaysOff</enum>
+        </property>
+        <property name="widgetResizable">
+         <bool>true</bool>
+        </property>
+        <widget class="QWidget" name="scWidgetContents">
+         <property name="geometry">
+          <rect>
+           <x>0</x>
+           <y>0</y>
+           <width>518</width>
+           <height>361</height>
+          </rect>
+         </property>
+         <property name="styleSheet">
+          <string notr="true"/>
+         </property>
+         <layout class="QGridLayout" name="gridLayout">
+          <property name="leftMargin">
+           <number>0</number>
+          </property>
+          <property name="topMargin">
+           <number>0</number>
+          </property>
+          <property name="rightMargin">
+           <number>0</number>
+          </property>
+          <property name="bottomMargin">
+           <number>0</number>
+          </property>
+          <item row="0" column="0">
+           <layout class="QVBoxLayout" name="vLayoutScene1">
+            <property name="spacing">
+             <number>1</number>
+            </property>
+            <item>
+             <widget class="QWidget" name="widgetSceneImg1" native="true">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+                <horstretch>0</horstretch>
+                <verstretch>0</verstretch>
+               </sizepolicy>
+              </property>
+              <property name="minimumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="WidgetSceneImg" stdset="0">
+               <bool>false</bool>
+              </property>
+              <layout class="QVBoxLayout" name="vLayoutSceneImg1">
+               <property name="spacing">
+                <number>2</number>
+               </property>
+               <property name="leftMargin">
+                <number>2</number>
+               </property>
+               <property name="topMargin">
+                <number>2</number>
+               </property>
+               <property name="rightMargin">
+                <number>2</number>
+               </property>
+               <property name="bottomMargin">
+                <number>2</number>
+               </property>
+               <item>
+                <widget class="QLabel" name="labelSceneImg1">
+                 <property name="sizePolicy">
+                  <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+                   <horstretch>0</horstretch>
+                   <verstretch>0</verstretch>
+                  </sizepolicy>
+                 </property>
+                 <property name="text">
+                  <string/>
+                 </property>
+                 <property name="scaledContents">
+                  <bool>false</bool>
+                 </property>
+                 <property name="LabelSceneImg" stdset="0">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="labelSceneName1">
+              <property name="styleSheet">
+               <string notr="true"/>
+              </property>
+              <property name="text">
+               <string>Bedroom Day</string>
+              </property>
+              <property name="alignment">
+               <set>Qt::AlignmentFlag::AlignCenter</set>
+              </property>
+              <property name="LabelSceneName" stdset="0">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item row="0" column="1">
+           <layout class="QVBoxLayout" name="vLayoutScene2">
+            <property name="spacing">
+             <number>1</number>
+            </property>
+            <item>
+             <widget class="QWidget" name="widgetSceneImg2" native="true">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+                <horstretch>0</horstretch>
+                <verstretch>0</verstretch>
+               </sizepolicy>
+              </property>
+              <property name="minimumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="WidgetSceneImg" stdset="0">
+               <bool>false</bool>
+              </property>
+              <layout class="QVBoxLayout" name="vLayoutSceneImg2">
+               <property name="spacing">
+                <number>2</number>
+               </property>
+               <property name="leftMargin">
+                <number>2</number>
+               </property>
+               <property name="topMargin">
+                <number>2</number>
+               </property>
+               <property name="rightMargin">
+                <number>2</number>
+               </property>
+               <property name="bottomMargin">
+                <number>2</number>
+               </property>
+               <item>
+                <widget class="QLabel" name="labelSceneImg2">
+                 <property name="sizePolicy">
+                  <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+                   <horstretch>0</horstretch>
+                   <verstretch>0</verstretch>
+                  </sizepolicy>
+                 </property>
+                 <property name="text">
+                  <string/>
+                 </property>
+                 <property name="scaledContents">
+                  <bool>false</bool>
+                 </property>
+                 <property name="LabelSceneImg" stdset="0">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="labelSceneName2">
+              <property name="styleSheet">
+               <string notr="true"/>
+              </property>
+              <property name="text">
+               <string>Bedroom Night</string>
+              </property>
+              <property name="alignment">
+               <set>Qt::AlignmentFlag::AlignCenter</set>
+              </property>
+              <property name="LabelSceneName" stdset="0">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item row="0" column="2">
+           <layout class="QVBoxLayout" name="vLayoutScene3">
+            <property name="spacing">
+             <number>1</number>
+            </property>
+            <item>
+             <widget class="QWidget" name="widgetSceneImg3" native="true">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+                <horstretch>0</horstretch>
+                <verstretch>0</verstretch>
+               </sizepolicy>
+              </property>
+              <property name="minimumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="WidgetSceneImg" stdset="0">
+               <bool>false</bool>
+              </property>
+              <layout class="QVBoxLayout" name="vLayoutSceneImg3">
+               <property name="spacing">
+                <number>2</number>
+               </property>
+               <property name="leftMargin">
+                <number>2</number>
+               </property>
+               <property name="topMargin">
+                <number>2</number>
+               </property>
+               <property name="rightMargin">
+                <number>2</number>
+               </property>
+               <property name="bottomMargin">
+                <number>2</number>
+               </property>
+               <item>
+                <widget class="QLabel" name="labelSceneImg3">
+                 <property name="sizePolicy">
+                  <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+                   <horstretch>0</horstretch>
+                   <verstretch>0</verstretch>
+                  </sizepolicy>
+                 </property>
+                 <property name="text">
+                  <string/>
+                 </property>
+                 <property name="scaledContents">
+                  <bool>false</bool>
+                 </property>
+                 <property name="LabelSceneImg" stdset="0">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="labelSceneName3">
+              <property name="styleSheet">
+               <string notr="true"/>
+              </property>
+              <property name="text">
+               <string>Livingroom Day</string>
+              </property>
+              <property name="alignment">
+               <set>Qt::AlignmentFlag::AlignCenter</set>
+              </property>
+              <property name="LabelSceneName" stdset="0">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item row="1" column="0">
+           <layout class="QVBoxLayout" name="vLayoutScene4">
+            <property name="spacing">
+             <number>1</number>
+            </property>
+            <item>
+             <widget class="QWidget" name="widgetSceneImg4" native="true">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+                <horstretch>0</horstretch>
+                <verstretch>0</verstretch>
+               </sizepolicy>
+              </property>
+              <property name="minimumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="WidgetSceneImg" stdset="0">
+               <bool>false</bool>
+              </property>
+              <layout class="QVBoxLayout" name="vLayoutSceneImg4">
+               <property name="spacing">
+                <number>2</number>
+               </property>
+               <property name="leftMargin">
+                <number>2</number>
+               </property>
+               <property name="topMargin">
+                <number>2</number>
+               </property>
+               <property name="rightMargin">
+                <number>2</number>
+               </property>
+               <property name="bottomMargin">
+                <number>2</number>
+               </property>
+               <item>
+                <widget class="QLabel" name="labelSceneImg4">
+                 <property name="sizePolicy">
+                  <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+                   <horstretch>0</horstretch>
+                   <verstretch>0</verstretch>
+                  </sizepolicy>
+                 </property>
+                 <property name="text">
+                  <string/>
+                 </property>
+                 <property name="scaledContents">
+                  <bool>false</bool>
+                 </property>
+                 <property name="LabelSceneImg" stdset="0">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="labelSceneName4">
+              <property name="styleSheet">
+               <string notr="true"/>
+              </property>
+              <property name="text">
+               <string>Livingroom Night</string>
+              </property>
+              <property name="alignment">
+               <set>Qt::AlignmentFlag::AlignCenter</set>
+              </property>
+              <property name="LabelSceneName" stdset="0">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item row="1" column="1">
+           <layout class="QVBoxLayout" name="vLayoutScene5">
+            <property name="spacing">
+             <number>1</number>
+            </property>
+            <item>
+             <widget class="QWidget" name="widgetSceneImg5" native="true">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+                <horstretch>0</horstretch>
+                <verstretch>0</verstretch>
+               </sizepolicy>
+              </property>
+              <property name="minimumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="WidgetSceneImg" stdset="0">
+               <bool>false</bool>
+              </property>
+              <layout class="QVBoxLayout" name="vLayoutSceneImg5">
+               <property name="spacing">
+                <number>2</number>
+               </property>
+               <property name="leftMargin">
+                <number>2</number>
+               </property>
+               <property name="topMargin">
+                <number>2</number>
+               </property>
+               <property name="rightMargin">
+                <number>2</number>
+               </property>
+               <property name="bottomMargin">
+                <number>2</number>
+               </property>
+               <item>
+                <widget class="QLabel" name="labelSceneImg5">
+                 <property name="sizePolicy">
+                  <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+                   <horstretch>0</horstretch>
+                   <verstretch>0</verstretch>
+                  </sizepolicy>
+                 </property>
+                 <property name="text">
+                  <string/>
+                 </property>
+                 <property name="scaledContents">
+                  <bool>false</bool>
+                 </property>
+                 <property name="LabelSceneImg" stdset="0">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="labelSceneName5">
+              <property name="styleSheet">
+               <string notr="true"/>
+              </property>
+              <property name="text">
+               <string>Mesume Day</string>
+              </property>
+              <property name="alignment">
+               <set>Qt::AlignmentFlag::AlignCenter</set>
+              </property>
+              <property name="LabelSceneName" stdset="0">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item row="1" column="2">
+           <layout class="QVBoxLayout" name="vLayoutScene6">
+            <property name="spacing">
+             <number>1</number>
+            </property>
+            <item>
+             <widget class="QWidget" name="widgetSceneImg6" native="true">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+                <horstretch>0</horstretch>
+                <verstretch>0</verstretch>
+               </sizepolicy>
+              </property>
+              <property name="minimumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="styleSheet">
+               <string notr="true"/>
+              </property>
+              <property name="WidgetSceneImg" stdset="0">
+               <bool>false</bool>
+              </property>
+              <layout class="QVBoxLayout" name="vLayoutSceneImg6">
+               <property name="spacing">
+                <number>2</number>
+               </property>
+               <property name="leftMargin">
+                <number>2</number>
+               </property>
+               <property name="topMargin">
+                <number>2</number>
+               </property>
+               <property name="rightMargin">
+                <number>2</number>
+               </property>
+               <property name="bottomMargin">
+                <number>2</number>
+               </property>
+               <item>
+                <widget class="QLabel" name="labelSceneImg6">
+                 <property name="sizePolicy">
+                  <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+                   <horstretch>0</horstretch>
+                   <verstretch>0</verstretch>
+                  </sizepolicy>
+                 </property>
+                 <property name="text">
+                  <string/>
+                 </property>
+                 <property name="scaledContents">
+                  <bool>false</bool>
+                 </property>
+                 <property name="LabelSceneImg" stdset="0">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
+             <widget class="QLabel" name="labelSceneName6">
+              <property name="styleSheet">
+               <string notr="true"/>
+              </property>
+              <property name="text">
+               <string>Mesume Night</string>
+              </property>
+              <property name="alignment">
+               <set>Qt::AlignmentFlag::AlignCenter</set>
+              </property>
+              <property name="LabelSceneName" stdset="0">
+               <bool>true</bool>
+              </property>
+             </widget>
+            </item>
+           </layout>
+          </item>
+          <item row="2" column="0">
+           <layout class="QVBoxLayout" name="vLayoutSceneCustom">
+            <property name="spacing">
+             <number>1</number>
+            </property>
+            <item>
+             <widget class="QWidget" name="widgetSceneImgCustom" native="true">
+              <property name="sizePolicy">
+               <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+                <horstretch>0</horstretch>
+                <verstretch>0</verstretch>
+               </sizepolicy>
+              </property>
+              <property name="minimumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="maximumSize">
+               <size>
+                <width>164</width>
+                <height>94</height>
+               </size>
+              </property>
+              <property name="WidgetSceneImg" stdset="0">
+               <bool>false</bool>
+              </property>
+              <layout class="QVBoxLayout" name="vLayoutSceneImgCustom">
+               <property name="spacing">
+                <number>2</number>
+               </property>
+               <property name="leftMargin">
+                <number>2</number>
+               </property>
+               <property name="topMargin">
+                <number>2</number>
+               </property>
+               <property name="rightMargin">
+                <number>2</number>
+               </property>
+               <property name="bottomMargin">
+                <number>2</number>
+               </property>
+               <item>
+                <widget class="QLabel" name="labelSceneImgCustom">
+                 <property name="sizePolicy">
+                  <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+                   <horstretch>0</horstretch>
+                   <verstretch>0</verstretch>
+                  </sizepolicy>
+                 </property>
+                 <property name="text">
+                  <string/>
+                 </property>
+                 <property name="scaledContents">
+                  <bool>false</bool>
+                 </property>
+                 <property name="LabelSceneImg" stdset="0">
+                  <bool>true</bool>
+                 </property>
+                 <property name="CustomSceneEmpty" stdset="0">
+                  <bool>true</bool>
+                 </property>
+                </widget>
+               </item>
+              </layout>
+             </widget>
+            </item>
+            <item>
+             <layout class="QHBoxLayout" name="hLayoutSceneNameCustom">
+              <property name="spacing">
+               <number>4</number>
+              </property>
+              <property name="leftMargin">
+               <number>0</number>
+              </property>
+              <property name="topMargin">
+               <number>0</number>
+              </property>
+              <property name="rightMargin">
+               <number>0</number>
+              </property>
+              <property name="bottomMargin">
+               <number>0</number>
+              </property>
+              <item>
+               <spacer name="horizontalSpacerCustomNameLeft">
+                <property name="orientation">
+                 <enum>Qt::Orientation::Horizontal</enum>
+                </property>
+                <property name="sizeHint" stdset="0">
+                 <size>
+                  <width>0</width>
+                  <height>16</height>
+                 </size>
+                </property>
+               </spacer>
+              </item>
+              <item>
+               <widget class="QLabel" name="labelSceneNameCustom">
+                <property name="styleSheet">
+                 <string notr="true"/>
+                </property>
+                <property name="text">
+                 <string>Custom</string>
+                </property>
+                <property name="alignment">
+                 <set>Qt::AlignmentFlag::AlignCenter</set>
+                </property>
+                <property name="LabelSceneName" stdset="0">
+                 <bool>true</bool>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <widget class="QToolButton" name="btnCustomSceneHint">
+                <property name="minimumSize">
+                 <size>
+                  <width>16</width>
+                  <height>16</height>
+                 </size>
+                </property>
+                <property name="maximumSize">
+                 <size>
+                  <width>16</width>
+                  <height>16</height>
+                 </size>
+                </property>
+                <property name="focusPolicy">
+                 <enum>Qt::FocusPolicy::NoFocus</enum>
+                </property>
+                <property name="iconSize">
+                 <size>
+                  <width>16</width>
+                  <height>16</height>
+                 </size>
+                </property>
+                <property name="autoRaise">
+                 <bool>true</bool>
+                </property>
+               </widget>
+              </item>
+              <item>
+               <spacer name="horizontalSpacerCustomNameRight">
+                <property name="orientation">
+                 <enum>Qt::Orientation::Horizontal</enum>
+                </property>
+                <property name="sizeHint" stdset="0">
+                 <size>
+                  <width>0</width>
+                  <height>16</height>
+                 </size>
+                </property>
+               </spacer>
+              </item>
+             </layout>
+            </item>
+           </layout>
+          </item>
+         </layout>
+        </widget>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
+    <widget class="QWidget" name="widgetFooter" native="true">
+     <property name="styleSheet">
+      <string notr="true"/>
+     </property>
+     <layout class="QVBoxLayout" name="vLayoutFooter">
+      <property name="spacing">
+       <number>6</number>
+      </property>
+      <property name="leftMargin">
+       <number>20</number>
+      </property>
+      <property name="topMargin">
+       <number>8</number>
+      </property>
+      <property name="rightMargin">
+       <number>20</number>
+      </property>
+      <property name="bottomMargin">
+       <number>20</number>
+      </property>
+      <item>
+       <widget class="QLabel" name="labelImmerAdjust">
+        <property name="text">
+         <string>Immersion Adjustment</string>
+        </property>
+       </widget>
+      </item>
+      <item>
+       <layout class="QHBoxLayout" name="hLayoutImmer">
+        <item>
+         <widget class="QSlider" name="hSliderImmer">
+          <property name="minimumSize">
+           <size>
+            <width>0</width>
+            <height>28</height>
+           </size>
+          </property>
+          <property name="maximumSize">
+           <size>
+            <width>16777215</width>
+            <height>28</height>
+           </size>
+          </property>
+          <property name="maximum">
+           <number>100</number>
+          </property>
+          <property name="pageStep">
+           <number>10</number>
+          </property>
+          <property name="value">
+           <number>0</number>
+          </property>
+          <property name="orientation">
+           <enum>Qt::Orientation::Horizontal</enum>
+          </property>
+          <property name="invertedAppearance">
+           <bool>false</bool>
+          </property>
+          <property name="invertedControls">
+           <bool>false</bool>
+          </property>
+          <property name="tickPosition">
+           <enum>QSlider::TickPosition::NoTicks</enum>
+          </property>
+         </widget>
+        </item>
+        <item>
+         <widget class="QLineEdit" name="lineEditImmer">
+          <property name="sizePolicy">
+           <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+            <horstretch>0</horstretch>
+            <verstretch>0</verstretch>
+           </sizepolicy>
+          </property>
+          <property name="minimumSize">
+           <size>
+            <width>64</width>
+            <height>24</height>
+           </size>
+          </property>
+          <property name="maximumSize">
+           <size>
+            <width>64</width>
+            <height>24</height>
+           </size>
+          </property>
+         </widget>
+        </item>
+       </layout>
+      </item>
+      <item>
+       <widget class="QWidget" name="widgetWarnTip" native="true">
+        <layout class="QHBoxLayout" name="hLayoutTip">
+         <property name="spacing">
+          <number>2</number>
+         </property>
+         <property name="leftMargin">
+          <number>0</number>
+         </property>
+         <property name="topMargin">
+          <number>0</number>
+         </property>
+         <property name="rightMargin">
+          <number>0</number>
+         </property>
+         <property name="bottomMargin">
+          <number>0</number>
+         </property>
+         <item>
+          <widget class="QLabel" name="labelIconTip">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="minimumSize">
+            <size>
+             <width>18</width>
+             <height>18</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>18</width>
+             <height>18</height>
+            </size>
+           </property>
+           <property name="text">
+            <string/>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QLabel" name="labelTip">
+           <property name="text">
+            <string>Effective only for stage.progressive</string>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <spacer name="hSpacerTip">
+           <property name="orientation">
+            <enum>Qt::Orientation::Horizontal</enum>
+           </property>
+           <property name="sizeHint" stdset="0">
+            <size>
+             <width>40</width>
+             <height>20</height>
+            </size>
+           </property>
+          </spacer>
+         </item>
+        </layout>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+  </layout>
+ </widget>
+ <resources/>
+ <connections/>
+</ui>

@@ -10,10 +10,11 @@
 // GNU General Public License for more details.
 #include "android/base/logging/ColorLogSink.h"
 #include "absl/strings/str_format.h"
-#include "absl/time/time.h"
 #include "aemu/base/logging/Log.h"
 
+#include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <iostream>
 
 namespace android {
@@ -70,42 +71,59 @@ std::string_view ColorLogSink::TranslateSeverity(
 }
 
 void ColorLogSink::Send(const absl::LogEntry& entry) {
-    std::string_view msg = entry.text_message_with_newline();
-
     // In the FATAL case we get 2 calls.
     // The first will contain the log message.
     // The 2nd call will contain the stacktrace, if any.
     // We will only output the stacktrace if we are logging with high verbosity
-    if (entry.log_severity() == absl::LogSeverity::kFatal &&
-        !entry.stacktrace().empty()) {
-        if (mVerbose) {
-            msg = entry.stacktrace();
-        } else {
-            return;
-        }
+    const bool isFatalWithStacktrace =
+            entry.log_severity() == absl::LogSeverity::kFatal &&
+            !entry.stacktrace().empty();
+
+    if (isFatalWithStacktrace && !mVerbose) {
+        return;
     }
 
-    if (mVerbose) {
-        auto now = entry.timestamp();
-        const std::string time = absl::FormatTime("%H:%M:%E6S", now,
-                                           absl::LocalTimeZone());
-        std::string tid =  absl::StrFormat(" %d %s ", entry.tid(),
-                                             TranslateSeverity(entry));
-        std::string fileLine = absl::StrFormat("%s:%d | ",
-                                             entry.source_basename(),
-                                             entry.source_line());
-        std::string logContent = time + tid + fileLine + std::string(msg);
-        *mOutputStream << Color(entry.log_severity()) << logContent;
-        if(gLogOutputHandle) {
-            gLogOutputHandle->doHandle(logContent);
-        }
+    // Prepare log content
+    const std::string_view msg = isFatalWithStacktrace
+                                         ? entry.stacktrace()
+                                         : entry.text_message_with_newline();
 
-    } else {
-        std::string logContent = std::string(TranslateSeverity(entry)) + std::string(" | ") + std::string(msg);
-        *mOutputStream << Color(entry.log_severity()) << logContent;
-        if(gLogOutputHandle) {
-            gLogOutputHandle->doHandle(logContent);
+    // Format timestamp using standard library to avoid absl::LocalTimeZone()
+    // issues on Windows where it may return UTC instead of local timezone.
+    const auto now = std::chrono::system_clock::now();
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            now.time_since_epoch())
+                            .count() %
+                    1000;
+    const auto time_t_now = std::chrono::system_clock::to_time_t(now);
+
+    std::tm tm_now{};
+#if defined(_WIN32)
+    localtime_s(&tm_now, &time_t_now);
+#else
+    localtime_r(&time_t_now, &tm_now);
+#endif
+
+    const std::string time =
+            absl::StrFormat("%02d:%02d:%02d.%03lld", tm_now.tm_hour,
+                            tm_now.tm_min, tm_now.tm_sec,
+                            static_cast<long long>(ms));
+    const std::string_view severity = TranslateSeverity(entry);
+    const auto color = Color(entry.log_severity());
+
+    const std::string logContent = [&]() {
+        if (mVerbose) {
+            return absl::StrFormat("%s %d %s %s:%d | %s", time, entry.tid(),
+                                   severity, entry.source_basename(),
+                                   entry.source_line(), msg);
         }
+        return absl::StrFormat("%s %s | %s", time, severity, msg);
+    }();
+
+    // Output
+    *mOutputStream << color << logContent;
+    if (gLogOutputHandle) {
+        gLogOutputHandle->doHandle(logContent);
     }
 
     if (mUseColor) {

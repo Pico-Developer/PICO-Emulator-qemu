@@ -3,9 +3,14 @@ prebuilt(ANGLE)
 prebuilt(VULKAN)
 
 add_definitions("-DAEMU_BUILD")
+option(OPTION_PACKAGE_GLES_SWIFTSHADER
+       "Package the legacy gles_swiftshader runtime dependencies."
+       OFF)
 
 function(add_opengl_dependencies TGT)
-    android_target_dependency(${TGT} windows SWIFTSHADER_DEPENDENCIES)
+    if(OPTION_PACKAGE_GLES_SWIFTSHADER)
+        android_target_dependency(${TGT} windows SWIFTSHADER_DEPENDENCIES)
+    endif()
     # b/257077718 Linux presubmit is flaky with SwANGLE
     android_target_dependency(${TGT} linux SWIFTSHADER_DEPENDENCIES)
     android_target_dependency(${TGT} darwin ANGLE_RENDERER_DEPENDENCIES)
@@ -45,7 +50,7 @@ if(OPTION_GFXSTREAM_BACKEND)
         message("gfxstream_internal_targets result=${result} subdir=${subdir}")
         get_filename_component(abs_subdir ${subdir} ABSOLUTE)
         set(GFXSTREAM_THIRD_PARTY_ROOT ${GFXSTREAM_REPO_ROOT})
-        cmake_path(APPEND GFXSTREAM_THIRD_PARTY_ROOT "third-party")
+        cmake_path(APPEND GFXSTREAM_THIRD_PARTY_ROOT "third_party")
         cmake_path(IS_PREFIX GFXSTREAM_THIRD_PARTY_ROOT ${abs_subdir} NORMALIZE IS_THIRD_PARTY)
         if(IS_THIRD_PARTY)
             return()
@@ -81,8 +86,7 @@ if(OPTION_GFXSTREAM_BACKEND)
         android-emu-base-headers
         android-emu-crashreport
         android-emu-crashreport-consent-no-ui
-        android-emu-tracing
-        gfxstream-gl-host-common.headers)
+        android-emu-tracing)
     # Allows us a way to include headers from both aemu's base and hardware/google/aemu base.
     target_include_directories(
         aemu-vkcereal-base
@@ -113,7 +117,7 @@ if(OPTION_GFXSTREAM_BACKEND)
     add_library(gfxstream-gl-host-common INTERFACE)
     target_link_libraries(
         gfxstream-gl-host-common
-        INTERFACE gfxstream-gl-host-common.headers aemu-vkcereal-host-common)
+        INTERFACE aemu-vkcereal-host-common)
 
     if (WIN32)
         target_compile_definitions(aemu-vkcereal-base PUBLIC "-DUNICODE -D_UNICODE -DNOMINMAX -DEMUGL_BUILD -DVK_USE_PLATFORM_WIN32_KHR -DSTATIC_EMUGL")
@@ -202,31 +206,29 @@ if(OPTION_GFXSTREAM_BACKEND)
 
     set(EXTRA_SUBDIR_TEST_INCLUDE_FILES)
     # Third party dependencies
-    add_subdirectory(${GFXSTREAM_REPO_ROOT}/third-party/stb ${GFXSTREAM_PREFIX}-third-party-stb)
+    add_subdirectory(${GFXSTREAM_REPO_ROOT}/third_party/stb ${GFXSTREAM_PREFIX}-third-party-stb)
     # TODO(http://b/257068626): bring back ANGLE shader translator
     # add_library(angle_shader_translator SHARED IMPORTED)
     # set_target_properties(angle_shader_translator PROPERTIES IMPORTED_LOCATION "${ANDROID_QEMU2_TOP_DIR}/../../prebuilts/android-emulator-build/common/ANGLE/${ANDROID_TARGET_OS_FLAVOR}-${ANDROID_TARGET_ARCH}/lib/libshadertranslator${CMAKE_SHARED_LIBRARY_SUFFIX}")
 
     # Backends######################################################################
-
-    add_subdirectory(${GFXSTREAM_REPO_ROOT}/third-party/renderdoc ${GFXSTREAM_PREFIX}-third-party-renderdoc)
-    add_subdirectory(${GFXSTREAM_REPO_ROOT}/utils ${GFXSTREAM_PREFIX}-utils)
-    add_subdirectory(${GFXSTREAM_REPO_ROOT}/host ${GFXSTREAM_PREFIX}-stream-servers)
+    add_subdirectory(${GFXSTREAM_REPO_ROOT}/third_party/drm ${GFXSTREAM_PREFIX}-third-party-drm)
+    add_subdirectory(${GFXSTREAM_REPO_ROOT}/third_party/opengl ${GFXSTREAM_PREFIX}-third-party-opengl)
+    add_subdirectory(${GFXSTREAM_REPO_ROOT}/third_party/renderdoc ${GFXSTREAM_PREFIX}-third-party-renderdoc)
+    add_subdirectory(${GFXSTREAM_REPO_ROOT}/third_party/x11 ${GFXSTREAM_PREFIX}-third-party-x11)
+    add_subdirectory(${GFXSTREAM_REPO_ROOT}/third_party/vulkan ${GFXSTREAM_PREFIX}-third-party-vulkan)
+    add_subdirectory(${GFXSTREAM_REPO_ROOT}/host ${GFXSTREAM_PREFIX}-host)
     target_link_libraries(
         GLES_V2_translator_static PRIVATE ANGLE::ANGLE
     )
 
-    # Protocols and associated code generators######################################
-
-    add_subdirectory(${GFXSTREAM_REPO_ROOT}/codegen ${GFXSTREAM_PREFIX}-codegen)
-
     # Fake Android guest#########################3##################################
 
     if (ENABLE_VKCEREAL_TESTS)
-        list(APPEND EXTRA_SUBDIR_TEST_INCLUDE_FILES ${GFXSTREAM_REPO_ROOT}/cmake/test_properties.cmake)
+        list(APPEND EXTRA_SUBDIR_TEST_INCLUDE_FILES ${GFXSTREAM_REPO_ROOT}/toolchain/cmake/test_properties.cmake)
     endif()
 
-    include(${GFXSTREAM_REPO_ROOT}/cmake/SetSubdirectorProperties.cmake)
+    include(${GFXSTREAM_REPO_ROOT}/toolchain/cmake/SetSubdirectorProperties.cmake)
 
     if(NOT LINUX_AARCH64)
         # add_opengl_dependencies(gfxstream_backend_unittests)
@@ -244,9 +246,15 @@ if(OPTION_GFXSTREAM_BACKEND)
         angle_common
         angle_shader_translator
         renderdoc
+        gfxstream_drm_headers
         gfxstream_egl_headers
         gfxstream_glm_headers
-        gfxstream_host_tracing)
+        gfxstream_host_address_space
+        gfxstream_host_address_space.headers
+        gfxstream_host_tracing
+        gfxstream_opengl_headers
+        gfxstream_vulkan_headers
+        gfxstream_x11_headers)
    android_license(TARGET "${GFXSTREAM_DEPENDENCIES}"
                    LIBNAME gfxstream
                    URL "https://android.googlesource.com/platform/hardware/google/gfxstream/+/refs/heads/master"

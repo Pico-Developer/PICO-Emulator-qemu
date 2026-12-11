@@ -4,6 +4,7 @@
 #include "logger.h"
 #include <stdio.h>
 #include <Windows.h>
+#include <Shellapi.h>
 
 
 std::string Win32Utils::quoteCommandLine(std::string commandLine) {
@@ -61,7 +62,7 @@ OSVERSIONINFOEXW Win32Utils::getWindowsVersion() {
         ver = {};
     }
     FreeLibrary(hLib);
-    printf("get os version info success\n");
+    printf("getWindowsVersion get os version info success\n");
     return ver;
 }
 
@@ -219,6 +220,12 @@ bool Win32Utils::startAsAdmin(const char* params)
         runAsAdmin = true;
     }
     return runAsAdmin;
+}
+
+bool Win32Utils::biosVtxEnabled()
+{
+    BOOL vtxEnable = IsProcessorFeaturePresent(PF_VIRT_FIRMWARE_ENABLED);
+    return vtxEnable == TRUE;
 }
 
 std::string Win32Utils::UTF8ToGB(const char *str)

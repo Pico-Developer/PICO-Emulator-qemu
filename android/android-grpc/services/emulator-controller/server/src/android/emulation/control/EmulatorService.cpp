@@ -486,9 +486,13 @@ public:
     virtual ::grpc::ServerReadReactor<InputEvent>* streamInputEvent(
             ::grpc::CallbackServerContext* /*context*/,
             ::google::protobuf::Empty* /*response*/) override {
+        // 共享指针存储位置，构造完成后写入真实地址，避免捕获未初始化的指针。
+        auto readerHolder =
+                std::make_shared<SimpleServerLambdaReader<InputEvent>*>(nullptr);
         SimpleServerLambdaReader<InputEvent>* eventReader =
                 new SimpleServerLambdaReader<InputEvent>(
-                        [this, &eventReader](auto request) {
+                        [this, readerHolder](auto request) {
+                            auto* eventReader = *readerHolder;
                             VERBOSE_INFO(keys, "InputEvent: %s", request->ShortDebugString());
                             if (request->has_key_event()) {
                                 mKeyEventSender.send(request->key_event());
@@ -522,11 +526,18 @@ public:
                                 // result in setting that status and scheduling
                                 // of a completion (onDone) event the async
                                 // queue.
+                                dinfo("grpc_input_debug streamInputEvent before Finish(INVALID_ARGUMENT): captured_reader=%p request=%p",
+                                      static_cast<void*>(eventReader),
+                                      static_cast<const void*>(request));
                                 eventReader->Finish(Status(
                                         ::grpc::StatusCode::INVALID_ARGUMENT,
                                         "Unknown event, is the emulator out of date?."));
+                                dinfo("grpc_input_debug streamInputEvent after Finish(INVALID_ARGUMENT)");
                             }
                         });
+        *readerHolder = eventReader;
+        dinfo("grpc_input_debug streamInputEvent created: actual_reader=%p local_pointer_address=%p",
+              static_cast<void*>(eventReader), static_cast<void*>(&eventReader));
         // Note that the event reader will delete itself on completion of
         // the request.
         return eventReader;

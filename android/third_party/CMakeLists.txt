@@ -355,19 +355,19 @@ target_include_directories(gfxstream_egl_headers
                            INTERFACE ${ANGLE_REPO_ROOT}/include)
 add_library(gfxstream_glm_headers INTERFACE)
 target_include_directories(gfxstream_glm_headers
-                           INTERFACE ${GFXSTREAM_REPO_ROOT}/third-party/glm/include)
-add_subdirectory(${GFXSTREAM_REPO_ROOT}/host/backend
-                 ${GFXSTREAM_PREFIX}-host-backend)
+                           INTERFACE ${GFXSTREAM_REPO_ROOT}/third_party/glm/include)
+add_subdirectory(${GFXSTREAM_REPO_ROOT}/host/common
+                 ${GFXSTREAM_PREFIX}-host-common)
 add_subdirectory(${GFXSTREAM_REPO_ROOT}/host/tracing
                  ${GFXSTREAM_PREFIX}-host-tracing)
-add_subdirectory(${GFXSTREAM_REPO_ROOT}/host/gl/gl-host-common
-                 ${GFXSTREAM_PREFIX}-gl-host-common)
 add_subdirectory(${GFXSTREAM_REPO_ROOT}/host/features
                  ${GFXSTREAM_PREFIX}-host-features)
 add_subdirectory(${GFXSTREAM_REPO_ROOT}/common
                  ${GFXSTREAM_PREFIX}-common)
-add_subdirectory(${GFXSTREAM_REPO_ROOT}/third-party/stb
+add_subdirectory(${GFXSTREAM_REPO_ROOT}/third_party/stb
                  ${GFXSTREAM_PREFIX}-third-party-stb)
+add_subdirectory(${GFXSTREAM_REPO_ROOT}/third_party/xcb
+                 ${GFXSTREAM_PREFIX}-third-party-xcb)
 # Include hardware/google/aemu project
 set(AEMU_COMMON_BUILD_CONFIG "qemu-android" CACHE STRING "")
 set(GFXSTREAM_REPO_ROOT
@@ -387,7 +387,7 @@ if(NOT LINUX_AARCH64)
     set(ISA_AVX2 ON)
     set(ASTCDEC_LIB_NAME astcdec-avx2-static)
   endif()
-  add_subdirectory(${GFXSTREAM_REPO_ROOT}/third-party/astc-encoder
+  add_subdirectory(${GFXSTREAM_REPO_ROOT}/third_party/astc-encoder
                    ${ASTCDEC_LIB_NAME})
 endif()
 
@@ -399,7 +399,7 @@ if(ENABLE_VKCEREAL_TESTS)
 endif()
 
 # Figure out all gfxstream dependencies
-include(${GFXSTREAM_REPO_ROOT}/cmake/SetSubdirectorProperties.cmake)
+include(${GFXSTREAM_REPO_ROOT}/toolchain/cmake/SetSubdirectorProperties.cmake)
 get_directory_property(GFXSTREAM_SUBDIRS SUBDIRECTORIES)
 foreach(GFXSTREAM_SUBDIR IN LISTS GFXSTREAM_SUBDIRS)
   discover_gfxstream_internal_targets(GFXSTREAM_INTERNAL_TARGETS
@@ -420,3 +420,5 @@ android_license(
 # Used by gfxstream but has different license.
 android_license(TARGET "libdrm_headers" LIBNAME None SPDX MIT LICENSE "MIT"
                 LOCAL "${ANDROID_QEMU2_TOP_DIR}/../libdrm/LICENSE")
+android_license(TARGET "gfxstream_xcb_headers" LIBNAME None SPDX X11 LICENSE "X11"
+                LOCAL "${GFXSTREAM_REPO_ROOT}/third_party/xcb/LICENSE")

@@ -24,28 +24,24 @@
 
 #pragma once
 
-#include "aemu/base/memory/OnDemand.h"
-
 #include <QFrame>
-#include <QObject>
-#include <QRubberBand>
-#include <QTimer>
-#include <QVariantAnimation>
-#include <QWidget>
-#include <QtCore>
+#include <QPoint>
 
-#include <functional>
-
-class EmulatorQtWindow;
 class EmulatorContainer;
+class EmulatorQtWindow;
+class QPainter;
 
+// A frameless, translucent overlay used by Pico eye-hand simulation.
+//
+// It renders the two-handed gesture markers (primary/secondary touch points and
+// the gesture center) and, in resize mode, renders the resize preview box.
 class PicoEmulatorOverlay : public QFrame {
     Q_OBJECT
 
 public:
-    explicit PicoEmulatorOverlay(EmulatorQtWindow* window,
+    explicit PicoEmulatorOverlay(EmulatorQtWindow* emulatorWindow,
                                  EmulatorContainer* container);
-    virtual ~PicoEmulatorOverlay();
+    ~PicoEmulatorOverlay() override;
 
     void focusOutEvent(QFocusEvent* event) override;
     void hideEvent(QHideEvent* event) override;
@@ -55,60 +51,61 @@ public:
     void mousePressEvent(QMouseEvent* event) override;
     void mouseReleaseEvent(QMouseEvent* event) override;
     void moveEvent(QMoveEvent* event) override;
-    void paintEvent(QPaintEvent* e) override;
+    void paintEvent(QPaintEvent* event) override;
     void showEvent(QShowEvent* event) override;
 
+    // Enters two-handed gesture overlay mode.
+    //
+    // If |centerTouches| is true, |centerPosition| is treated as the gesture
+    // center in overlay coordinates. Otherwise the current mouse position is
+    // used as the center and the cursor may be repositioned to create an
+    // initial distance between the touch points.
     void showForTwoHanded(bool centerTouches, QPoint centerPosition);
+
+    // Enters resize overlay mode. |whichCorner| matches the emulator's resize
+    // handle corner index used by the caller.
     void showForResize(int whichCorner);
+
+    // Triggers a repaint for resize mode.
     void paintForResize(int mouseX, int mouseY);
 
+    // Whether the overlay is in a non-hidden mode.
     bool isVisible() const;
-public slots:
-    void hide();
 
-private slots:
-    void slot_animationValueChanged(const QVariant& value);
+public slots:
+    // Hides the overlay. In two-handed mode, also releases any synthesized
+    // touch points and optionally restores the cursor position.
+    void hide();
 
 private:
     void hideAndFocusContainer();
     void drawResizeBox(QPainter* painter, int alpha);
+    void drawTwoHandedGesture(QPainter* painter);
 
-    void updateTouchPoints(QMouseEvent* event);
-    QPoint primaryPinchPoint() const;
-    QPoint secondaryPinchPoint() const;
+    void updateTwoHandedTouchPoints();
+    QPoint primaryTouchPoint() const;
+    QPoint secondaryTouchPoint() const;
 
-    EmulatorQtWindow* mEmulatorWindow;
-    EmulatorContainer* mContainer;
+    EmulatorQtWindow* mEmulatorWindow = nullptr;
+    EmulatorContainer* mContainer = nullptr;
 
-    // TwoHanded-related members
-    // TwoHanded animation values
-    // (lazy load resources and resource-dependent values)
-    struct TwoHandedResources {
-        TwoHandedResources(const QString& centerImgPath,
-                           const QString& touchImgPath,
-                           float dpr);
-        QImage centerImage;
-        QImage touchImage;
-        int centerImageRadius;
-        int touchImageRadius;
-    };
-    android::base::MemberOnDemandT<TwoHandedResources, QString, QString, float>
-            mTwoHandedResources;
-    QPoint mTwoHandedCenter;
-    QPoint mPrimaryTouchPoint;
-    QPoint mSecondaryTouchPoint;
-    QPoint mLastMousePos;
-    bool mReleaseOnClose;
-    int mPaintFrameCount = 0;
-    int mResizeCorner;
+    // Two-handed gesture state, in overlay coordinates.
+    QPoint mTwoHandedCenter{-1, -1};
+    QPoint mPrimaryTouchPoint{-1, -1};
+    QPoint mSecondaryTouchPoint{-1, -1};
+    QPoint mLastMousePos{-1, -1};
 
-    QVariantAnimation mTouchPointAnimation;
-    double mLerpValue;
+    // If true, hide() restores the cursor to the gesture center.
+    bool mTwoHandedCenterIsMousePosition = false;
 
-    // Ensure the overlay is never being used for more than one function
+    // If true, hide() generates "up" events for both touch points.
+    bool mReleaseOnClose = false;
+    int mResizeCorner = 0;
+
     enum class OverlayMode {
         Hidden,
         TwoHanded,
         Resize,
-    } mMode;
+    };
+    OverlayMode mMode = OverlayMode::Hidden;
 };

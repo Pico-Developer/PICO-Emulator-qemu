@@ -38,7 +38,11 @@ typedef	uint32_t tcp_seq;
 #define      PR_SLOWHZ       2               /* 2 slow timeouts per second (approx) */
 #define      PR_FASTHZ       5               /* 5 fast timeouts per second (not important) */
 
+#ifdef _WIN32
+#define TCP_SNDSPACE (256 * 1024)
+#else
 #define TCP_SNDSPACE 8192
+#endif
 #define TCP_RCVSPACE 8192
 
 /*

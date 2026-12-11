@@ -18,6 +18,8 @@
 #include "host-common/YuvConverter.h"
 #include "android/utils/debug.h"
 
+#include <algorithm>
+
 extern "C" {
 #define INIT_CUDA_GL 1
 #include "android/emulation/dynlink_cudaGL.h"
@@ -204,7 +206,8 @@ void MediaCudaVideoHelper::flush() {
 }
 
 int MediaCudaVideoHelper::HandleVideoSequence(CUVIDEOFORMAT* pVideoFormat) {
-    int nDecodeSurface = 8;  // need 8 for 4K video
+    const auto numDecodeSurfaces = std::max(
+            8U, static_cast<unsigned int>(pVideoFormat->min_num_decode_surfaces));
 
     CUVIDDECODECAPS decodecaps;
     memset(&decodecaps, 0, sizeof(decodecaps));
@@ -221,7 +224,7 @@ int MediaCudaVideoHelper::HandleVideoSequence(CUVIDEOFORMAT* pVideoFormat) {
         mIsGood = false;
         mErrorCode = 4;
         CUDA_DPRINT("Codec not supported on this GPU.");
-        return nDecodeSurface;
+        return static_cast<int>(numDecodeSurfaces);
     }
 
     if ((pVideoFormat->coded_width > decodecaps.nMaxWidth) ||
@@ -229,7 +232,7 @@ int MediaCudaVideoHelper::HandleVideoSequence(CUVIDEOFORMAT* pVideoFormat) {
         CUDA_DPRINT("Resolution not supported on this GPU");
         mIsGood = false;
         mErrorCode = 5;
-        return nDecodeSurface;
+        return static_cast<int>(numDecodeSurfaces);
     }
 
     if ((pVideoFormat->coded_width >> 4) * (pVideoFormat->coded_height >> 4) >
@@ -237,7 +240,7 @@ int MediaCudaVideoHelper::HandleVideoSequence(CUVIDEOFORMAT* pVideoFormat) {
         CUDA_DPRINT("MBCount not supported on this GPU");
         mIsGood = false;
         mErrorCode = 6;
-        return nDecodeSurface;
+        return static_cast<int>(numDecodeSurfaces);
     }
 
     mLumaWidth =
@@ -281,7 +284,7 @@ int MediaCudaVideoHelper::HandleVideoSequence(CUVIDEOFORMAT* pVideoFormat) {
     // With PreferCUVID, JPEG is still decoded by CUDA while video is decoded by
     // NVDEC hardware
     videoDecodeCreateInfo.ulCreationFlags = cudaVideoCreate_PreferCUVID;
-    videoDecodeCreateInfo.ulNumDecodeSurfaces = nDecodeSurface;
+    videoDecodeCreateInfo.ulNumDecodeSurfaces = numDecodeSurfaces;
     videoDecodeCreateInfo.vidLock = mCtxLock;
     videoDecodeCreateInfo.ulWidth = pVideoFormat->coded_width;
     videoDecodeCreateInfo.ulHeight = pVideoFormat->coded_height;
@@ -318,7 +321,7 @@ int MediaCudaVideoHelper::HandleVideoSequence(CUVIDEOFORMAT* pVideoFormat) {
     NVDEC_API_CALL(cuvidCreateDecoder(&mCudaDecoder, &videoDecodeCreateInfo));
     NVDEC_API_CALL(cuCtxPopCurrent(NULL));
     CUDA_DPRINT("successfully called. decoder %p", mCudaDecoder);
-    return nDecodeSurface;
+    return static_cast<int>(numDecodeSurfaces);
 }
 
 int MediaCudaVideoHelper::HandlePictureDecode(CUVIDPICPARAMS* pPicParams) {
@@ -415,10 +418,13 @@ int MediaCudaVideoHelper::HandlePictureDisplay(CUVIDPARSERDISPINFO* pDispInfo) {
 
         mSavedDecodedFrames.push_back(MediaSnapshotState::FrameInfo{
                 std::move(myFrame),
-                std::vector<uint32_t>{texFrame.Ytex, texFrame.UVtex},
+                std::vector<uint64_t>{texFrame.Yimage, texFrame.Yhandle, texFrame.Ysize,
+                                        texFrame.UVimage, texFrame.UVhandle, texFrame.UVsize},
                 (int)mOutputWidth, (int)mOutputHeight, myOutputPts,
                 ColorAspects{mColorPrimaries, mColorRange, mColorTransfer,
                              mColorSpace}});
+        CUDA_DPRINT("ColorAspects mColorPrimaries:%d,mColorRange:%d. mColorTransfer:%d,mColorSpace:%d.\n",
+                    mColorPrimaries,mColorRange,mColorTransfer,mColorSpace);
     }
     ++mNumOutputFrame;
     CUDA_DPRINT("successfully called.");

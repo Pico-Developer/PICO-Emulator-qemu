@@ -78,16 +78,16 @@ OverlayChildWidget::OverlayChildWidget(OverlayMessageCenter* parent,
                                        OverlayMessageType messageType)
     : QFrame(parent), mText(text) {
     setObjectName("OverlayChildWidget");
-    setStyleSheet(QString("* { font-size: %1; color: %2; } #OverlayChildWidget { "
-                          "border-radius: %3px; border-style: outward; "
-                          "border-color: rgba(255, 255, 255, 10%); "
-                          "border-top-width: %4; border-left-width: %4; "
-                          "border-bottom-width: %5; border-right-width: %5; }")
-                          .arg(Ui::stylesheetFontSize(Ui::FontSize::Larger))
-                          .arg(sTextColorFromMessageType(messageType))
-                          .arg(qCeil(SizeTweaker::scaleFactor(this).x()))
-                          .arg(qCeil(1 * SizeTweaker::scaleFactor(this).x()))
-                          .arg(qCeil(3 * SizeTweaker::scaleFactor(this).x())));
+    setStyleSheet(
+            QString("* { font-size: 13px; color: %1; } #OverlayChildWidget { "
+                    "background-color: #333333; "
+                    "border-radius: 8px; border-style: outward; "
+                    "border-color: rgba(255, 255, 255, 10%); "
+                    "border-top-width: %2; border-left-width: %2; "
+                    "border-bottom-width: %3; border-right-width: %3; }")
+                    .arg(sTextColorFromMessageType(messageType))
+                    .arg(qCeil(1 * SizeTweaker::scaleFactor(this).x()))
+                    .arg(qCeil(3 * SizeTweaker::scaleFactor(this).x())));
     setLayout(new QHBoxLayout(this));
     layout()->setSizeConstraint(QLayout::SetMaximumSize);
     layout()->setContentsMargins(16, 16, 16, 16);
@@ -97,8 +97,9 @@ OverlayChildWidget::OverlayChildWidget(OverlayMessageCenter* parent,
     if (!icon.isNull()) {
         mIcon = new QLabel(this);
         mIcon->setPixmap(icon);
-        mIcon->setAlignment(Qt::AlignTop);
-        mIcon->setFixedHeight(24);
+        mIcon->setScaledContents(true);
+        mIcon->setAlignment(Qt::AlignCenter);
+        mIcon->setFixedSize(16, 16);
         layout()->addWidget(mIcon);
     }
 
@@ -148,8 +149,8 @@ void OverlayChildWidget::setDismissCallback(const QString& text,
                 "style=\"text-decoration:none;color:#00bea4\">%2</a>")
                 .arg("customDismiss.html")
                 .arg(text));
-    connect(mDismissButton, SIGNAL(linkActivated(const QString&)),
-            this, SLOT(slot_handleDismissCallbackFunc()));
+    connect(mDismissButton, &QLabel::linkActivated, this,
+            &OverlayChildWidget::slot_handleDismissCallbackFunc);
 }
 
 void OverlayChildWidget::updateDisplayedText() {
@@ -238,8 +239,8 @@ void OverlayMessageCenter::adjustSize() {
 
     setFixedWidth(popUpWidth);
 
-    const int topGap = 21;
-    const int midGap = 7;
+    const int topGap = 10;
+    const int midGap = 6;
 
     int neededHeight = topGap;
     for (auto child : children) {
@@ -308,9 +309,7 @@ QPixmap OverlayMessageCenter::iconFromMessageType(MessageType type) {
         return {};
     }
 
-    auto factor = mSizeTweaker.scaleFactor();
-    const bool highDpi = std::max(factor.x(), factor.y()) >= 1.5;
-    return QPixmap(QString(":/all/%1%2").arg(name).arg(highDpi ? "_2x" : ""));
+    return QPixmap(QString(":/all/%1_2x").arg(name));
 }
 
 static const char kDismissProperty[] = "dismissing";
@@ -330,7 +329,7 @@ void OverlayMessageCenter::dismissMessage(OverlayChildWidget* messageWidget) {
     auto effect = new QGraphicsOpacityEffect(messageWidget);
     effect->setOpacity(1);
     messageWidget->setGraphicsEffect(effect);
-    messageWidget->setAutoFillBackground(true);
+    messageWidget->setAutoFillBackground(false);
 
     auto animation = new QVariantAnimation(messageWidget);
     animation->setDuration(1500);
@@ -353,8 +352,6 @@ void OverlayMessageCenter::dismissMessage(OverlayChildWidget* messageWidget) {
             });
     messageWidget->connect(animation, &QVariantAnimation::finished,
                            [messageWidget] { messageWidget->deleteLater(); });
-    messageWidget->connect(animation, &QVariantAnimation::finished,
-                           [this] { setFixedWidth(0); });
 }
 
 // Get rid of the overlay message ASAP
@@ -362,8 +359,9 @@ void OverlayMessageCenter::dismissMessageImmediately(OverlayChildWidget* message
     if (isDismissing(messageWidget)) {
         return;
     }
-    setFixedWidth(0);
     messageWidget->setProperty(kDismissProperty, true);
+    messageWidget->hide();
+    emit resized();
     messageWidget->deleteLater();
 }
 

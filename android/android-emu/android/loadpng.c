@@ -3,7 +3,11 @@
 #include "android/utils/debug.h"
 #include <png.h>
 
+#include <math.h>
 #include <stdint.h>
+#if defined(__APPLE__)
+#include <pthread.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +16,192 @@
 #define LOG(x...) fprintf(stderr,"error: " x)
 #else
 #define LOG(x...) do {} while (0)
+#endif
+
+/*
+ * On Windows and Linux, the compositor blit path in gfxstream does an
+ * explicit Display-P3 -> sRGB gamut transform in the present shader (see
+ *   hardware/google/gfxstream/host/gl/glestranslator/GLcommon/GLEScontext.cpp
+ * for the `P3TOSRGB` path, and
+ *   hardware/google/gfxstream/host/vulkan/CompositorVk.cpp
+ * for the Vulkan compositor). The screenshot readback path, however, returns
+ * the raw ColorBuffer bytes. User-visible observation: on Windows/Linux the
+ * raw screenshot bytes written to PNG and viewed as-is produce a picture that
+ * matches the on-screen output. We therefore do NOT apply any per-pixel
+ * transform here, and only annotate the PNG with an `sRGB` chunk so that
+ * viewers interpret it in the standard sRGB color space. This keeps the
+ * screenshot visually aligned with the on-screen emulator window.
+ *
+ * (The macOS branch is different: macOS keeps the compositor output in
+ * Display-P3, and the screenshot therefore needs an explicit Display-P3
+ * color profile annotation to look right in the viewer. See below.)
+ */
+
+#if defined(__APPLE__)
+typedef enum DisplayP3ProfileState {
+    kDisplayP3ProfileUninitialized = 0,
+    kDisplayP3ProfileUnavailable = -1,
+    kDisplayP3ProfileLoaded = 1,
+} DisplayP3ProfileState;
+
+typedef enum DisplayP3MetadataBranch {
+    kDisplayP3MetadataBranchNone = 0,
+    kDisplayP3MetadataBranchIccp,
+    kDisplayP3MetadataBranchChrmGama,
+} DisplayP3MetadataBranch;
+
+static const char kDisplayP3ProfileName[] = "Display P3";
+static const char kDisplayP3ProfilePath[] =
+        "/System/Library/ColorSync/Profiles/Display P3.icc";
+
+static png_bytep sDisplayP3ProfileData = NULL;
+static png_uint_32 sDisplayP3ProfileSize = 0;
+static DisplayP3ProfileState sDisplayP3ProfileState =
+        kDisplayP3ProfileUninitialized;
+static pthread_once_t sPngMetadataSupportLogOnce = PTHREAD_ONCE_INIT;
+static pthread_once_t sDisplayP3ProfileOnce = PTHREAD_ONCE_INIT;
+
+static void log_png_metadata_support_impl(void) {
+    dinfo("screenshot_debug loadpng metadata support: "
+#if defined(PNG_iCCP_SUPPORTED)
+          "iCCP=1 "
+#else
+          "iCCP=0 "
+#endif
+#if defined(PNG_cICP_SUPPORTED)
+          "cICP=1 "
+#else
+          "cICP=0 "
+#endif
+#if defined(PNG_cHRM_SUPPORTED)
+          "cHRM=1 "
+#else
+          "cHRM=0 "
+#endif
+#if defined(PNG_gAMA_SUPPORTED)
+          "gAMA=1 "
+#else
+          "gAMA=0 "
+#endif
+          "PNG_LIBPNG_VER=%d",
+          PNG_LIBPNG_VER);
+}
+
+static void log_png_metadata_support_once(void) {
+    pthread_once(&sPngMetadataSupportLogOnce, log_png_metadata_support_impl);
+}
+
+static const char* get_display_p3_metadata_branch_name(
+        DisplayP3MetadataBranch branch) {
+    switch (branch) {
+        case kDisplayP3MetadataBranchIccp:
+            return "iCCP";
+        case kDisplayP3MetadataBranchChrmGama:
+            return "cHRM_gAMA";
+        case kDisplayP3MetadataBranchNone:
+            return "none";
+    }
+    return "unknown";
+}
+
+static void load_display_p3_icc_profile_impl(void) {
+    FILE* profile_fp = NULL;
+    png_bytep profile_data = NULL;
+    long file_size = 0;
+    size_t profile_size = 0;
+    size_t bytes_read = 0;
+
+    sDisplayP3ProfileState = kDisplayP3ProfileUnavailable;
+
+    profile_fp = android_fopen(kDisplayP3ProfilePath, "rb");
+    if (!profile_fp) {
+        goto cleanup;
+    }
+
+    if (fseek(profile_fp, 0, SEEK_END) != 0) {
+        goto cleanup;
+    }
+
+    file_size = ftell(profile_fp);
+    if (file_size <= 0 || fseek(profile_fp, 0, SEEK_SET) != 0) {
+        goto cleanup;
+    }
+
+    if ((uint64_t)file_size > UINT32_MAX) {
+        goto cleanup;
+    }
+
+    profile_size = (size_t)file_size;
+    profile_data = (png_bytep)malloc(profile_size);
+    if (!profile_data) {
+        goto cleanup;
+    }
+
+    bytes_read = fread(profile_data, 1, profile_size, profile_fp);
+    if (bytes_read != profile_size) {
+        goto cleanup;
+    }
+
+    sDisplayP3ProfileData = profile_data;
+    sDisplayP3ProfileSize = (png_uint_32)profile_size;
+    sDisplayP3ProfileState = kDisplayP3ProfileLoaded;
+    dinfo("screenshot_debug loadpng icc cache loaded: path=%s size=%u",
+          kDisplayP3ProfilePath, sDisplayP3ProfileSize);
+    profile_data = NULL;
+
+cleanup:
+    if (profile_data) {
+        free(profile_data);
+    }
+    if (profile_fp) {
+        fclose(profile_fp);
+    }
+}
+
+static void load_display_p3_icc_profile_once(void) {
+    pthread_once(&sDisplayP3ProfileOnce, load_display_p3_icc_profile_impl);
+}
+
+static DisplayP3MetadataBranch set_display_p3_icc_profile(png_structp p,
+                                                          png_infop pi) {
+#if defined(PNG_iCCP_SUPPORTED)
+    load_display_p3_icc_profile_once();
+    if (sDisplayP3ProfileState == kDisplayP3ProfileLoaded) {
+        png_set_iCCP(p, pi, kDisplayP3ProfileName, PNG_COMPRESSION_TYPE_BASE,
+                     sDisplayP3ProfileData, sDisplayP3ProfileSize);
+        return kDisplayP3MetadataBranchIccp;
+    }
+#endif
+    return kDisplayP3MetadataBranchNone;
+}
+
+static DisplayP3MetadataBranch set_display_p3_fallback_metadata(png_structp p,
+                                                                png_infop pi) {
+#if defined(PNG_cHRM_SUPPORTED) && defined(PNG_gAMA_SUPPORTED)
+    png_set_cHRM_fixed(p, pi,
+                       31270, 32900,   /* white D65 */
+                       68000, 32000,   /* red       */
+                       26500, 69000,   /* green     */
+                       15000,  6000);  /* blue      */
+    png_set_gAMA_fixed(p, pi, 45455);
+    return kDisplayP3MetadataBranchChrmGama;
+#endif
+
+    return kDisplayP3MetadataBranchNone;
+}
+
+static void annotate_display_p3_png(png_structp p, png_infop pi) {
+    DisplayP3MetadataBranch branch = kDisplayP3MetadataBranchNone;
+
+    log_png_metadata_support_once();
+    branch = set_display_p3_icc_profile(p, pi);
+    if (branch == kDisplayP3MetadataBranchNone) {
+        branch = set_display_p3_fallback_metadata(p, pi);
+    }
+
+    dinfo("screenshot_debug loadpng metadata branch=%s",
+          get_display_p3_metadata_branch_name(branch));
+}
 #endif
 
 void *loadpng(const char *fn, unsigned *_width, unsigned *_height)
@@ -155,6 +345,36 @@ int write_png_user_function(png_structp p,
                  nChannels == 3 ? PNG_COLOR_TYPE_RGB : PNG_COLOR_TYPE_RGB_ALPHA,
                  PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_DEFAULT,
                  PNG_FILTER_TYPE_DEFAULT);
+
+#if defined(__APPLE__)
+    /*
+     * On macOS the compositor keeps Display-P3 pixels for on-screen output.
+     * Preserve those pixels in the screenshot and annotate the PNG so viewers
+     * do not assume sRGB by default.
+     */
+    annotate_display_p3_png(p, pi);
+#elif defined(_WIN32) || defined(__linux__)
+    /*
+     * On Windows and Linux, the gfxstream compositor applies an explicit
+     * Display-P3 -> sRGB gamut transform to the host window surface. User
+     * observation: the raw ColorBuffer bytes returned by the screenshot
+     * readback path, written to PNG without further per-pixel conversion,
+     * already match what the user sees on screen. We therefore only tag the
+     * PNG with an `sRGB` chunk (with a `cHRM`/`gAMA` fallback for older
+     * libpng builds) so that viewers interpret the bytes in the standard
+     * sRGB color space, which is consistent with the on-screen output.
+     */
+#if defined(PNG_sRGB_SUPPORTED)
+    png_set_sRGB(p, pi, PNG_sRGB_INTENT_PERCEPTUAL);
+#else
+    png_set_cHRM_fixed(p, pi,
+                       31270, 32900, /* white D65 */
+                       64000, 33000, /* red       */
+                       30000, 60000, /* green     */
+                       15000,  6000); /* blue      */
+    png_set_gAMA_fixed(p, pi, 45455); /* gamma 2.2 */
+#endif /* PNG_sRGB_SUPPORTED */
+#endif /* defined(__APPLE__) || (_WIN32 || __linux__) */
     png_write_info(p, pi);
 
     if (setjmp(png_jmpbuf(p))) {

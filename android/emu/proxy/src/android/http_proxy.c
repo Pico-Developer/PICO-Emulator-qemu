@@ -20,7 +20,6 @@
 #define  D(...)  VERBOSE_PRINT(proxy,__VA_ARGS__)
 
 extern AndroidProxyCB *const gAndroidProxyCB;
-extern void proxy_manager_atexit(void);
 STRALLOC_DEFINE(UIProxy);
 
 int
@@ -37,7 +36,7 @@ android_http_proxy_set( const char*  proxy )
         if (gAndroidProxyCB->ProxyUnset) {
             gAndroidProxyCB->ProxyUnset();
         }
-        proxy_manager_atexit();
+        proxy_manager_reset();
         return rt;
     }
     // set proxy

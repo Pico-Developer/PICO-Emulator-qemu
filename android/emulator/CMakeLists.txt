@@ -4,6 +4,7 @@ prebuilt(VIRTUALSCENE)
 prebuilt(E2FSPROGS)
 prebuilt(MACROS)
 prebuilt(MSVC)
+
 android_add_executable(
   TARGET emulator INSTALL .
   LICENSE Apache-2.0
@@ -25,6 +26,18 @@ android_add_executable(
        qemu-host-common-headers
        ui::common
        ui::window)
+
+if(DARWIN)
+  android_add_executable(
+    TARGET aemu-camera-mac-server INSTALL .
+    LICENSE Apache-2.0
+    SRC ../android-emu/android/camera/camera-capture-mac-server.m)
+  android_target_link_libraries(
+    aemu-camera-mac-server darwin
+    PRIVATE "-framework Foundation" "-framework AVFoundation" "-framework CoreMedia"
+            "-framework CoreVideo" "-lobjc")
+  add_dependencies(emulator aemu-camera-mac-server)
+endif()
 target_include_directories(
   emulator # This is not right!, an implicit dependency..
   PRIVATE ${ANDROID_QEMU2_TOP_DIR}/android/android-emu)
@@ -39,14 +52,23 @@ if(NOT WINDOWS)
 endif()
 # Make sure we have the qemu dependencies available
 if(BUILDING_FOR_AARCH64)
-  add_dependencies(emulator qemu-system-aarch64 qemu-system-aarch64-headless)
+  set(EMULATOR_QEMU_DEPENDENCIES qemu-system-aarch64)
+  if(OPTION_PACKAGE_QEMU_SYSTEM_AARCH64_HEADLESS)
+    list(APPEND EMULATOR_QEMU_DEPENDENCIES qemu-system-aarch64-headless)
+  endif()
+  add_dependencies(emulator ${EMULATOR_QEMU_DEPENDENCIES})
   if(NOT OPTION_MINBUILD)
     add_dependencies(emulator qemu-system-armel qemu-system-armel-headless)
   endif()
 elseif(OPTION_MINBUILD)
-  add_dependencies(emulator qemu-system-x86_64 qemu-system-aarch64
-                   qemu-system-x86_64-headless qemu-system-aarch64-headless)
+#   add_dependencies(emulator qemu-system-x86_64 qemu-system-aarch64
+#                    qemu-system-x86_64-headless qemu-system-aarch64-headless)
+    add_dependencies(emulator qemu-system-x86_64)
 else()
+  set(EMULATOR_AARCH64_HEADLESS_DEPENDENCY)
+  if(OPTION_PACKAGE_QEMU_SYSTEM_AARCH64_HEADLESS)
+    set(EMULATOR_AARCH64_HEADLESS_DEPENDENCY qemu-system-aarch64-headless)
+  endif()
   add_dependencies(
     emulator
     qemu-system-i386
@@ -55,7 +77,7 @@ else()
     qemu-system-aarch64
     qemu-system-armel-headless
     qemu-system-x86_64-headless
-    qemu-system-aarch64-headless
+    ${EMULATOR_AARCH64_HEADLESS_DEPENDENCY}
     crashpad_handler)
 endif()
 
@@ -99,7 +121,9 @@ endif()
 android_target_dependency(emulator all EMULATOR_FEATURE_DEPENDENCIES)
 android_target_dependency(emulator all EMULATOR_KEYMAP_DEPENDENCIES)
 android_target_dependency(emulator all EMULATOR_BIOS_DEPENDENCIES)
-android_target_dependency(emulator windows SWIFTSHADER_DEPENDENCIES)
+if(OPTION_PACKAGE_GLES_SWIFTSHADER)
+  android_target_dependency(emulator windows SWIFTSHADER_DEPENDENCIES)
+endif()
 android_target_dependency(emulator linux SWIFTSHADER_DEPENDENCIES)
 if(NOT LINUX_AARCH64)
   android_target_dependency(emulator all ANGLE_DEPENDENCIES)
@@ -117,6 +141,7 @@ android_target_dependency(emulator all EMULATOR_MACROS_DEPENDENCIES)
 android_target_dependency(emulator all VULKAN_DEPENDENCIES)
 android_target_dependency(emulator linux TCMALLOC_OS_DEPENDENCIES)
 android_target_dependency(emulator windows_msvc-x86_64 MSVC_DEPENDENCIES)
+
 # And install them for a release.
 # TODO(b/141205876): prebuilt executables are losing their execute permission on
 # installation. Once this issue is fixed, remove all of these
@@ -131,7 +156,9 @@ endif()
 android_install_dependency(all EMULATOR_FEATURE_DEPENDENCIES)
 android_install_dependency(all EMULATOR_KEYMAP_DEPENDENCIES)
 android_install_dependency(all EMULATOR_BIOS_DEPENDENCIES)
-android_install_dependency(windows SWIFTSHADER_DEPENDENCIES)
+if(OPTION_PACKAGE_GLES_SWIFTSHADER)
+  android_install_dependency(windows SWIFTSHADER_DEPENDENCIES)
+endif()
 android_install_dependency(linux SWIFTSHADER_DEPENDENCIES)
 if(NOT LINUX_AARCH64)
   android_install_dependency(all ANGLE_DEPENDENCIES)

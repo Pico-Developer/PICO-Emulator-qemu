@@ -403,14 +403,20 @@ static void pollfds_poll(GArray *pollfds, const WSAPOLLFD fds[], int fds_count)
         GPollFD *pfd = &g_array_index(pollfds, GPollFD, i);
         int revents = 0;
         if (i < fds_count && fds[i].fd != INVALID_SOCKET) {
-            if (fds[i].revents & (POLLRDNORM | POLLERR | POLLHUP)) {
+            if (fds[i].revents & POLLRDNORM) {
                 revents |= G_IO_IN;
             }
             if (fds[i].revents & POLLWRNORM) {
                 revents |= G_IO_OUT;
             }
-            if (fds[i].revents & (POLLERR | POLLHUP | POLLPRI | POLLRDBAND)) {
+            if (fds[i].revents & (POLLPRI | POLLRDBAND)) {
                 revents |= G_IO_PRI;
+            }
+            if (fds[i].revents & POLLERR) {
+                revents |= G_IO_ERR;
+            }
+            if (fds[i].revents & POLLHUP) {
+                revents |= G_IO_HUP;
             }
         }
         pfd->revents = revents & pfd->events;

@@ -281,6 +281,9 @@ GICV3_BITMAP_ACCESSORS(edge_trigger)
 #define ARM_GICV3_COMMON_GET_CLASS(obj) \
      OBJECT_GET_CLASS(ARMGICv3CommonClass, (obj), TYPE_ARM_GICV3_COMMON)
 
+/* Types for HVF vGIC */
+#define TYPE_HVF_GICV3 "hvf-arm-gicv3"
+
 typedef struct ARMGICv3CommonClass {
     /*< private >*/
     SysBusDeviceClass parent_class;
@@ -292,5 +295,9 @@ typedef struct ARMGICv3CommonClass {
 
 void gicv3_init_irqs_and_mmio(GICv3State *s, qemu_irq_handler handler,
                               const MemoryRegionOps *ops);
+
+/* HVF vGIC-specific state: stubbed out on a build with HVF disabled */
+struct VMStateDescription;
+extern const struct VMStateDescription vmstate_gicv3_hvf;
 
 #endif

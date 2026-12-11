@@ -36,7 +36,11 @@ typedef union WHV_EXTENDED_VM_EXITS {
         UINT64 X64CpuidExit : 1;
         UINT64 X64MsrExit : 1;
         UINT64 ExceptionExit : 1;
-        UINT64 Reserved : 61;
+        UINT64 X64RdtscExit : 1;
+        UINT64 X64ApicSmiExitTrap : 1;
+        UINT64 HypercallExit : 1;
+        UINT64 X64ApicInitSipiExitTrap : 1;
+        UINT64 Reserved : 57;
     };
     UINT64 AsUINT64;
 } WHV_EXTENDED_VM_EXITS;
@@ -547,6 +551,19 @@ typedef union WHV_X64_PENDING_EXT_INT_EVENT {
 
 C_ASSERT(sizeof(WHV_X64_PENDING_EXT_INT_EVENT) == sizeof(WHV_UINT128));
 
+typedef union WHV_INTERNAL_ACTIVITY_REGISTER
+{
+    struct
+    {
+        UINT64 StartupSuspend : 1;
+        UINT64 HaltSuspend : 1;
+        UINT64 IdleSuspend : 1;
+        UINT64 Reserved:61;
+    };
+
+    UINT64 AsUINT64;
+} WHV_INTERNAL_ACTIVITY_REGISTER;
+
 typedef union WHV_REGISTER_VALUE {
     WHV_UINT128 Reg128;
     UINT64 Reg64;
@@ -563,6 +580,7 @@ typedef union WHV_REGISTER_VALUE {
     WHV_X64_DELIVERABILITY_NOTIFICATIONS_REGISTER DeliverabilityNotifications;
     WHV_X64_PENDING_EXCEPTION_EVENT ExceptionEvent;
     WHV_X64_PENDING_EXT_INT_EVENT ExtIntEvent;
+    WHV_INTERNAL_ACTIVITY_REGISTER InternalActivity;
 } WHV_REGISTER_VALUE;
 
 typedef enum WHV_RUN_VP_EXIT_REASON {
@@ -578,6 +596,7 @@ typedef enum WHV_RUN_VP_EXIT_REASON {
     WHvRunVpExitReasonX64MsrAccess = 0x00001000,
     WHvRunVpExitReasonX64Cpuid = 0x00001001,
     WHvRunVpExitReasonException = 0x00001002,
+    WHvRunVpExitReasonX64ApicInitSipiTrap = 0x00001006,
     WHvRunVpExitReasonCanceled = 0x00002001
 } WHV_RUN_VP_EXIT_REASON;
 
@@ -745,6 +764,10 @@ typedef struct WHV_X64_APIC_EOI_CONTEXT {
     UINT32 InterruptVector;
 } WHV_X64_APIC_EOI_CONTEXT;
 
+typedef struct WHV_X64_APIC_INIT_SIPI_CONTEXT {
+    UINT64 ApicIcr;
+ } WHV_X64_APIC_INIT_SIPI_CONTEXT;
+
 typedef struct WHV_RUN_VP_EXIT_CONTEXT {
     WHV_RUN_VP_EXIT_REASON ExitReason;
     UINT32 Reserved;
@@ -759,6 +782,7 @@ typedef struct WHV_RUN_VP_EXIT_CONTEXT {
         WHV_X64_UNSUPPORTED_FEATURE_CONTEXT UnsupportedFeature;
         WHV_RUN_VP_CANCELED_CONTEXT CancelReason;
         WHV_X64_APIC_EOI_CONTEXT ApicEoi;
+        WHV_X64_APIC_INIT_SIPI_CONTEXT ApicInitSipi;
     };
 } WHV_RUN_VP_EXIT_CONTEXT;
 

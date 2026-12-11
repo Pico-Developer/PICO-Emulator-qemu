@@ -58,6 +58,8 @@ typedef enum {
     PANE_IDX_SHORTCUT_KEY,
     PANE_IDX_CONTROLLER_SETTING,
     PANE_IDX_ABOUT,
+    PANE_IDX_EXPERIMENTAL,
+    PANE_IDX_ADVANCED_SETTINGS,
 } ExtendedWindowPane;
 
 typedef enum {

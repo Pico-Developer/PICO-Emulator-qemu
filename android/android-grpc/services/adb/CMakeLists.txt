@@ -3,6 +3,8 @@ android_grpc_service_lib(
   SOURCES adb_service.proto)
 
 # Lets distribute the proto file
-install(FILES proto/adb_service.proto DESTINATION lib)
+if(OPTION_PACKAGE_PROTOCOL_FILES)
+  install(FILES proto/adb_service.proto DESTINATION lib)
+endif()
 
 add_subdirectory(server)

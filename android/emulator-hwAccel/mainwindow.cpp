@@ -109,7 +109,6 @@ void MainWindow::onOkBtnClicked()
     if(m_nWinType == MainWindow::RUN_FOR_TIP_INSTALL_HYPERV) {
         emit requestHyperVOk();
     } else if(m_nWinType == MainWindow::RUN_FOR_TIP_OPEN_WEBSITE) {
-        QDesktopServices::openUrl(QUrl("https://developer-cn.picoxr.com/document/unity/pico-emulator/"));
         qApp->quit();
     } else {
         rebootSysytem();
@@ -304,11 +303,21 @@ void MainWindow::showTipForHyperVInstalled()
     ui->exit_btn->setVisible(true);
 }
 
-void MainWindow::showTipForHyperVUpdateWindows(const std::string &tip)
+void MainWindow::showTipForHyperVUpdateWindows(const QString &tip)
 {
-    QString qStr = QString(tip.c_str());
     ui->tip_label->setAlignment(Qt::AlignCenter);
-    ui->tip_label->setText(tr("Windows Hypervisor Platform not available\n current window version is %1\n please update to Windows 10 1803 or later").arg(qStr));
+    ui->tip_label->setText(tr("Windows Hypervisor Platform not available\n "
+                              "current window version is %1\n "
+                              "please update to Windows 10 1803 or later").arg(tip));
+    ui->ok_btn->setVisible(false);
+    ui->exit_btn->setVisible(true);
+}
+
+void MainWindow::showTipForHyperVOpenBIOSVtxEnable()
+{
+    ui->tip_label->setAlignment(Qt::AlignCenter);
+    ui->tip_label->setText(tr("Detected that CPU virtualization is not enabled, "
+                              "please confirm whether virtualization is enabled in the BIOS"));
     ui->ok_btn->setVisible(false);
     ui->exit_btn->setVisible(true);
 }
@@ -316,7 +325,8 @@ void MainWindow::showTipForHyperVUpdateWindows(const std::string &tip)
 void MainWindow::showTipForOpenWebsite()
 {
     ui->tip_label->setAlignment(Qt::AlignCenter);
-    ui->tip_label->setText(tr("Automatic enable of Hyper-V failed, please close emulator and open the website for config manually."));
+    ui->tip_label->setText(tr("Automatic enable of Hyper-V failed, "
+                              "please close emulator and open the website for config manually."));
     ui->ok_btn->setText(tr("open website"));
     ui->ok_btn->setVisible(true);
     ui->exit_btn->setVisible(false);

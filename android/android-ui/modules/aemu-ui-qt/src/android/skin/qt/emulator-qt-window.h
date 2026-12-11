@@ -13,6 +13,7 @@
 #pragma once
 
 #include "aemu/base/containers/CircularBuffer.h"
+#include "aemu/base/EventNotificationSupport.h"
 #include "aemu/base/memory/OnDemand.h"
 #include "aemu/base/synchronization/Lock.h"
 #include "android/console.h"
@@ -26,8 +27,13 @@
 #include "android/skin/qt/bottom-tool-window.h"
 #include "android/skin/qt/emulator-container.h"
 #include "android/skin/qt/emulator-overlay.h"
+#if ENABLE_HANDTRACKING
+#include "android/skin/qt/handtracking/HandTrackingManager.h"
+#include "android/skin/qt/pico-hand-skeleton-view.h"
+#endif
 #include "android/skin/qt/pico-emulator-overlay.h"
 #include "android/skin/qt/error-dialog.h"
+#include "android/skin/qt/extended-pages/recording-manager.h"
 #include "android/skin/qt/left-tool-window.h"
 #include "android/skin/qt/pemessagebox.h"
 #include "android/skin/qt/pico-extended-window.h"
@@ -39,6 +45,7 @@
 #include "android/skin/qt/ui-event-recorder.h"
 #include "android/skin/qt/user-actions-counter.h"
 #include "android/skin/winsys.h"
+#include "render-utils/Renderer.h"
 
 #include <QDateTime>
 #include <QDragEnterEvent>
@@ -47,6 +54,7 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QImageReader>
+#include <QMetaType>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QProgressDialog>
@@ -57,15 +65,19 @@
 #include <QTimer>
 #include <QVector3D>  // for QVector3D
 #include <QWidget>
+#include <QJsonObject>
 
+#include <atomic>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_set>
 #include <vector>
+
 namespace Ui {
 class EmulatorWindow;
 }
@@ -76,9 +88,13 @@ class SwipeGesture;
 
 class CarClusterWindow;
 class CarClusterConnector;
+class QLabel;
 class MultiDisplayWidget;
+class RecordingCropOverlay;
+class ScreenOffMaskOverlay;
 
 using RunOnUiThreadFunc = std::function<void()>;
+
 Q_DECLARE_METATYPE(QPainter::CompositionMode);
 Q_DECLARE_METATYPE(SkinGenericFunction);
 Q_DECLARE_METATYPE(SkinRotation);
@@ -177,6 +193,8 @@ public:
     // update the screen without blocking, which would make it run faster.
 
 signals:
+    void windowScaleChanged(const QString& value);
+    void windowScaleChangeFailed();
     void blit(SkinSurfaceBitmap* src,
               QRect srcRect,
               SkinSurfaceBitmap* dst,
@@ -223,6 +241,7 @@ signals:
                     QSemaphore* semaphore = NULL);
 
     void runOnUiThread(RunOnUiThreadFunc f, QSemaphore* semaphore = NULL);
+    void guestFirstFrameReceived();
     void updateRotation(SkinRotation rotation);
     void layoutChanged(SkinRotation rot);
 
@@ -236,8 +255,6 @@ signals:
     void showVirtualSceneControls(bool show);
     void updateMultiDisplayPage(int id);
 
-    void screenShotImage(const QString& path);
-
 public:
     void handleTouchPoints(const QTouchEvent& touchEvents,
                            uint32_t displayId = 0);
@@ -248,10 +265,13 @@ public:
     android::emulation::AdbInterface* getAdbInterface() const;
     bool isInZoomMode() const;
     bool isWindowMinimized() const { return mWindowIsMinimized; }
+    void setHandtrackingFocused(bool focused);
+    void raisePicoUiWindowsAboveOverlays(bool needsNativeAdopt);
     ToolWindow* toolWindow() const;
     LeftToolWindow* leftToolWindow() const;
     BottomToolWindow* bottomToolWindow() const;
     PicoExtendedWindow* picoExtendedWindow();
+    void closeExtendWindow();
     bool extendWindowIsExist();
     PicoUiCommandHandle* picoUiCommandHandle() const;
     CarClusterWindow* carClusterWindow() const;
@@ -288,7 +308,31 @@ public:
     void scaleDown();
     void scaleUp();
     void fixScale();
-    void screenshot();
+    void handleNativeDpiChanged();
+    // filePath 为空时使用默认目录；成功时返回实际保存的绝对路径。
+    // 提供 error 时返回错误信息，否则失败时显示 UI 错误对话框。
+    bool screenshot(const QString& filePath = {},
+                    QString* outputFilePath = nullptr,
+                    QString* error = nullptr,
+                    std::optional<bool> force16By9 = std::nullopt);
+    enum class DisplayPowerResult {
+        kCompleted,
+        kRejected,
+        kFailed,
+    };
+    using DisplayPowerCallback = std::function<void(DisplayPowerResult)>;
+    void setRecordingCropOverlay(bool enabled);
+    void setUserScreenMaskVisible(bool visible);
+    bool isUserScreenMaskVisible() const { return mUserScreenMaskVisible; }
+    void requestGuestDisplaySleep(DisplayPowerCallback callback = {});
+    void requestGuestDisplayWake(DisplayPowerCallback callback = {});
+    void handleGuestDisplayStateChanged(bool screenOn);
+#if ENABLE_HANDTRACKING
+    void toggleRuntimeHostHandtracking();
+    void toggleRuntimeGuestHandtracking();
+    void reloadRuntimeHandtrackingConfig();
+    void setRuntimeHandtrackingSuppressed(bool suppressed);
+#endif
     void setFrameAlways(bool showFrame);
     void setOnTop(bool onTop);
     void setIgnoreWheelEvent(bool ignore);
@@ -359,10 +403,30 @@ public:
     inline PicoEmulatorOverlay& getPicoOverlay() { return mPicoOverlay; }
     static bool sClosed;
 
+    static void updateSystemTime() {
+        constexpr int kAdbCommandTimeoutMs = 5000;
+        EmulatorQtWindow* window = EmulatorQtWindow::getInstance();
+        if (!window) {
+            LOG(WARNING) << "updateSystemTime: window is null";
+            return;
+        }
+
+        android::emulation::AdbInterface* adbInterface = window->getAdbInterface();
+        if (!adbInterface) {
+            LOG(WARNING) << "updateSystemTime: adbInterface is null";
+            return;
+        }
+        adbInterface->runAdbCommand({"shell", "cmd", "network_time_update_service", "force_refresh"},
+                                    [](const android::emulation::
+                                                OptionalAdbCommandResult&) { ; }, kAdbCommandTimeoutMs);
+        LOG(WARNING) << "updateSystemTime";
+    };
+
 public slots:
     void rotateSkin(SkinRotation rot);
 
 private slots:
+    void onRecordingStateChanged(RecordingManager::State state);
     void slot_adbWarningMessageAccepted();
     void slot_vgkWarningMessageAccepted();
     void slot_haxmWarningMessageAccepted();
@@ -441,11 +505,22 @@ private slots:
             QString dismissText,
             Ui::OverlayChildWidget::DismissFunc func,
             int timeoutMs);
+#if ENABLE_HANDTRACKING
+    void slot_handStateWire(QByteArray bytes);
+    void slot_updateHandSkeletonOverlay(
+            const HandSkeletonOverlayMessage& message);
+    void slot_updateHandDebugOverlay(const QVector<QVector3D>& normalizedLandmarks,
+                                     float handednessScore,
+                                     bool isRight);
+    void slot_updateHandCameraFrameSize(int frameWidth,
+                                        int frameHeight);
+#endif
 
 public slots:
     // Here are conventional slots that perform interesting high-level functions
     // in the emulator. These can be hooked up to signals from UI elements or
     // called independently.
+    void setWindowScale(const QString& value);
     void raise();
     void setForwardShortcutsToDevice(int index);
     void show();
@@ -454,6 +529,7 @@ public slots:
 
     void onScreenConfigChanged();
     void onScreenChanged(QScreen* newScreen);
+    void scheduleScreenConfigurationResize();
     bool event(QEvent* ev) override;  // Used to resume the MV on un-minimize
 
     void updateTheme(const QString& styleSheet);
@@ -462,6 +538,10 @@ public:
     bool isMainThreadRunning() const {
         return mMainLoopThread && mMainLoopThread->isRunning();
     }
+#if ENABLE_HANDTRACKING
+    void showHandTrackingDebugWindow();
+    void hideHandTrackingDebugWindow();
+#endif
 
 private:
     static const std::string_view kRemoteDownloadsDir;
@@ -470,18 +550,19 @@ private:
     // pop-up, if it was displayed.
     void showEvent(QShowEvent* event) override;
 
-    // These are all called on first window show and
-    // depend on AVD info, GPU info, etc.,
-    // so they must be collected before the window shows up.
+    // These checks depend on startup state such as AVD info, GPU info, and ADB
+    // readiness, so they are scheduled after the early window show path.
     void checkAdbVersionAndWarn();
     void showWin32DeprecationWarning();
     void showAvdArchWarning();
     void checkShouldShowGpuWarning();
+    void verifyWindowScale(const QString& expectedValue);
     void showGpuWarning();
     void checkVgkAndWarn();
     void checkHaxmAndWarn();
     void checkNestedAndWarn();
     void displayCheckWarnings();
+    void runFirstShowChecks();
 
     bool mouseInside();
     SkinMouseButtonType getSkinMouseButton(const QMouseEvent* event) const;
@@ -504,6 +585,8 @@ private:
                      android::emulation::FilePusher::Result result);
 
     void runAdbShellPowerDownAndQuit();
+    bool shouldCleanupAppsBeforeSnapshotClose() const;
+    void cleanupAppsBeforeSnapshotClose();
     void setVisibleExtent(QBitmap bitMap);
     Qt::CursorShape getCursorShape(bool mouseGrabbed);
 
@@ -539,6 +622,7 @@ private:
     ShortcutKeyStore<QtUICommand> mShortcutKeyStore;
 
     std::unordered_set<int> mHeldModifiers;
+    std::unordered_set<int> mKeysForwardedWithKeyboardInputOpen;
 
     bool mMouseGrabbed = false;
     bool mMouseRepositioning = false;
@@ -600,13 +684,19 @@ private:
                                            PEMessageBox::AlertButton,
                                            QWidget*>;
 
-    OnDemandMessageBox mWin32WarningBox;
-    OnDemandMessageBox mAvdWarningBox;
-    OnDemandMessageBox mGpuWarningBox;
-    OnDemandMessageBox mAdbWarningBox;
-    OnDemandMessageBox mVgkWarningBox;
-    OnDemandMessageBox mHaxmWarningBox;
-    OnDemandMessageBox mNestedWarningBox;
+    struct WarningBoxes {
+        OnDemandMessageBox win32;
+        OnDemandMessageBox avd;
+        OnDemandMessageBox gpu;
+        OnDemandMessageBox adb;
+        OnDemandMessageBox vgk;
+        OnDemandMessageBox haxm;
+        OnDemandMessageBox nested;
+    };
+
+    static WarningBoxes createWarningBoxes(QWidget* parent);
+
+    WarningBoxes mWarningBoxes;
 
     // First-show related warning messages state
     bool mGpuBlacklisted = false;
@@ -659,9 +749,44 @@ private:
     SkinRotation mOrientation;  // Rotation of the main window
     bool mWindowIsMinimized = false;
     bool mRelativeMouseCoordMode = true;
+    static bool mObserverAdded;
 
     QScreen* mCurrentScreen = nullptr;
     SkinEvent createSkinEventScreenChanged();
+
+    QRect guestDisplayGlobalRect() const;
+    void updateRecordingCropOverlay();
+    void refreshUserScreenMaskGeometry();
+    void updateUserScreenMaskGeometry();
+    void raiseUserScreenMaskToolWindows();
+    void updateUserScreenMaskToolWindowState();
+    void updateUserScreenMaskTexts();
+    void slotUserScreenMaskClicked();
+    enum class GuestDisplayPowerRequest {
+        kNone,
+        kSleep,
+        kWake,
+    };
+
+    void requestGuestDisplayPower(GuestDisplayPowerRequest request,
+                                  DisplayPowerCallback callback);
+    bool hasPendingGuestDisplayRequest() const;
+    void completeGuestDisplayRequest(DisplayPowerResult result);
+    void showStartupOverlay();
+    void ensureFirstFrameListener();
+    void hideStartupOverlayOnFirstFrame();
+    bool isSnapshotStartup() const;
+    bool isSnapshotLoadFailed() const;
+
+    RecordingCropOverlay* mRecordingCropOverlay = nullptr;
+    bool mRecordingCropRequested = false;
+    ScreenOffMaskOverlay* mUserScreenMask = nullptr;
+    bool mUserScreenMaskVisible = false;
+    QTimer mDelayedUserScreenMaskHideTimer;
+    QTimer mGuestDisplayRequestTimeoutTimer;
+    GuestDisplayPowerRequest mPendingGuestDisplayRequest =
+            GuestDisplayPowerRequest::kNone;
+    DisplayPowerCallback mPendingGuestDisplayCallback;
 
     android::metrics::PeriodicReporter::TaskToken mMetricsReportingToken;
     void saveMultidisplayToConfig();
@@ -685,10 +810,23 @@ private:
     int tiltToRotation(int xTiltDeg, int yTiltDeg);
     int penOrientation(int rotation);
     std::map<uint32_t, std::unique_ptr<MultiDisplayWidget>> mMultiDisplayWindow;
+    std::atomic<bool> mFirstFrameReceived = {false};
+    std::unique_ptr<android::base::RaiiEventListener<
+            gfxstream::Renderer,
+            gfxstream::FrameBufferChangeEvent>>
+            mFirstFrameListener;
     // Putting these last because they both are constructed using *this pointer.
     EmulatorContainer mContainer;
     EmulatorOverlay mOverlay;
     PicoEmulatorOverlay mPicoOverlay;
+#if ENABLE_HANDTRACKING
+    PicoHandSkeletonView mSkeletonView;
+    std::unique_ptr<HandTrackingManager> mHandTracking;
+    bool mRuntimeHandtrackingSuppressed = false;
+    bool isRuntimeHandtrackingEnabled() const;
+    void ensureHandTrackingManager();
+    void applyRuntimeHandtrackingState(bool startIfBootCompleted);
+#endif
 
     QTimer* mContainerReadyTimer = nullptr;
     QTimer* mTimeoutTimer = nullptr;

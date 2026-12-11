@@ -37,8 +37,11 @@ if(QTWEBENGINE)
   target_compile_definitions(ext-page-location-web PUBLIC USE_WEBENGINE)
 else()
   message(STATUS "Building simple location ui")
+
   android_qt_lib(
-    TARGET ext-page-location-no-web
+    # Keep the no-web target name short to avoid path-too-long build errors on
+    # Windows, since the generated object file path includes the target name.
+    TARGET ext-page-loc-no-web
     ALIAS ext-page-location-ui
     # Remove this once you are ready for shared libs. DLLEXPORT LOCATION_EXPORTS
     # DLLENABLE AEMU_LOCATION_SHARED SHARED

@@ -88,6 +88,9 @@ struct VirtIOSoundPCMStream {
     uint8_t id;
     uint8_t guest_frame_size;
     uint8_t host_frame_size;
+    uint8_t output_staged_descriptors;
+    uint8_t output_stop_pending;
+    VirtQueueElement *output_stop_ctl;
 };
 
 typedef struct VirtIOSound {

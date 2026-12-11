@@ -22,6 +22,7 @@ android_qt_lib(
       android/recording/GifConverterImplEncoder.cpp
       android/recording/MediaTranscoder.cpp
       android/recording/screen-recorder.cpp
+      android/recording/VideoFrameReader.cpp
       android/recording/video/GuestReadbackWorker.cpp
       android/recording/video/player/Clock.cpp
       android/recording/video/player/FrameQueue.cpp

@@ -2,18 +2,22 @@
 #define HYPERVMANAGER_H
 
 #include <QObject>
+#include "cpu_accelerator.h"
+
 class HyperVManager : public QObject
 {
     Q_OBJECT
 public:
     static HyperVManager* getInstance();
-    bool isHyperVClosed();
-    bool isWHPXEnabled(std::string& tip);
+    bool isHyperVEnabled();
     void closeHyperV();
     bool closeHyperVFinished();
 
     void setupHyperV();
     bool setupHyperVFinished();
+
+    QString getWindowsVersion();
+    AndroidCpuAcceleration getCpuAcceleration();
 signals:
     void sig_closeHyervFinsihed(int value);
     void sig_setupHyervFinsihed(int value);

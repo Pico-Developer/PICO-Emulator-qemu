@@ -12,6 +12,8 @@
 
 #pragma once
 
+#include <stdint.h>
+
 #include "android/utils/compiler.h"
 #include "android/utils/file_data.h"
 
@@ -84,6 +86,19 @@ typedef enum {
  */
 int propertyFile_getInt(const FileData* data, const char* key, int _default,
                         SearchResult* searchResult);
+
+/* Retrieves an unsigned 64-bit integer value associated with the key parameter.
+ *
+ * |data| is a FileData instance
+ * |key| name of key to search for
+ * |searchResult| if non-null, this is set to RESULT_INVALID, RESULT_FOUND,
+ *                or RESULT_NOT_FOUND
+ * Returns valid parsed uint64_t value if found, |default| otherwise
+ */
+uint64_t propertyFile_getUInt64(const FileData* data,
+                                const char* key,
+                                uint64_t _default,
+                                SearchResult* searchResult);
 
 /* Retrieves an boolean value associated with the key parameter
  *

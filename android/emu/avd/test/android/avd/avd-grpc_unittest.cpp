@@ -131,6 +131,17 @@ TEST_F(AvdGrpcTest, sets_api_level) {
     avdInfo_free(info);
 }
 
+TEST_F(AvdGrpcTest, sets_uint64_incremental_version) {
+    AvdInfo response;
+    response.set_incremental_version(UINT64_C(20260924055005));
+    SetupStubCall(response);
+
+    auto info = avdInfo_from_grpc(mClient.get());
+    ASSERT_NE(info, nullptr);
+    EXPECT_EQ(UINT64_C(20260924055005), info->incrementalVersion);
+    avdInfo_free(info);
+}
+
 TEST_F(AvdGrpcTest, sets_boot_properties) {
     AvdInfo response;
     std::string boot("a=b\nc=d");

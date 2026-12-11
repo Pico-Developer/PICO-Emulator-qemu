@@ -25,6 +25,8 @@
 
 #include "ShowMessageBox.h"
 
+#include <atomic>
+#include <cstring>
 #include <mutex>
 #include <regex>
 #include <vector>
@@ -36,10 +38,16 @@
 #include "android/utils/debug.h"
 
 static std::once_flag flag;
+static std::atomic_bool sInteractiveErrorDialogEnabled{true};
+
+static bool isInteractiveErrorDialogEnabled() {
+    return sInteractiveErrorDialogEnabled.load(std::memory_order_relaxed);
+}
 
 static std::vector<std::string> getParams(const std::string& text,
                                           const std::string& title,
-                                          EmuMessageBox::Icon icon) {
+                                          EmuMessageBox::Icon icon,
+                                          const std::vector<std::string>& textArgs = {}) {
 #ifdef _WIN32
     std::string appBaseName = "emulator-pemessagebox.exe";
 #else
@@ -60,20 +68,27 @@ static std::vector<std::string> getParams(const std::string& text,
     }
 
     int iconIndex = static_cast<int>(icon);
-    return {
+    std::vector<std::string> params = {
         std::move(appFullPath),
         std::move(text),
         std::move(title),
         std::to_string(iconIndex)
     };
+    params.insert(params.end(), textArgs.begin(), textArgs.end());
+    return params;
 }
 
 EmuMessageBox::Button EmuMessageBox::show(std::string text,
                                           std::string title,
-                                          Icon icon) {
+                                          Icon icon,
+                                          std::vector<std::string> textArgs) {
     using android::base::System;
-    auto commandLineArgs = getParams(text, title, icon);
-    if(commandLineArgs.empty()) {
+    if (!isInteractiveErrorDialogEnabled()) {
+        return Button::Cancel;
+    }
+
+    auto commandLineArgs = getParams(text, title, icon, textArgs);
+    if (commandLineArgs.empty()) {
         return Button::Cancel;
     }
 
@@ -97,8 +112,30 @@ EmuMessageBox::Button EmuMessageBox::show(std::string text,
     return static_cast<EmuMessageBox::Button>(buttonID);
 }
 
+void EmuMessageBox::configureInteractiveErrorDialog(int argc,
+                                                    char** argv,
+                                                    bool noQt) {
+    bool enabled = !noQt && argv;
+    for (int index = 1; enabled && index < argc; ++index) {
+        if (!argv[index]) {
+            continue;
+        }
+
+        if (!strcmp(argv[index], "-no-qt") ||
+            !strcmp(argv[index], "-no-window") ||
+            !strcmp(argv[index], "-qt-hide-window")) {
+            enabled = false;
+        }
+    }
+    sInteractiveErrorDialogEnabled.store(enabled, std::memory_order_relaxed);
+}
+
 void EmuMessageBox::showNoWait(std::string text, std::string title, Icon icon) {
     using android::base::System;
+    if (!isInteractiveErrorDialogEnabled()) {
+        return;
+    }
+
     auto commandLineArgs = getParams(text, title, icon);
     System::get()->runCommand(commandLineArgs);
 }

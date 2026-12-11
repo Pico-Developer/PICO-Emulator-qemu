@@ -95,12 +95,13 @@ using InnerUniquePtr = std::unique_ptr<T, CustomDeleter<T>>;
 class MediaTranscoder {
 public:
     using ProgressNotifier = std::function<void(int, bool)>;
-    explicit MediaTranscoder(ProgressNotifier cb,
-                             std::string_view inFilename,
+    explicit MediaTranscoder(std::string_view inFilename,
                              std::string_view outFilename,
                              std::string_view videosize = "1440x1440",
                              uint32_t fps = 24);
     ~MediaTranscoder();
+
+    void setProgressNotifier(ProgressNotifier cb);
 
     bool run();
 

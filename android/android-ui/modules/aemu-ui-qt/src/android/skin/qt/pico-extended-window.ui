@@ -34,8 +34,8 @@
   <property name="styleSheet">
    <string notr="true">QWidget [ColorGroup=&quot;ExtendWindowTitle&quot;] {
 background-color: #232426;
-border-top-left-radius: 8px; 
-border-top-right-radius: 8px; 
+border-top-left-radius: 8px;
+border-top-right-radius: 8px;
 border-bottom: 0.5px solid #313234;
 }
 
@@ -57,7 +57,7 @@ border-right: 0.5px solid  #313234;
 
 QWidget[ColorGroup=&quot;ExtendWidgetLeft&quot;] QPushButton {
 border: none;
-border-radius: 8px; 
+border-radius: 8px;
 padding: 0px 8px 0px 8px;
 spacing: 2px;
 text-align: left;
@@ -65,12 +65,13 @@ font-size : 12px;
 color: rgb(255,255,255);
 background-color: #202123;
 }
-QWidget[ColorGroup=&quot;ExtendWidgetLeft&quot;] QPushButton:pressed {
-background-color:: #4D4AF2;
+
+QWidget[ColorGroup=&quot;ExtendWidgetLeft&quot;] QPushButton:hover {
+background-color:: rgba(255,255,255, 0.08);
 }
 QWidget[ColorGroup=&quot;ExtendWidgetLeft&quot;] QPushButton:checked {
 background-color: #4D4AF2;
-color: rgba(255,255,255, 0.85);
+color: rgba(255,255,255, 0.95);
 }
 
 QWidget[ColorGroup=&quot;ExtendWidgetLeft&quot;] QPushButton[ExternalButton=true] {
@@ -290,6 +291,9 @@ border-bottom-right-radius: 8px;
          <property name="spacing">
           <number>4</number>
          </property>
+         <property name="sizeConstraint">
+          <enum>QLayout::SizeConstraint::SetDefaultConstraint</enum>
+         </property>
          <property name="leftMargin">
           <number>8</number>
          </property>
@@ -434,6 +438,53 @@ border-bottom-right-radius: 8px;
            </property>
            <property name="themeIconName" stdset="0">
             <string>ext_shortcut_key</string>
+           </property>
+           <property name="ColorGroup" stdset="0">
+            <string>ExtendButton</string>
+           </property>
+           <property name="report_metrics" stdset="0">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btnAdvancedSettings">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="minimumSize">
+            <size>
+             <width>0</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>16777215</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="text">
+            <string>Advanced Settings</string>
+           </property>
+           <property name="icon">
+            <iconset resource="resources.qrc">
+              <normaloff>:/pico-dark/ext_advanced_settings</normaloff>:/pico-dark/ext_advanced_settings</iconset>
+           </property>
+           <property name="iconSize">
+            <size>
+             <width>20</width>
+             <height>20</height>
+            </size>
+           </property>
+           <property name="checkable">
+            <bool>true</bool>
+           </property>
+           <property name="themeIconName" stdset="0">
+             <string>ext_advanced_settings</string>
            </property>
            <property name="ColorGroup" stdset="0">
             <string>ExtendButton</string>
@@ -632,6 +683,100 @@ border-bottom-right-radius: 8px;
           </widget>
          </item>
          <item>
+          <widget class="QPushButton" name="btnExperimental">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="minimumSize">
+            <size>
+             <width>0</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>16777215</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="text">
+            <string>Labs</string>
+           </property>
+           <property name="icon">
+            <iconset resource="resources.qrc">
+             <normaloff>:/pico-dark/ext_experimental</normaloff>:/pico-dark/ext_experimental</iconset>
+           </property>
+           <property name="iconSize">
+            <size>
+             <width>20</width>
+             <height>20</height>
+            </size>
+           </property>
+           <property name="checkable">
+            <bool>true</bool>
+           </property>
+           <property name="themeIconName" stdset="0">
+            <string>ext_experimental</string>
+           </property>
+           <property name="ColorGroup" stdset="0">
+            <string>ExtendButton</string>
+           </property>
+           <property name="report_metrics" stdset="0">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
+          <widget class="QPushButton" name="btnHandtracking">
+           <property name="sizePolicy">
+            <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
+             <horstretch>0</horstretch>
+             <verstretch>0</verstretch>
+            </sizepolicy>
+           </property>
+           <property name="minimumSize">
+            <size>
+             <width>0</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="maximumSize">
+            <size>
+             <width>16777215</width>
+             <height>32</height>
+            </size>
+           </property>
+           <property name="text">
+            <string>Handtracking</string>
+           </property>
+           <property name="icon">
+            <iconset resource="resources.qrc">
+             <normaloff>:/pico-dark/ext_handtracking</normaloff>:/pico-dark/ext_handtracking</iconset>
+           </property>
+           <property name="iconSize">
+            <size>
+             <width>20</width>
+             <height>20</height>
+            </size>
+           </property>
+           <property name="checkable">
+            <bool>true</bool>
+           </property>
+           <property name="themeIconName" stdset="0">
+            <string>ext_handtracking</string>
+           </property>
+           <property name="ColorGroup" stdset="0">
+            <string>ExtendButton</string>
+           </property>
+           <property name="report_metrics" stdset="0">
+            <bool>false</bool>
+           </property>
+          </widget>
+         </item>
+         <item>
           <spacer name="verticalSpacer">
            <property name="orientation">
             <enum>Qt::Orientation::Vertical</enum>
@@ -639,7 +784,7 @@ border-bottom-right-radius: 8px;
            <property name="sizeHint" stdset="0">
             <size>
              <width>20</width>
-             <height>319</height>
+             <height>180</height>
             </size>
            </property>
           </spacer>
@@ -673,8 +818,8 @@ border-bottom-right-radius: 8px;
            </property>
            <property name="iconSize">
             <size>
-             <width>20</width>
-             <height>20</height>
+             <width>16</width>
+             <height>16</height>
             </size>
            </property>
            <property name="checkable">
@@ -685,53 +830,6 @@ border-bottom-right-radius: 8px;
            </property>
            <property name="themeIconName" stdset="0">
             <string>ext_help</string>
-           </property>
-           <property name="ColorGroup" stdset="0">
-            <string>ExtendButton</string>
-           </property>
-           <property name="ExternalButton" stdset="0">
-            <bool>true</bool>
-           </property>
-          </widget>
-         </item>
-         <item>
-          <widget class="QPushButton" name="btnLogout">
-           <property name="sizePolicy">
-            <sizepolicy hsizetype="Expanding" vsizetype="Fixed">
-             <horstretch>0</horstretch>
-             <verstretch>0</verstretch>
-            </sizepolicy>
-           </property>
-           <property name="minimumSize">
-            <size>
-             <width>0</width>
-             <height>32</height>
-            </size>
-           </property>
-           <property name="maximumSize">
-            <size>
-             <width>16777215</width>
-             <height>32</height>
-            </size>
-           </property>
-           <property name="text">
-            <string>Log Out</string>
-           </property>
-           <property name="icon">
-            <iconset resource="resources.qrc">
-             <normaloff>:/pico-dark/ext_exit</normaloff>:/pico-dark/ext_exit</iconset>
-           </property>
-           <property name="iconSize">
-            <size>
-             <width>20</width>
-             <height>20</height>
-            </size>
-           </property>
-           <property name="checkable">
-            <bool>true</bool>
-           </property>
-           <property name="themeIconName" stdset="0">
-            <string>ext_exit</string>
            </property>
            <property name="ColorGroup" stdset="0">
             <string>ExtendButton</string>
@@ -763,25 +861,28 @@ border-bottom-right-radius: 8px;
       <item>
        <widget class="QStackedWidget" name="stackedWidget">
         <property name="sizePolicy">
-         <sizepolicy hsizetype="Expanding" vsizetype="Expanding">
+         <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
           <horstretch>0</horstretch>
           <verstretch>0</verstretch>
          </sizepolicy>
         </property>
         <property name="minimumSize">
          <size>
-          <width>0</width>
-          <height>0</height>
+          <width>600</width>
+          <height>526</height>
          </size>
         </property>
         <property name="maximumSize">
          <size>
-          <width>16777215</width>
-          <height>16777215</height>
+          <width>600</width>
+          <height>526</height>
          </size>
         </property>
         <property name="styleSheet">
          <string notr="true"/>
+        </property>
+        <property name="currentIndex">
+         <number>9</number>
         </property>
         <property name="ColorGroup" stdset="0">
          <string>ExtendWidgetRight</string>
@@ -789,16 +890,19 @@ border-bottom-right-radius: 8px;
         <widget class="BatteryPage" name="pageBattery">
          <layout class="QVBoxLayout" name="verticalLayout_4"/>
         </widget>
-        <widget class="RecordScreenPage" name="pageRecordPlayback">
+        <widget class="PicoRecordScreenPage" name="pageRecordPlayback">
          <layout class="QVBoxLayout" name="verticalLayout_8"/>
         </widget>
         <widget class="ShortcutKeyPage" name="pageShortcutKey">
          <layout class="QVBoxLayout" name="verticalLayout_9"/>
         </widget>
+        <widget class="AdvancedSettingsPage" name="pageAdvancedSettings">
+         <layout class="QVBoxLayout" name="verticalLayout_12"/>
+        </widget>
         <widget class="ControllerSettingPage" name="pageControllerSetting">
          <layout class="QVBoxLayout" name="verticalLayout_6"/>
         </widget>
-        <widget class="BugreportPage" name="pageBugReport">
+        <widget class="PicoBugReportPage" name="pageBugReport">
          <layout class="QVBoxLayout" name="verticalLayout_5"/>
         </widget>
         <widget class="AboutSimulatorPage" name="pageAbout">
@@ -806,6 +910,12 @@ border-bottom-right-radius: 8px;
         </widget>
         <widget class="DebuggingPage" name="pageDebugging">
          <layout class="QVBoxLayout" name="verticalLayout_7"/>
+        </widget>
+        <widget class="ExperimentalPage" name="pageExperimental">
+         <layout class="QVBoxLayout" name="verticalLayout_11"/>
+        </widget>
+        <widget class="QWidget" name="pageHandtracking">
+         <layout class="QVBoxLayout" name="verticalLayout_10"/>
         </widget>
        </widget>
       </item>
@@ -816,9 +926,9 @@ border-bottom-right-radius: 8px;
  </widget>
  <customwidgets>
   <customwidget>
-   <class>RecordScreenPage</class>
+   <class>PicoRecordScreenPage</class>
    <extends>QWidget</extends>
-   <header>android/skin/qt/extended-pages/record-screen-page.h</header>
+   <header location="global">android/skin/qt/extended-pages/pico-record-screen-page.h</header>
    <container>1</container>
   </customwidget>
   <customwidget>
@@ -831,12 +941,6 @@ border-bottom-right-radius: 8px;
    <class>ControllerSettingPage</class>
    <extends>QWidget</extends>
    <header>android/skin/qt/extended-pages/controller-setting-page.h</header>
-   <container>1</container>
-  </customwidget>
-  <customwidget>
-   <class>BugreportPage</class>
-   <extends>QWidget</extends>
-   <header>android/skin/qt/extended-pages/bug-report-page.h</header>
    <container>1</container>
   </customwidget>
   <customwidget>
@@ -855,6 +959,24 @@ border-bottom-right-radius: 8px;
    <class>ShortcutKeyPage</class>
    <extends>QWidget</extends>
    <header>android/skin/qt/extended-pages/shortcut-key-page.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>PicoBugReportPage</class>
+   <extends>QWidget</extends>
+   <header>android/skin/qt/extended-pages/pico-bugreport-page.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>ExperimentalPage</class>
+   <extends>QWidget</extends>
+   <header location="global">android/skin/qt/extended-pages/experimental-page.h</header>
+   <container>1</container>
+  </customwidget>
+  <customwidget>
+   <class>AdvancedSettingsPage</class>
+   <extends>QWidget</extends>
+   <header location="global">android/skin/qt/extended-pages/advanced-settings-page.h</header>
    <container>1</container>
   </customwidget>
  </customwidgets>

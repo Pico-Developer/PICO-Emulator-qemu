@@ -1,0 +1,24 @@
+{
+  "format": "hand-timeline-plan/1",
+  "title": "多轨道与独立时序字段示例",
+  "description": "两手共享时间轴，各自改变锚点和gesture并分别release；数值仅演示协议，不表达特定应用动作或成功条件。",
+  "tracks": [
+    {
+      "hand": "left",
+      "keyframes": [
+        {"atMs":0,"x":0.3,"y":0.5,"depthMeters":0.5,"gesture":"open"},
+        {"atMs":400,"x":0.35,"y":0.5,"depthMeters":0.5,"gesture":"open"},
+        {"atMs":800,"x":0.35,"y":0.5,"depthMeters":0.5,"gesture":"release"}
+      ]
+    },
+    {
+      "hand": "right",
+      "keyframes": [
+        {"atMs":0,"x":0.7,"y":0.5,"depthMeters":0.5,"gesture":"open"},
+        {"atMs":300,"x":0.7,"y":0.5,"depthMeters":0.5,"gesture":"pinch"},
+        {"atMs":600,"x":0.65,"y":0.5,"depthMeters":0.5,"gesture":"open"},
+        {"atMs":1000,"x":0.65,"y":0.5,"depthMeters":0.5,"gesture":"release"}
+      ]
+    }
+  ]
+}

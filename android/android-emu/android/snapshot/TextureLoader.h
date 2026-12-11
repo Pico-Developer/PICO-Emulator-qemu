@@ -22,7 +22,8 @@
 #include "aemu/base/synchronization/Lock.h"
 #include "android/base/system/System.h"
 #include "aemu/base/threads/Thread.h"
-#include "snapshot/common.h"
+#include "host-common/snapshot_common.h"
+#include "render-utils/snapshot_operations.h"
 
 #include <functional>
 #include <memory>
@@ -31,58 +32,27 @@
 namespace android {
 namespace snapshot {
 
-class ITextureLoader {
-    DISALLOW_COPY_AND_ASSIGN(ITextureLoader);
-
-protected:
-    ~ITextureLoader() = default;
-
-public:
-    ITextureLoader() = default;
-
-    using LoaderThreadPtr = std::shared_ptr<android::base::InterruptibleThread>;
-    using loader_t = std::function<void(android::base::Stream*)>;
-
-    virtual bool start() = 0;
-    // Move file position to texId and trigger loader
-    virtual void loadTexture(uint32_t texId, const loader_t& loader) = 0;
-    virtual void acquireLoaderThread(LoaderThreadPtr thread) = 0;
-    virtual bool hasError() const = 0;
-    virtual uint64_t diskSize() const = 0;
-    virtual bool compressed() const = 0;
-    virtual void join() = 0;
-    virtual void interrupt() = 0;
-};
-
-class TextureLoader final : public ITextureLoader {
+class TextureLoader final : public gfxstream::ITextureLoader {
 public:
     AEMU_EXPORT TextureLoader(android::base::StdioStream&& stream);
 
     AEMU_EXPORT bool start() override;
     AEMU_EXPORT void loadTexture(uint32_t texId, const loader_t& loader) override;
-    AEMU_EXPORT bool hasError() const override { return mHasError; }
-    AEMU_EXPORT uint64_t diskSize() const override { return mDiskSize; }
-    AEMU_EXPORT bool compressed() const override { return mVersion > 1; }
 
-    AEMU_EXPORT void acquireLoaderThread(LoaderThreadPtr thread) override {
-        mLoaderThread = std::move(thread);
-    }
+    AEMU_EXPORT bool hasError() const { return mHasError; }
+    AEMU_EXPORT uint64_t diskSize() const { return mDiskSize; }
+    AEMU_EXPORT bool compressed() const { return mVersion > 1; }
 
     AEMU_EXPORT void join() override {
-        if (mLoaderThread) {
-            mLoaderThread->wait();
-            mLoaderThread.reset();
-        }
+        gfxstream::ITextureLoader::join();
+
         mStream.close();
         mEndTime = base::System::get()->getHighResTimeUs();
     }
 
     AEMU_EXPORT void interrupt() override {
-        if (mLoaderThread) {
-            mLoaderThread->interrupt();
-            mLoaderThread->wait();
-            mLoaderThread.reset();
-        }
+        gfxstream::ITextureLoader::interrupt();
+
         mStream.close();
         mEndTime = base::System::get()->getHighResTimeUs();
     }
@@ -91,7 +61,7 @@ public:
     // Returns true if there was save with measurable time
     // (and writes it to |duration| if |duration| is not null),
     // otherwise returns false.
-    AEMU_EXPORT bool getDuration(base::System::Duration* duration) {
+    AEMU_EXPORT bool getDuration(uint64_t* duration) {
         if (mEndTime < mStartTime) {
             return false;
         }
@@ -112,8 +82,6 @@ private:
     bool mHasError = false;
     int mVersion = 0;
     uint64_t mDiskSize = 0;
-    LoaderThreadPtr mLoaderThread;
-
     base::System::Duration mStartTime = 0;
     base::System::Duration mEndTime = 0;
 };
