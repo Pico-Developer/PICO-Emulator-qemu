@@ -159,7 +159,6 @@ android_add_library(
           common/windows/string_utils.cc
           common/windows/sym_upload_v2_protocol.cc
           common/windows/symbol_collector_client.cc
-          common/path_helper.cc
   LINUX common/dwarf/bytereader.cc
         common/dwarf/cfi_assembler.cc
         common/dwarf/dwarf2diehandler.cc
@@ -384,7 +383,7 @@ if(NOT WINDOWS_MSVC_X86_64 AND NOT IN_CROSS_COMPILE)
   endforeach()
 endif()
 
-#if(NOT WINDOWS_MSVC_X86_64 AND NOT IN_CROSS_COMPILE)
+if(NOT WINDOWS_MSVC_X86_64 AND NOT IN_CROSS_COMPILE)
   android_add_executable(TARGET minidump_dump NODISTRIBUTE
                          SRC ${BREAKPAD_SRC}/processor/minidump_dump.cc)
   set_property(TARGET minidump_dump PROPERTY CXX_STANDARD 17)
@@ -395,7 +394,7 @@ endif()
   set_property(TARGET minidump_stackwalk PROPERTY CXX_STANDARD 17)
   target_link_libraries(minidump_stackwalk PRIVATE breakpad_processor
                                                    breakpad_common)
-#endif()
+endif()
 
 # dump_syms
 if(NOT LINUX_AARCH64)
